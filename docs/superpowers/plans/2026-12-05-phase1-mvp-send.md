@@ -8,6 +8,8 @@
 
 **Tech Stack:** Next.js 15, TypeScript strict, Tailwind + shadcn/ui, Supabase (CLI, supabase-js, pg_cron, pg_net), googleapis, nodemailer MailComposer, papaparse, SheetJS (CDN), zod, date-fns-tz, Vitest, Playwright.
 
+**Design:** `docs/03-design-system.md` (binding for all UI in Tasks 5.5, 6, 11, 12).
+
 **Spec:** `docs/01-PRD.md` (requirements R1–R3, R5, R6, R8, R9 a/b/d/e, R10, R14) and `docs/02-architecture.md` (binding design). Phase 2 (R4 dedupe UI, R7, R9c breaker + ramp UI, R11, R12) and Phase 3 (R13, P1) get their own plans.
 
 ## Global Constraints
@@ -125,6 +127,21 @@
 - [ ] **Step 1: Tests:** each fixture parses to the same 3 rows with correct headers; BOM stripped from first header; `;` delimiter auto-detected; leading blank rows skipped; 5,001-row CSV → `too_many_rows`; `.pdf` → `unsupported_type`; `normalizeEmail(' Mailto:John@ACME.com ')==='john@acme.com'`; `normalizeEmail('john@')===null`; `classifyRow('info@acme.com')==='role'`; `classifyRow('x@mailinator.com')==='disposable'`; `checkMx` with fake resolver rejecting `nomx.test` → map has `false` for it.
 - [ ] **Step 2:** FAIL. **Step 3:** Implement (papaparse `delimiter: ''` auto, `skipEmptyLines: 'greedy'`; SheetJS `sheet_to_json(ws, {header:1, defval:''})` then first non-empty row = header).
 - [ ] **Step 4:** PASS. **Step 5:** Commit `feat(import): csv/xlsx parsing, normalisation, classification, MX`.
+
+### Task 5.5: Design system tokens, UI primitives, app shell
+
+**Files:**
+- Create: `src/app/globals.css` (replace), `src/app/fonts.ts`, `src/components/ui/{button,input,textarea,select,field,badge,status-badge,table,stat,meter,stepper,tabs,dialog,alert-dialog,toast,tooltip,dropzone,empty-state,skeleton,callout}.tsx`, `src/components/shell/{app-shell,sidebar,quota-card,page-header,theme-toggle}.tsx`, `src/app/(app)/layout.tsx`, `src/app/(app)/page.tsx` (Overview placeholder with real empty state), `tests/design/contrast.test.ts`, `tests/design/tokens.test.ts`, `e2e/visual.spec.ts`
+- Modify: `src/app/layout.tsx`, `src/app/login/page.tsx`, `src/app/login/login-button.tsx` (restyle to the system)
+
+**Interfaces:**
+- Consumes: `requireUser()` (Task 3) for the shell's user menu and role-gated Admin nav; `sent_today(mailbox, tz)` + `dailyCap` are NOT available yet, so `QuotaCard` takes props `{ sent: number; cap: number; status: 'warming'|'active'|'paused' } | null` and renders "No mailbox connected" when null.
+- Produces: every component in `docs/03-design-system.md` §3 inventory, exported from `src/components/ui/<name>.tsx`; `AppShell({ user, quota, children })`; `PageHeader({ title, description?, actions? })`; `StatusBadge({ kind: 'message'|'campaign'; status })`; tokens as CSS vars + Tailwind v4 `@theme inline` names (`bg-bg`, `bg-surface-1..3`, `text-text`, `text-muted`, `text-faint`, `border-border`, `bg-accent`, `text-accent-text`, …).
+
+- [ ] **Step 1: Failing tests:** `contrast.test.ts` parses `globals.css` token values for both themes and asserts every pair in design §2.1 meets 4.5:1 (text) / 3:1 (border-strong, focus ring vs bg); `tokens.test.ts` greps `src/components` and `src/app` for `#[0-9a-fA-F]{3,6}` and arbitrary Tailwind values (`-\[`) and expects none.
+- [ ] **Step 2:** Run → FAIL. **Step 3:** Implement tokens (dark default via `:root`, light via `[data-theme=light]`, `next-themes` NOT required — a tiny cookie-based toggle), fonts via `geist` package, Radix primitives (`@radix-ui/react-{dialog,alert-dialog,tabs,select,tooltip,toast}`), CVA variants, all states from §3. Shell per §2.4 with logo rule from §2.1.
+- [ ] **Step 4:** Tests PASS; `npm run build` passes; Playwright `e2e/visual.spec.ts` (dev auth bypass, `SENDING_ENABLED=false`) captures login, shell+Overview empty state at 1440×900 and 390×844 in dark and light into `e2e/__screenshots__/`.
+- [ ] **Step 5:** Commit `feat(ui): design tokens, primitives, app shell`.
 
 ### Task 6: Contacts import flow + suppression check (UI + server action)
 
