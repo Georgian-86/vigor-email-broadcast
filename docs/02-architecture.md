@@ -9,10 +9,10 @@ Implements [`01-PRD.md`](./01-PRD.md). Decisions here are binding for all phase 
 | App | **Next.js 15 (App Router) + TypeScript (strict)** on **Vercel** | One codebase for UI, API routes and the sending engine; Node runtime for `googleapis`. |
 | UI | Tailwind CSS + shadcn/ui, TanStack Table, react-hook-form + zod | Fast to build internal tooling; accessible primitives. |
 | DB / Auth / Files | **Supabase**: Postgres 15, Auth (Google provider), Storage, `pg_cron` + `pg_net` | Managed, RLS for per-rep isolation, cron without a server. |
-| DB access | `@supabase/supabase-js` + SQL migrations (`supabase/migrations`) + generated types | No ORM; concurrency-critical logic lives in SQL functions. |
+| DB access | `pg` (node-postgres) via `DATABASE_URL`; `withUser()` sets `role authenticated` + JWT claims per transaction so **RLS is enforced like PostgREST**; supabase-js only for Auth session + Storage. SQL migrations in `supabase/migrations` | Real transactions for `SKIP LOCKED`; testable against plain Postgres. |
 | Gmail | `googleapis` (Gmail v1) with a **service account + domain-wide delegation** | Admin onboards once; no per-rep OAuth tokens to expire. |
 | MIME | `nodemailer/lib/mail-composer` → base64url `raw` | Correct multipart/alternative + attachments + custom headers. |
-| Sheets | `papaparse` (CSV), SheetJS `xlsx` from `https://cdn.sheetjs.com` tarball (XLSX/XLS) | npm `xlsx` is unmaintained; CDN build is the official one. |
+| Sheets | `papaparse` (CSV), `exceljs` (XLSX). Legacy `.xls` rejected with "save as .xlsx or .csv" | npm `xlsx` 0.18.x has unpatched CVEs. |
 | Validation | `zod`, `disposable-email-domains`, Node `dns/promises.resolveMx` | |
 | Time | `date-fns` + `date-fns-tz` | Sending windows in campaign timezone. |
 | Tests | **Vitest** (unit + integration against local Supabase), **Playwright** (e2e smoke) | |
