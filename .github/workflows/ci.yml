@@ -32,3 +32,7 @@ jobs:
       - run: npm run lint
       - run: npm test
       - run: npm run test:int
+      - run: npm run build
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: http://localhost:54321
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: dummy
