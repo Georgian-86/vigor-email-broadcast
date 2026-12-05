@@ -22,6 +22,10 @@ begin
       for update of m skip locked
    )
   returning * into r;
+  if r.id is not null then
+    insert into events (type, entity, entity_id, payload)
+    values ('message.claimed', 'message', r.id, jsonb_build_object('claimed_at', r.claimed_at, 'mailbox_id', r.mailbox_id));
+  end if;
   return r; -- all-null row when nothing is claimable
 end;
 $$;
@@ -49,11 +53,19 @@ as $$
 declare
   n int;
 begin
-  update messages
-     set status = 'unknown'
-   where status = 'sending'
-     and claimed_at < now() - make_interval(mins => p_minutes);
-  get diagnostics n = row_count;
+  with moved as (
+    update messages
+       set status = 'unknown'
+     where status = 'sending'
+       and claimed_at < now() - make_interval(mins => p_minutes)
+    returning id, claimed_at
+  ), logged as (
+    insert into events (type, entity, entity_id, payload)
+    select 'message.unknown', 'message', id, jsonb_build_object('claimed_at', claimed_at)
+      from moved
+    returning 1
+  )
+  select count(*)::int into n from moved;
   return n;
 end;
 $$;

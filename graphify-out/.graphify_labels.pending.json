@@ -30,5 +30,6 @@
   "28": "@types/pg@^8.23.1",
   "29": "@types/react@^19",
   "30": "@vitest/coverage-v8@^5.1.2",
-  "31": "page.tsx"
+  "31": "page.tsx",
+  "32": "db.ts"
 }

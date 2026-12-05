@@ -3,7 +3,7 @@ import path from "node:path";
 import { Pool } from "pg";
 import type { CampaignStatus, UserRole } from "@/lib/db/types";
 
-const DEFAULT_URL = "postgresql://postgres:postgres@localhost:5432/vigor_test";
+const DEFAULT_TEST_URL = "postgresql://postgres:postgres@localhost:5432/vigor_test";
 const root = path.resolve(__dirname, "../..");
 
 let pool: Pool | undefined;
@@ -13,11 +13,27 @@ function testPool(): Pool {
   return pool;
 }
 
+/** Throws unless the URL's database name ends in `_test` (resetDb is destructive). */
+export function assertTestDatabaseUrl(url: string): void {
+  let dbName: string;
+  try {
+    dbName = decodeURIComponent(new URL(url).pathname.replace(/^\//, ""));
+  } catch {
+    throw new Error("TEST_DATABASE_URL is not a valid URL");
+  }
+  if (!dbName.endsWith("_test")) {
+    throw new Error(`refusing to reset database "${dbName}": name must end in _test`);
+  }
+}
+
 /** Drops and recreates schemas public + auth, then applies the shim and all migrations. */
 export async function resetDb(): Promise<Pool> {
-  process.env.DATABASE_URL ??= DEFAULT_URL;
+  const url = process.env.TEST_DATABASE_URL ?? DEFAULT_TEST_URL;
+  assertTestDatabaseUrl(url);
+  // Point the app's pool (src/lib/db/server.ts) at the test database too.
+  process.env.DATABASE_URL = url;
   await pool?.end();
-  pool = new Pool({ connectionString: process.env.DATABASE_URL });
+  pool = new Pool({ connectionString: url });
   await pool.query("drop schema if exists public cascade");
   await pool.query("drop schema if exists auth cascade");
   await pool.query("create schema public");

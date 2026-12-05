@@ -7,6 +7,7 @@ import {
   createMailbox,
   createUser,
   resetDb,
+  assertTestDatabaseUrl,
 } from "../helpers/db";
 
 let pool: Pool;
@@ -40,6 +41,8 @@ describe("claim_next_message", () => {
     expect(row.id).toBe(older.messageId);
     expect(row.status).toBe("sending");
     expect(row.claimed_at).not.toBeNull();
+    const ev = await pool.query("select entity_id from events where type = 'message.claimed'");
+    expect(ev.rows).toEqual([{ entity_id: older.messageId }]);
     const { rows } = await pool.query("select status from messages where id = $1", [newer.messageId]);
     expect(rows[0].status).toBe("queued");
   });
@@ -53,6 +56,7 @@ describe("claim_next_message", () => {
   it("ignores rows with due_at in the future", async () => {
     await createCampaignWithMessage({ ownerId: repId, mailboxId, dueIn: "1 hour" });
     expect((await claim(mailboxId)).id).toBeNull();
+    expect((await pool.query("select 1 from events where type = 'message.claimed'")).rowCount).toBe(0);
   });
 
   it("skips messages of paused campaigns", async () => {
@@ -88,6 +92,12 @@ describe("mark_stale_sending_unknown", () => {
     const byId = Object.fromEntries(s.rows.map((r) => [r.id, r.status]));
     expect(byId[stale.messageId]).toBe("unknown");
     expect(byId[fresh.messageId]).toBe("sending");
+    const ev = await pool.query(
+      "select entity_id, payload from events where type = 'message.unknown'",
+    );
+    expect(ev.rows).toHaveLength(1);
+    expect(ev.rows[0].entity_id).toBe(stale.messageId);
+    expect(ev.rows[0].payload.claimed_at).toBeTruthy();
   });
 });
 
@@ -177,5 +187,25 @@ describe("RLS", () => {
     await expect(
       withUser(repId, (c) => c.query("update profiles set role = 'admin' where id = $1", [repId])),
     ).rejects.toThrow(/permission denied/);
+  });
+});
+
+describe("resetDb safety", () => {
+  it("refuses a database whose name does not end in _test", () => {
+    expect(() => assertTestDatabaseUrl("postgresql://postgres:postgres@localhost:5432/vigor")).toThrow(
+      /must end in _test/,
+    );
+    expect(() => assertTestDatabaseUrl("postgresql://u:p@h/vigor_test")).not.toThrow();
+  });
+
+  it("resetDb throws before connecting when TEST_DATABASE_URL targets 'vigor'", async () => {
+    const prev = process.env.TEST_DATABASE_URL;
+    process.env.TEST_DATABASE_URL = "postgresql://postgres:postgres@localhost:5432/vigor";
+    try {
+      await expect(resetDb()).rejects.toThrow(/must end in _test/);
+    } finally {
+      if (prev === undefined) delete process.env.TEST_DATABASE_URL;
+      else process.env.TEST_DATABASE_URL = prev;
+    }
   });
 });
