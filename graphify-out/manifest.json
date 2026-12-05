@@ -48,9 +48,9 @@
     "semantic_hash": ""
   },
   "docs/superpowers/plans/2026-12-05-phase1-mvp-send.md": {
-    "mtime": 1796494062.3652706,
-    "seen": 1796494262.4092224,
-    "ast_hash": "a32fd9005dfa4bdbedd470b72cc2c83c",
+    "mtime": 1796495110.2331784,
+    "seen": 1796495188.488518,
+    "ast_hash": "3cd645bc820b40d212719f9d6459a84b",
     "semantic_hash": ""
   },
   ".github/workflows/ci.yml": {
@@ -285,6 +285,60 @@
     "mtime": 1796494888.2957335,
     "seen": 1796494896.2264287,
     "ast_hash": "ce2b4379737c9a7b553bcf5622a1bc07",
+    "semantic_hash": ""
+  },
+  "src/lib/import/classify.ts": {
+    "mtime": 1796495177.1808207,
+    "seen": 1796495188.4881206,
+    "ast_hash": "69ba1734c53f24442da92396d8f6e664",
+    "semantic_hash": ""
+  },
+  "src/lib/import/mx.ts": {
+    "mtime": 1796495177.1826591,
+    "seen": 1796495188.4881222,
+    "ast_hash": "7f4d1fee44f671ca0c9853bfb8a4cfc7",
+    "semantic_hash": ""
+  },
+  "src/lib/import/normalize.ts": {
+    "mtime": 1796495177.1794045,
+    "seen": 1796495188.4881232,
+    "ast_hash": "f2a490add13096fc90f83f3e6ca439c9",
+    "semantic_hash": ""
+  },
+  "src/lib/import/parse.ts": {
+    "mtime": 1796495177.1844351,
+    "seen": 1796495188.4881241,
+    "ast_hash": "a1863296428753497f87c95545ba2a64",
+    "semantic_hash": ""
+  },
+  "src/types/disposable-email-domains.d.ts": {
+    "mtime": 1796495151.6730337,
+    "seen": 1796495188.4882224,
+    "ast_hash": "410eab13513b1cd7cb5fd243e66e9449",
+    "semantic_hash": ""
+  },
+  "tests/fixtures/make-fixtures.ts": {
+    "mtime": 1796495151.4554522,
+    "seen": 1796495188.4882982,
+    "ast_hash": "6eac0ca3933b30f524f148f31a880430",
+    "semantic_hash": ""
+  },
+  "tests/import/import.test.ts": {
+    "mtime": 1796495151.674441,
+    "seen": 1796495188.488316,
+    "ast_hash": "ede33ca06379434f070236ba5094d4cd",
+    "semantic_hash": ""
+  },
+  "docs/03-design-system.md": {
+    "mtime": 1796495110.2215092,
+    "seen": 1796495188.4885166,
+    "ast_hash": "5c11ebe00c331171f410c84894a36074",
+    "semantic_hash": ""
+  },
+  "public/brand/vigor-logo-dark.png": {
+    "mtime": 1796495089.1974843,
+    "seen": 1796495188.488519,
+    "ast_hash": "b2c6e1f6e946eadb25d3e0663a1b96ed",
     "semantic_hash": ""
   },
   "package-lock.json": {
