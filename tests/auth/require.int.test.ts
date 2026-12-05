@@ -14,15 +14,17 @@ beforeEach(async () => {
 });
 afterAll(closeDb);
 
+const D = { ALLOWED_DOMAIN: "vigor.com" };
+
 describe("resolveUser", () => {
   it("returns the profile for a session user", async () => {
     const id = await createUser("rep@vigor.com");
-    const u = await resolveUser(async () => ({ id, email: "rep@vigor.com" }), {});
+    const u = await resolveUser(async () => ({ id, email: "rep@vigor.com" }), D);
     expect(u).toEqual({ id, email: "rep@vigor.com", role: "rep" });
   });
   it("returns the admin role", async () => {
     const id = await createUser("boss@vigor.com", "admin");
-    const u = await resolveUser(async () => ({ id, email: "boss@vigor.com" }), {});
+    const u = await resolveUser(async () => ({ id, email: "boss@vigor.com" }), D);
     expect(u?.role).toBe("admin");
   });
   it("is null with no session", async () => {
@@ -31,9 +33,27 @@ describe("resolveUser", () => {
   it("is null when the session user has no profile", async () => {
     const u = await resolveUser(
       async () => ({ id: "00000000-0000-0000-0000-000000000000", email: "ghost@vigor.com" }),
-      {},
+      D,
     );
     expect(u).toBeNull();
+  });
+  it("is null when the profile email is outside the allowed domain", async () => {
+    const id = await createUser("x@gmail.com");
+    expect(await resolveUser(async () => ({ id, email: "x@vigor.com" }), D)).toBeNull();
+  });
+  it("is null when the session email is outside the allowed domain", async () => {
+    const id = await createUser("x@vigor.com");
+    expect(await resolveUser(async () => ({ id, email: "x@gmail.com" }), D)).toBeNull();
+  });
+  it("is null when ALLOWED_DOMAIN is empty", async () => {
+    const id = await createUser("a@vigor.com");
+    expect(await resolveUser(async () => ({ id, email: "a@vigor.com" }), {})).toBeNull();
+    expect(await resolveUser(async () => ({ id, email: "a@vigor.com" }), { ALLOWED_DOMAIN: "" })).toBeNull();
+  });
+  it("is null when a present hd claim mismatches", async () => {
+    const id = await createUser("a@vigor.com");
+    const session = { id, email: "a@vigor.com", user_metadata: { custom_claims: { hd: "evil.io" } } };
+    expect(await resolveUser(async () => session, D)).toBeNull();
   });
   it("dev bypass creates a rep profile when missing and skips the session", async () => {
     let called = false;
@@ -55,6 +75,7 @@ describe("resolveUser", () => {
     const id = await createUser("rep@vigor.com");
     const u = await resolveUser(async () => ({ id, email: "rep@vigor.com" }), {
       NODE_ENV: "production",
+      ALLOWED_DOMAIN: "vigor.com",
     });
     expect(u?.id).toBe(id);
   });

@@ -1,5 +1,6 @@
 import { redirect } from "next/navigation";
 import { withService } from "@/lib/db/server";
+import { hdFromUser, isAllowedUser } from "@/lib/auth/domain";
 import { assertNoDevAuthInProduction, devAuthEmail } from "@/lib/auth/dev";
 import type { UserRole } from "@/lib/db/types";
 
@@ -18,7 +19,15 @@ export class ForbiddenError extends Error {
 }
 
 type Env = Record<string, string | undefined>;
-type SessionUser = { id: string; email?: string | null };
+type SessionUser = {
+  id: string;
+  email?: string | null;
+  user_metadata?: { custom_claims?: { hd?: unknown } } | null;
+  identities?: { identity_data?: { custom_claims?: { hd?: unknown } } | null }[] | null;
+};
+
+const endsWithDomain = (email: string | null | undefined, domain: string) =>
+  !!domain && !!email && email.trim().toLowerCase().endsWith(`@${domain}`);
 
 async function devUser(email: string, env: Env): Promise<AuthUser> {
   const role: UserRole = env.AUTH_DEV_USER_ROLE === "admin" ? "admin" : "rep";
@@ -50,11 +59,17 @@ export async function resolveUser(
 
   const session = await getSessionUser();
   if (!session) return null;
+  // Domain restriction is enforced on every request, not only at sign-in.
+  const domain = (env.ALLOWED_DOMAIN ?? "").trim().toLowerCase();
+  if (!endsWithDomain(session.email, domain)) return null;
+  const hd = hdFromUser(session);
+  if (hd !== undefined && !isAllowedUser({ email: session.email ?? undefined, hd }, domain)) return null;
   return withService(async (c) => {
     const { rows } = await c.query<AuthUser>("select id, email, role from profiles where id = $1", [
       session.id,
     ]);
-    return rows[0] ?? null;
+    const profile = rows[0];
+    return profile && endsWithDomain(profile.email, domain) ? profile : null;
   });
 }
 

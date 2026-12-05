@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { hdFromUser, isAllowedUser } from "@/lib/auth/domain";
+import { rejectSignIn } from "@/lib/auth/reject";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 
 export async function GET(request: NextRequest) {
@@ -17,8 +18,7 @@ export async function GET(request: NextRequest) {
     !!user &&
     isAllowedUser({ email: user.email, hd: hdFromUser(user) }, process.env.ALLOWED_DOMAIN ?? "");
   if (!allowed) {
-    await supabase.auth.signOut();
-    return NextResponse.redirect(new URL("/login?error=domain", base));
+    return rejectSignIn({ supabase, userId: user?.id, baseUrl: base });
   }
   return NextResponse.redirect(new URL("/", base));
 }
