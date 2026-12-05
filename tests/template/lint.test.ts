@@ -1,0 +1,39 @@
+import { describe, it, expect } from "vitest";
+import { lintTemplate } from "@/lib/template/lint";
+
+const codes = (s: string, b: string) => lintTemplate(s, b).map((i) => i.code);
+
+describe("lintTemplate", () => {
+  it("clean template has no issues", () => {
+    expect(lintTemplate("Quick question", "Hi {{first_name|there}}, worth a chat? {{email}}")).toEqual([]);
+  });
+  it("flags >2 links, not 2", () => {
+    expect(codes("s", "http://a.com https://b.com")).not.toContain("too_many_links");
+    const issues = lintTemplate("s", "http://a.com https://b.com www.c.com");
+    expect(issues.find((i) => i.code === "too_many_links")?.severity).toBe("warn");
+  });
+  it("flags url shorteners", () => {
+    expect(codes("s", "see bit.ly/x")).toContain("url_shortener");
+    expect(codes("s", "see https://tinyurl.com/abc")).toContain("url_shortener");
+  });
+  it("flags images", () => {
+    expect(codes("s", 'hi <img src="x">')).toContain("image");
+  });
+  it("flags spam phrases", () => {
+    expect(codes("FREE!!!", "b")).toContain("spam_phrase");
+    expect(codes("s", "We are 100% guaranteed")).toContain("spam_phrase");
+  });
+  it("flags all caps words and ignores acronyms", () => {
+    expect(codes("s", "this is AMAZING stuff")).toContain("all_caps");
+    expect(codes("s", "improve ROI with SEO and B2B")).not.toContain("all_caps");
+    expect(codes("URGENT REPLY NEEDED", "b")).toContain("all_caps");
+  });
+  it("flags placeholders without fallback except email", () => {
+    const issues = lintTemplate("Hi {{first_name}}", "{{company|your team}} {{email}} {{city}}");
+    const missing = issues.filter((i) => i.code === "missing_placeholder_fallback");
+    expect(missing).toHaveLength(2);
+    expect(missing.map((m) => m.message).join(" ")).toMatch(/first_name/);
+    expect(missing.map((m) => m.message).join(" ")).toMatch(/city/);
+    expect(missing.every((m) => m.severity === "warn")).toBe(true);
+  });
+});

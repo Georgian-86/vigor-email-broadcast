@@ -251,6 +251,42 @@
     "ast_hash": "8881de4fa1cf5cab49153b3b765fe453",
     "semantic_hash": ""
   },
+  "src/lib/template/lint.ts": {
+    "mtime": 1796494762.550863,
+    "seen": 1796494772.1419063,
+    "ast_hash": "4ea9a1ea6016c172e8c908decebc841b",
+    "semantic_hash": ""
+  },
+  "src/lib/template/render.ts": {
+    "mtime": 1796494762.5496066,
+    "seen": 1796494772.1419086,
+    "ast_hash": "35502d7256263f378bc0be7ead4857fd",
+    "semantic_hash": ""
+  },
+  "src/lib/template/spintax.ts": {
+    "mtime": 1796494762.5463989,
+    "seen": 1796494772.1419098,
+    "ast_hash": "262dbfa07fac585f0836697ffc97332d",
+    "semantic_hash": ""
+  },
+  "tests/template/lint.test.ts": {
+    "mtime": 1796494739.0869257,
+    "seen": 1796494772.14205,
+    "ast_hash": "1f108ed0f884f61f1cc3f504d0594e1b",
+    "semantic_hash": ""
+  },
+  "tests/template/render.test.ts": {
+    "mtime": 1796494739.082398,
+    "seen": 1796494772.142051,
+    "ast_hash": "ae610062d4b093d6432598faedba4826",
+    "semantic_hash": ""
+  },
+  "tests/template/spintax.test.ts": {
+    "mtime": 1796494739.0857582,
+    "seen": 1796494772.1420522,
+    "ast_hash": "0db1df0377d42d19f098c05273582c36",
+    "semantic_hash": ""
+  },
   "package-lock.json": {
     "mtime": 1796493971.7223706,
     "seen": 1796493997.5395653,
