@@ -1,0 +1,56 @@
+{
+  ".claude/settings.json": {
+    "mtime": 1796493419.2980332,
+    "seen": 1796493747.5236385,
+    "ast_hash": "0a0ef578e59e2bb38c69f1dcb49a0e1a",
+    "semantic_hash": ""
+  },
+  ".claude/CLAUDE.md": {
+    "mtime": 1796493419.2996235,
+    "seen": 1796493747.5236442,
+    "ast_hash": "9b31786b637be3c13978bec4c2330752",
+    "semantic_hash": ""
+  },
+  ".claude/agents/architect-advisor.md": {
+    "mtime": 1796493742.8492894,
+    "seen": 1796493747.5236468,
+    "ast_hash": "a141d20b09fa683eb586dbf0ccb5ac5d",
+    "semantic_hash": ""
+  },
+  ".claude/agents/code-reviewer.md": {
+    "mtime": 1796493742.8508306,
+    "seen": 1796493747.5236483,
+    "ast_hash": "09921dba5cfafd50fd98eaac8f83f16d",
+    "semantic_hash": ""
+  },
+  ".claude/agents/mechanical.md": {
+    "mtime": 1796493742.8521914,
+    "seen": 1796493747.5236495,
+    "ast_hash": "bcab36dcb11b001f563fb93e8fdafa94",
+    "semantic_hash": ""
+  },
+  "CLAUDE.md": {
+    "mtime": 1796493742.8676074,
+    "seen": 1796493747.5236506,
+    "ast_hash": "8046f1b746c3c220b94991c6b7ec65ae",
+    "semantic_hash": ""
+  },
+  "docs/01-PRD.md": {
+    "mtime": 1796493480.7466004,
+    "seen": 1796493747.5236518,
+    "ast_hash": "29be831860dc40ac92e0cdc41c89788f",
+    "semantic_hash": ""
+  },
+  "docs/02-architecture.md": {
+    "mtime": 1796493573.0823562,
+    "seen": 1796493747.5236528,
+    "ast_hash": "f55fb9d2861ebc5a9d5d26916c6d90c0",
+    "semantic_hash": ""
+  },
+  "docs/superpowers/plans/2026-12-05-phase1-mvp-send.md": {
+    "mtime": 1796493724.7383618,
+    "seen": 1796493747.5236542,
+    "ast_hash": "e51c002294165d88bfbb87c8e91f343e",
+    "semantic_hash": ""
+  }
+}
