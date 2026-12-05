@@ -3,11 +3,18 @@
   "1": "PRD — Vigor Outreach (internal cold-email tool)",
   "2": "Vigor Outreach — Technical Architecture",
   "3": "Vigor Outreach",
-  "4": "5. Requirements",
-  "5": "4. Sending engine",
-  "6": "Vigor Outreach — Phase 0+1 (Foundations & MVP Send) Implementation Plan",
+  "4": "package.json",
+  "5": "devDependencies",
+  "6": "test",
   "7": ".claude/CLAUDE.md",
   "8": "architect-advisor.md",
   "9": "code-reviewer.md",
-  "10": "mechanical.md"
+  "10": "mechanical.md",
+  "11": "compilerOptions",
+  "12": "components.json",
+  "13": "layout.tsx",
+  "14": "eslint.config.mjs",
+  "15": "scripts",
+  "16": "vitest",
+  "17": "postcss.config.mjs"
 }

@@ -1,0 +1,2 @@
+# Minimal Supabase CLI config (hand-written; `supabase init` unavailable offline)
+project_id = "vigor-outreach"

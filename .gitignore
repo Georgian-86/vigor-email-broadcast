@@ -8,3 +8,11 @@ playwright-report/
 test-results/
 supabase/.temp/
 graphify-out/cache/
+.next/
+/out/
+.DS_Store
+*.pem
+*.tsbuildinfo
+next-env.d.ts
+.vercel
+!.env.example
