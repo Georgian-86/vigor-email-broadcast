@@ -7,7 +7,7 @@ export default defineConfig({
   oxc: { jsx: { runtime: "automatic" } },
   test: {
     environment: "node",
-    include: ["tests/**/*.test.ts"],
+    include: ["tests/**/*.test.{ts,tsx}"],
     exclude: ["tests/**/*.int.test.ts", "node_modules/**"],
     coverage: { provider: "v8", include: ["src/lib/**"] },
   },

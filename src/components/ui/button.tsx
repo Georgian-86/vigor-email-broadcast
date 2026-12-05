@@ -29,7 +29,7 @@ export const buttonVariants = cva(
 export interface ButtonProps
   extends React.ButtonHTMLAttributes<HTMLButtonElement>,
     VariantProps<typeof buttonVariants> {
-  /** Render the child element (e.g. a Link) with button styling. Icon and loading are ignored. */
+  /** Render the child element (e.g. a Link) with button styling. Icon, loading and type are ignored. */
   asChild?: boolean;
   /** Leading icon; replaced by a spinner while loading. */
   icon?: React.ReactNode;
@@ -43,8 +43,15 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(function 
 ) {
   const classes = cn(buttonVariants({ variant, size }), className);
   if (asChild)
+    // A Slot child (e.g. a Link) has no native `disabled`: expose it with aria-disabled and swallow clicks.
     return (
-      <Slot ref={ref} className={classes} {...props}>
+      <Slot
+        ref={ref}
+        className={classes}
+        aria-disabled={disabled || undefined}
+        onClick={disabled ? (e: React.MouseEvent<HTMLButtonElement>) => e.preventDefault() : onClick}
+        {...props}
+      >
         {children}
       </Slot>
     );

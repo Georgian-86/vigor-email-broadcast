@@ -331,7 +331,9 @@ export function UiInventory() {
 
       <Section title="Dropzone">
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-          <Dropzone state={{ status: "idle" }} onFile={() => {}} accept=".csv,.xlsx" acceptLabel="CSV or XLSX" />
+          <div data-testid="dropzone-idle">
+            <Dropzone state={{ status: "idle" }} onFile={() => {}} accept=".csv,.xlsx" acceptLabel="CSV or XLSX" />
+          </div>
           <div data-testid="dropzone-drag">
             <Dropzone state={{ status: "idle" }} onFile={() => {}} accept=".csv,.xlsx" acceptLabel="CSV or XLSX" />
           </div>
@@ -353,7 +355,9 @@ export function UiInventory() {
             accept=".csv,.xlsx"
             acceptLabel="CSV or XLSX"
           />
-          <Dropzone state={{ status: "idle" }} onFile={() => {}} accept=".csv,.xlsx" acceptLabel="CSV or XLSX" disabled />
+          <div data-testid="dropzone-disabled">
+            <Dropzone state={{ status: "idle" }} onFile={() => {}} accept=".csv,.xlsx" acceptLabel="CSV or XLSX" disabled />
+          </div>
         </div>
       </Section>
 

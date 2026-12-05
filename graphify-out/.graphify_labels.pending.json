@@ -3,7 +3,7 @@
   "1": "PRD — Vigor Outreach (internal cold-email tool)",
   "2": "require.ts",
   "3": "Vigor Outreach",
-  "4": "dependencies",
+  "4": "package.json",
   "5": "devDependencies",
   "6": "test",
   "7": ".claude/CLAUDE.md",
@@ -15,10 +15,10 @@
   "13": "parse.ts",
   "14": "eslint.config.mjs",
   "15": "scripts",
-  "16": "@radix-ui/react-dialog",
+  "16": "login/page.tsx",
   "17": "postcss.config.mjs",
   "18": "types.ts",
-  "19": "package.json",
+  "19": "dependencies",
   "20": "tailwind-merge",
   "21": "render.ts",
   "22": "vitest",
@@ -28,6 +28,10 @@
   "26": "sidebar.tsx",
   "27": "inventory.tsx",
   "28": "zod@^4.6.7",
+  "29": "date-fns-tz@^3.2.0",
   "30": "disposable-email-domains.d.ts",
-  "32": "db.ts"
+  "31": "nodemailer@^10.6.3",
+  "32": "@radix-ui/react-alert-dialog",
+  "33": "@radix-ui/react-slot",
+  "34": "@supabase/supabase-js@^2.120.0"
 }

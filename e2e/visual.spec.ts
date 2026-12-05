@@ -22,6 +22,22 @@ async function settle(page: Page) {
 const shot = (page: Page, name: string, fullPage = false) =>
   page.screenshot({ path: path.join(OUT, `${name}.png`), fullPage, animations: "disabled" });
 
+/** Rail (768–1023px): the aside is 56px and nothing in it (logo included) spills past it. */
+async function expectRailContained(page: Page) {
+  const aside = page.locator("aside");
+  const box = await aside.boundingBox();
+  expect(box?.width).toBe(56);
+  const overflow = await aside.evaluate((el) => {
+    const right = el.getBoundingClientRect().right;
+    return [...el.querySelectorAll("*")]
+      .filter((n) => getComputedStyle(n).display !== "none" && n.getBoundingClientRect().width > 0)
+      .filter((n) => !n.closest(".sr-only") && !n.classList.contains("sr-only"))
+      .filter((n) => n.getBoundingClientRect().right > right + 0.5)
+      .map((n) => n.outerHTML.slice(0, 80));
+  });
+  expect(overflow).toEqual([]);
+}
+
 for (const theme of THEMES) {
   for (const [vp, size] of Object.entries(VIEWPORTS)) {
     test.describe(`${theme} ${vp}`, () => {
@@ -48,7 +64,9 @@ for (const theme of THEMES) {
         await page.goto("/");
         await expect(page.getByRole("heading", { name: "Overview", level: 1 })).toBeVisible();
         await expect(page.getByText("No campaigns yet")).toBeVisible();
-        await expect(page.getByRole("link", { name: "Import contacts" })).toHaveAttribute("href", "/contacts/import");
+        const cta = page.getByRole("link", { name: "Import contacts" });
+        await expect(cta).toHaveAttribute("href", "/contacts/import");
+        await expect(cta).toBeInViewport({ ratio: 1 }); // first screen, mobile included
         if (theme === "light") await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
         else await expect(page.locator("html")).not.toHaveAttribute("data-theme", /.*/);
         await settle(page);
@@ -78,6 +96,7 @@ for (const theme of THEMES) {
       await page.goto("/");
       await expect(page.getByRole("link", { name: "Campaigns" })).toBeVisible();
       await settle(page);
+      await expectRailContained(page);
       await shot(page, `overview-rail-${theme}`);
     });
   });
@@ -119,6 +138,17 @@ for (const theme of THEMES) {
   });
 }
 
+test.describe("rail without JavaScript", () => {
+  test.use({ viewport: { width: 900, height: 700 }, javaScriptEnabled: false });
+  test("server HTML already renders the collapsed rail", async ({ page }) => {
+    await page.goto("/");
+    await expect(page.getByRole("heading", { name: "Overview", level: 1 })).toBeVisible();
+    await expectRailContained(page);
+    await expect(page.locator("aside").getByText("No mailbox connected")).toBeHidden();
+    await shot(page, "overview-rail-nojs-dark");
+  });
+});
+
 test.describe("keyboard and theme", () => {
   test.use({ viewport: VIEWPORTS.desktop });
 
@@ -132,6 +162,31 @@ test.describe("keyboard and theme", () => {
     await expect(overview).toBeFocused();
     const outline = await overview.evaluate((el) => getComputedStyle(el).outlineStyle);
     expect(outline).toBe("solid");
+  });
+
+  test("theme toggle in the mobile sheet stays in sync after reopening", async ({ page }) => {
+    await page.setViewportSize(VIEWPORTS.mobile);
+    await page.goto("/");
+    const open = page.getByRole("button", { name: "Open menu" });
+    await open.click();
+    await page.getByRole("dialog", { name: "Menu" }).getByRole("button", { name: "Switch to light theme" }).click();
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+    await page.keyboard.press("Escape");
+    await open.click();
+    const toggle = page.getByRole("dialog", { name: "Menu" }).getByRole("button", { name: "Switch to dark theme" });
+    await expect(toggle).toBeVisible();
+    await toggle.click();
+    await expect(page.locator("html")).not.toHaveAttribute("data-theme", /.*/);
+  });
+
+  test("disabled dropzone is dimmed and ignores hover", async ({ page }) => {
+    await page.goto("/dev/ui");
+    const disabled = page.getByTestId("dropzone-disabled").locator("button");
+    await expect(disabled).toBeDisabled();
+    expect(await disabled.evaluate((el) => getComputedStyle(el).opacity)).toBe("0.5");
+    const idle = await page.getByTestId("dropzone-idle").locator("button").evaluate((el) => getComputedStyle(el).backgroundColor);
+    await disabled.hover({ force: true });
+    expect(await disabled.evaluate((el) => getComputedStyle(el).backgroundColor)).toBe(idle);
   });
 
   test("admin section is shown to admins", async ({ page }) => {

@@ -78,7 +78,7 @@ export function Dropzone({
           if (!disabled && !busy) take(e.dataTransfer.files[0]);
         }}
         className={cn(
-          "focus-ring flex w-full cursor-pointer flex-col items-center justify-center gap-3 rounded-md border border-dashed border-border-strong bg-surface-1 px-6 py-10 text-center transition-colors hover:bg-surface-2 disabled:cursor-not-allowed",
+          "focus-ring flex w-full cursor-pointer flex-col items-center justify-center gap-3 rounded-md border border-dashed border-border-strong bg-surface-1 px-6 py-10 text-center transition-colors hover:bg-surface-2 disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-surface-1",
           "drag-over:border-solid drag-over:border-accent-text drag-over:bg-accent-subtle",
           view === "error" && "border-danger",
           view === "done" && "border-solid border-border",
