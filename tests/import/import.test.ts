@@ -107,3 +107,40 @@ describe("checkMx", () => {
     expect(m.size).toBe(1);
   });
 });
+
+describe("xlsx resource guards", () => {
+  const book = async (fill: (ws: import("exceljs").Worksheet) => void) => {
+    const ExcelJS = (await import("exceljs")).default;
+    const wb = new ExcelJS.Workbook();
+    fill(wb.addWorksheet("S"));
+    return Buffer.from(await wb.xlsx.writeBuffer());
+  };
+  it("ignores a far-away stray cell and parses quickly", async () => {
+    const buf = await book((ws) => {
+      ws.addRow(["email"]);
+      ws.addRow(["a@x.com"]);
+      ws.addRow(["b@x.com"]);
+      ws.getCell("Z60000").value = "stray";
+    });
+    const t = Date.now();
+    const r = await parseSheet(buf, "s.xlsx");
+    expect(Date.now() - t).toBeLessThan(1000);
+    expect(r.headers).toEqual(["email"]);
+    expect(r.rows).toEqual([{ email: "a@x.com" }, { email: "b@x.com" }]);
+  });
+  it("rejects 5001 non-empty data rows", async () => {
+    const buf = await book((ws) => {
+      ws.addRow(["email"]);
+      for (let i = 0; i < 5001; i++) ws.addRow([`a${i}@x.com`]);
+    });
+    await expect(parseSheet(buf, "s.xlsx")).rejects.toMatchObject({ code: "too_many_rows" });
+  });
+  it("rejects a zip bomb by declared uncompressed size", async () => {
+    const JSZip = (await import("jszip")).default;
+    const zip = new JSZip();
+    zip.file("xl/big.xml", Buffer.alloc(60 * 1024 * 1024));
+    const buf = Buffer.from(await zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE" }));
+    expect(buf.length).toBeLessThan(5 * 1024 * 1024);
+    await expect(parseSheet(buf, "s.xlsx")).rejects.toMatchObject({ code: "too_large" });
+  });
+});

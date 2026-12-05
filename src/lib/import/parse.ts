@@ -1,5 +1,6 @@
 import Papa from "papaparse";
 import ExcelJS from "exceljs";
+import JSZip from "jszip";
 
 export type ImportErrorCode = "too_large" | "too_many_rows" | "unsupported_type" | "no_header";
 
@@ -32,7 +33,27 @@ function parseCsv(buf: Buffer): string[][] {
   return res.data.map((r) => r.map((c) => String(c ?? "").trim()));
 }
 
+const MAX_UNCOMPRESSED_BYTES = 50 * 1024 * 1024;
+const MAX_COLUMNS = 200;
+
+/** Reject zip bombs: sum declared uncompressed sizes from the central directory before inflating. */
+async function assertSafeZip(buf: Buffer): Promise<void> {
+  let zip: JSZip;
+  try {
+    zip = await JSZip.loadAsync(buf);
+  } catch {
+    throw new ImportError("unsupported_type", "Could not read the file. Save the file as .xlsx or .csv");
+  }
+  let total = 0;
+  zip.forEach((_path, entry) => {
+    // JSZip has no public API for the declared uncompressed size.
+    total += (entry as unknown as { _data?: { uncompressedSize?: number } })._data?.uncompressedSize ?? 0;
+  });
+  if (total > MAX_UNCOMPRESSED_BYTES) throw new ImportError("too_large", "File expands to more than 50 MB");
+}
+
 async function parseXlsx(buf: Buffer): Promise<string[][]> {
+  await assertSafeZip(buf);
   const wb = new ExcelJS.Workbook();
   try {
     await wb.xlsx.load(buf as unknown as ArrayBuffer);
@@ -42,17 +63,33 @@ async function parseXlsx(buf: Buffer): Promise<string[][]> {
   const ws = wb.worksheets[0];
   if (!ws) return [];
   const out: string[][] = [];
-  for (let r = 1; r <= ws.rowCount; r++) {
-    const row = ws.getRow(r);
+  let width = 0; // columns to read: bounded by the header row, never by sheet dimensions
+  let headerSeen = false;
+  let dataRows = 0;
+  ws.eachRow({ includeEmpty: false }, (row) => {
+    if (!headerSeen) {
+      let last = 0;
+      row.eachCell({ includeEmpty: false }, (cell, c) => {
+        if (cellText(cell) !== "") last = Math.max(last, c);
+      });
+      if (last === 0) return;
+      headerSeen = true;
+      width = Math.min(last, MAX_COLUMNS);
+    }
     const cells: string[] = [];
-    for (let c = 1; c <= ws.columnCount; c++) {
-      const cell = row.getCell(c);
-      // Non-master cells of a merged range echo the master's value; treat as empty.
-      cells.push(cell.isMerged && cell.master.address !== cell.address ? "" : cellToString(cell.value));
+    for (let c = 1; c <= width; c++) cells.push(cellText(row.getCell(c)));
+    if (out.length > 0) {
+      if (cells.every((x) => x === "")) return;
+      if (++dataRows > MAX_ROWS) throw new ImportError("too_many_rows", `More than ${MAX_ROWS} rows`);
     }
     out.push(cells);
-  }
+  });
   return out;
+}
+
+// Non-master cells of a merged range echo the master's value; treat as empty.
+function cellText(cell: ExcelJS.Cell): string {
+  return cell.isMerged && cell.master.address !== cell.address ? "" : cellToString(cell.value);
 }
 
 function cellToString(v: ExcelJS.CellValue): string {
