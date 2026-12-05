@@ -1,3 +1,6 @@
+import { findInvalidTokens } from "./render";
+import { expandSpintaxReport, seededRng } from "./spintax";
+
 export type LintIssue = {
   code:
     | "too_many_links"
@@ -5,7 +8,8 @@ export type LintIssue = {
     | "image"
     | "all_caps"
     | "spam_phrase"
-    | "missing_placeholder_fallback";
+    | "missing_placeholder_fallback"
+    | "invalid_placeholder";
   severity: "warn" | "error";
   message: string;
 };
@@ -100,6 +104,14 @@ export function lintTemplate(subject: string, body: string): LintIssue[] {
     if (m[2] !== undefined || field === "email" || seen.has(field)) continue;
     seen.add(field);
     warn("missing_placeholder_fallback", `{{${field}}} has no fallback; use {{${field}|default}}.`);
+  }
+
+  const invalid = [...findInvalidTokens(all), ...expandSpintaxReport(all, seededRng("lint")).unbalanced];
+  for (const raw of new Set(invalid)) {
+    warn(
+      "invalid_placeholder",
+      `Malformed placeholder or unbalanced braces: ${raw}. Placeholders are {{field}} or {{field|fallback}}; spintax inside a fallback is not supported.`,
+    );
   }
   return issues;
 }

@@ -36,4 +36,12 @@ describe("lintTemplate", () => {
     expect(missing.map((m) => m.message).join(" ")).toMatch(/city/);
     expect(missing.every((m) => m.severity === "warn")).toBe(true);
   });
+  it("flags invalid placeholders and unbalanced spintax", () => {
+    for (const bad of ["{{first name}}", "{{first-name}}", "{{first_name }", "{{first_name|{a|b}}}", "{oops|x"]) {
+      const i = lintTemplate("s", `hi ${bad}`).filter((x) => x.code === "invalid_placeholder");
+      expect(i.length, bad).toBeGreaterThan(0);
+      expect(i[0].severity).toBe("warn");
+    }
+    expect(codes("s", "hi {{first_name|x}} {a|b}")).not.toContain("invalid_placeholder");
+  });
 });

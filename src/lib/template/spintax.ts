@@ -77,27 +77,39 @@ function splitOptions(inner: string): string[] {
   return parts;
 }
 
-function expand(text: string, rng: () => number): string {
+function expand(text: string, rng: () => number, unbalanced: string[]): string {
   let out = "";
   let i = 0;
   while (i < text.length) {
     if (text.startsWith("{{", i)) {
       const close = text.indexOf("}}", i + 2);
-      if (close === -1) throw new Unbalanced();
-      out += text.slice(i, close + 2);
-      i = close + 2;
+      if (close === -1) {
+        // Unterminated placeholder: leave literal; the renderer reports it.
+        out += "{{";
+        i += 2;
+      } else {
+        out += text.slice(i, close + 2);
+        i = close + 2;
+      }
     } else if (text[i] === "{") {
-      const end = findGroupEnd(text, i);
+      let end: number;
+      try {
+        end = findGroupEnd(text, i);
+      } catch (e) {
+        if (!(e instanceof Unbalanced)) throw e;
+        // Only this segment stays literal; other groups still expand.
+        unbalanced.push(text.slice(i, i + 30));
+        out += text[i++];
+        continue;
+      }
       const inner = text.slice(i + 1, end - 1);
       const options = splitOptions(inner);
       if (options.length === 1) {
-        out += "{" + expand(inner, rng) + "}";
+        out += "{" + expand(inner, rng, unbalanced) + "}";
       } else {
-        out += expand(options[Math.floor(rng() * options.length)], rng);
+        out += expand(options[Math.floor(rng() * options.length)], rng, unbalanced);
       }
       i = end;
-    } else if (text[i] === "}") {
-      throw new Unbalanced();
     } else {
       out += text[i++];
     }
@@ -105,12 +117,18 @@ function expand(text: string, rng: () => number): string {
   return out;
 }
 
-/** Expands `{a|b|{c|d}}` groups. Unbalanced braces: returns text unchanged. Never throws. */
+/**
+ * Expands `{a|b|{c|d}}` groups. An unbalanced `{` stays literal and is listed
+ * in `unbalanced` (first 30 chars); other groups still expand. Never throws.
+ */
+export function expandSpintaxReport(
+  text: string,
+  rng: () => number,
+): { text: string; unbalanced: string[] } {
+  const unbalanced: string[] = [];
+  return { text: expand(text, rng, unbalanced), unbalanced };
+}
+
 export function expandSpintax(text: string, rng: () => number): string {
-  try {
-    return expand(text, rng);
-  } catch (e) {
-    if (e instanceof Unbalanced) return text;
-    throw e;
-  }
+  return expandSpintaxReport(text, rng).text;
 }

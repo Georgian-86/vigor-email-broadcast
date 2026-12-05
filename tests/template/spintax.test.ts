@@ -37,6 +37,7 @@ describe("expandSpintax", () => {
   });
   it("returns unbalanced text unchanged", () => {
     expect(expandSpintax("{a|b", seededRng("1"))).toBe("{a|b");
-    expect(expandSpintax("a|b} {c|d}", seededRng("1"))).toBe("a|b} {c|d}");
+    expect(expandSpintax("a|b} {c|d}", seededRng("1"))).toMatch(/^a\|b\} [cd]$/);
+    expect(expandSpintax("{x {a|a}", seededRng("1"))).toBe("{x a");
   });
 });

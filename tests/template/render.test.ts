@@ -8,12 +8,14 @@ describe("renderTemplate", () => {
     expect(renderTemplate("Hi {{first_name}}", { first_name: "Asha" }, opts)).toEqual({
       output: "Hi Asha",
       missing: [],
+      invalid: [],
     });
   });
   it("uses fallback for empty value", () => {
     expect(renderTemplate("Hi {{first_name|there}}", { first_name: "" }, opts)).toEqual({
       output: "Hi there",
       missing: [],
+      invalid: [],
     });
   });
   it("reports missing without fallback", () => {
@@ -62,5 +64,42 @@ describe("titleCaseName", () => {
     expect(titleCaseName("o'neil")).toBe("O'Neil");
     expect(titleCaseName("mary-jane")).toBe("Mary-Jane");
     expect(titleCaseName("")).toBe("");
+    expect(titleCaseName("McDonald")).toBe("McDonald");
+    expect(titleCaseName("DeVries")).toBe("DeVries");
+    expect(titleCaseName(" McDonald ")).toBe("McDonald");
+  });
+});
+
+describe("invalid / malformed handling", () => {
+  it("reports malformed placeholders and keeps them literal", () => {
+    for (const bad of ["{{first name}}", "{{first-name}}", "{{first_name }", "{{first_name|{a|b}}}"]) {
+      const r = renderTemplate(`Hi ${bad}!`, { first_name: "A" }, opts);
+      expect(r.invalid.length).toBeGreaterThan(0);
+      expect(r.output).toContain("Hi {{");
+    }
+    expect(renderTemplate("{{first name}}", {}, opts).invalid).toEqual(["{{first name}}"]);
+  });
+  it("does not let a bad token swallow a following valid placeholder", () => {
+    const r = renderTemplate("{{first_name }  {{company}}", { company: "Acme" }, opts);
+    expect(r.invalid).toEqual(["{{"]);
+    expect(r.output).toBe("{{first_name }  Acme");
+  });
+  it("unbalanced spintax does not disable other groups", () => {
+    const r = renderTemplate("{Hi|Hello} there {oops|x and {a|b}", {}, opts);
+    expect(r.output).toMatch(/^(Hi|Hello) there /);
+    expect(r.output).not.toMatch(/^\{/);
+    expect(r.invalid.length).toBe(1);
+  });
+  it("inserts values literally without flagging them", () => {
+    const r = renderTemplate("A {{x}} B {{y}}", { x: "{{z}}", y: "{a|b}" }, opts);
+    expect(r.output).toBe("A {{z}} B {a|b}");
+    expect(r.invalid).toEqual([]);
+    expect(r.missing).toEqual([]);
+  });
+  it("whitespace-only value without fallback is missing", () => {
+    expect(renderTemplate("{{x}}", { x: "   " }, opts).missing).toEqual(["x"]);
+  });
+  it("clean template has empty invalid", () => {
+    expect(renderTemplate("Hi {{a|b}} {c|d}", {}, opts).invalid).toEqual([]);
   });
 });

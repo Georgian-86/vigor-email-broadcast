@@ -1,12 +1,20 @@
-import { expandSpintax, seededRng } from "./spintax";
+import { expandSpintaxReport, seededRng } from "./spintax";
 
-const PLACEHOLDER = /\{\{\s*([A-Za-z0-9_]+)\s*(?:\|([^{}]*))?\}\}/g;
+const VALID_SRC = String.raw`\{\{\s*([A-Za-z0-9_]+)\s*(?:\|([^{}]*))?\}\}`;
+const PLACEHOLDER = new RegExp(VALID_SRC, "g");
+// Valid placeholder | any other {{...}} (not spanning another {{) | stray {{ or }}
+const TOKEN = new RegExp(
+  `${VALID_SRC}|\\{\\{(?:(?!\\{\\{)[^])*?\\}\\}|\\{\\{|\\}\\}`,
+  "g",
+);
 const NAME_FIELDS = new Set(["first_name", "last_name"]);
 
 /** "  JOHN " -> "John", "o'neil" -> "O'Neil", "mary-jane" -> "Mary-Jane". */
 export function titleCaseName(s: string): string {
-  return s
-    .trim()
+  const t = s.trim();
+  // Mixed case (McDonald, DeVries) is deliberate: leave as typed.
+  if (t !== t.toLowerCase() && t !== t.toUpperCase()) return t;
+  return t
     .toLowerCase()
     .replace(/(^|[\s'’-])(\p{L})/gu, (_m, sep: string, ch: string) => sep + ch.toUpperCase());
 }
@@ -18,22 +26,36 @@ export function extractPlaceholders(tpl: string): string[] {
   return [...seen];
 }
 
+/** Malformed `{{...}}` tokens and stray `{{` / `}}` in a template (raw text, pre-spintax). */
+export function findInvalidTokens(tpl: string): string[] {
+  const bad: string[] = [];
+  for (const m of tpl.matchAll(TOKEN)) if (m[1] === undefined) bad.push(m[0]);
+  return bad;
+}
+
 /**
  * Spintax is expanded first (seeded, so preview == sent for the same seed),
- * then placeholders are filled. Missing values without a fallback render as ''
- * and are reported in `missing`.
+ * then placeholders are filled in a single pass, so substituted values are never
+ * re-scanned. Missing values without a fallback render as '' and go in `missing`;
+ * malformed placeholders / unbalanced spintax stay literal and go in `invalid`.
+ * The send gate must block when missing.length || invalid.length.
  */
 export function renderTemplate(
   tpl: string,
   vars: Record<string, string | undefined>,
   opts: { seed: string },
-): { output: string; missing: string[] } {
+): { output: string; missing: string[]; invalid: string[] } {
   const lookup = new Map<string, string | undefined>();
   for (const [k, v] of Object.entries(vars)) lookup.set(k.toLowerCase(), v);
 
-  const spun = expandSpintax(tpl, seededRng(opts.seed));
+  const spun = expandSpintaxReport(tpl, seededRng(opts.seed));
   const missing = new Set<string>();
-  const output = spun.replace(PLACEHOLDER, (_m, field: string, fallback: string | undefined) => {
+  const invalid: string[] = [...spun.unbalanced];
+  const output = spun.text.replace(TOKEN, (m, field: string | undefined, fallback: string | undefined) => {
+    if (field === undefined) {
+      invalid.push(m);
+      return m;
+    }
     const key = field.toLowerCase();
     const raw = lookup.get(key)?.trim();
     if (raw) return NAME_FIELDS.has(key) ? titleCaseName(raw) : raw;
@@ -41,5 +63,5 @@ export function renderTemplate(
     missing.add(key);
     return "";
   });
-  return { output, missing: [...missing] };
+  return { output, missing: [...missing], invalid };
 }
