@@ -1,0 +1,123 @@
+"use server";
+
+import { requireUser } from "@/lib/auth/require";
+import { CampaignAccessError, commitImport } from "@/lib/import/commit";
+import { ImportError, parseSheet, suggestMapping, type ParsedSheet } from "@/lib/import/parse";
+import { buildImportPreview, type ColumnMapping, type ImportPreview, type PreviewOptions } from "@/lib/import/preview";
+import { GENERIC_IMPORT_ERROR, IMPORT_ERROR_COPY } from "./copy";
+
+type Failure = { ok: false; error: string };
+const UUID = /^[\da-f]{8}(?:\x2d[\da-f]{4}){3}\x2d[\da-f]{12}$/i;
+// base64 inflates by 4/3; anything past this cannot be a file under parseSheet's 5 MB cap.
+const MAX_BASE64_CHARS = Math.ceil((5 * 1024 * 1024 * 4) / 3) + 16;
+
+export type UploadInfo = {
+  ok: true;
+  headers: string[];
+  suggested: Partial<Record<"email" | "first_name" | "last_name" | "company", string>>;
+  rowCount: number;
+  sample: Record<string, string>[];
+};
+
+/** E2E only: skips real DNS. Ignored in production, like the dev auth bypass. */
+function previewOptions(): PreviewOptions {
+  if (process.env.NODE_ENV !== "production" && process.env.IMPORT_SKIP_MX === "true") {
+    return { resolver: async () => [{}], addrResolver: async () => [{}] };
+  }
+  return {};
+}
+
+async function parse(fileBase64: string, filename: string): Promise<ParsedSheet | Failure> {
+  if (typeof fileBase64 !== "string" || fileBase64.length > MAX_BASE64_CHARS) {
+    return { ok: false, error: IMPORT_ERROR_COPY.too_large };
+  }
+  try {
+    return await parseSheet(Buffer.from(fileBase64, "base64"), String(filename));
+  } catch (e) {
+    if (e instanceof ImportError) return { ok: false, error: IMPORT_ERROR_COPY[e.code] };
+    console.error("import parse failed", e instanceof Error ? e.name : "unknown");
+    return { ok: false, error: GENERIC_IMPORT_ERROR };
+  }
+}
+
+/** The client's mapping is only ever a set of header names; anything else is rejected. */
+function validMapping(raw: unknown, headers: string[]): ColumnMapping | null {
+  if (typeof raw !== "object" || raw === null) return null;
+  const m = raw as Record<string, unknown>;
+  const pick = (k: string): string | undefined | null => {
+    const v = m[k];
+    if (v === undefined || v === "") return undefined;
+    return typeof v === "string" && headers.includes(v) ? v : null;
+  };
+  const email = pick("email");
+  const first_name = pick("first_name");
+  const last_name = pick("last_name");
+  const company = pick("company");
+  if (!email || first_name === null || last_name === null || company === null) return null;
+  return { email, first_name, last_name, company };
+}
+
+const BAD_MAPPING: Failure = {
+  ok: false,
+  error: "Choose the column that holds email addresses, then try again.",
+};
+
+/** Step 1: read the file and suggest a column mapping. Nothing is saved. */
+export async function parseUpload(fileBase64: string, filename: string): Promise<UploadInfo | Failure> {
+  await requireUser();
+  const sheet = await parse(fileBase64, filename);
+  if ("ok" in sheet) return sheet;
+  return {
+    ok: true,
+    headers: sheet.headers,
+    suggested: suggestMapping(sheet.headers),
+    rowCount: sheet.rows.length,
+    sample: sheet.rows.slice(0, 3),
+  };
+}
+
+/** Step 2: classify every row against the team's contacts and suppressions. Nothing is saved. */
+export async function previewImport(
+  fileBase64: string,
+  filename: string,
+  mapping: ColumnMapping,
+): Promise<{ ok: true; preview: ImportPreview } | Failure> {
+  const user = await requireUser();
+  const sheet = await parse(fileBase64, filename);
+  if ("ok" in sheet) return sheet;
+  const m = validMapping(mapping, sheet.headers);
+  if (!m) return BAD_MAPPING;
+  return { ok: true, preview: await buildImportPreview(sheet.rows, m, user.id, previewOptions()) };
+}
+
+/**
+ * Step 3 (ruling R6): there is no stored preview. The file is parsed and classified again here
+ * and only rows that are `new` now are saved, whatever the client last displayed.
+ */
+export async function confirmImport(
+  fileBase64: string,
+  filename: string,
+  mapping: ColumnMapping,
+  campaignId?: string,
+): Promise<{ ok: true; saved: number; linked: number } | Failure> {
+  const user = await requireUser();
+  const sheet = await parse(fileBase64, filename);
+  if ("ok" in sheet) return sheet;
+  const m = validMapping(mapping, sheet.headers);
+  if (!m) return BAD_MAPPING;
+  if (campaignId !== undefined && !UUID.test(campaignId)) return { ok: false, error: "That campaign link is not valid." };
+
+  const p = await buildImportPreview(sheet.rows, m, user.id, previewOptions());
+  try {
+    const res = await commitImport(p.new, user.id, campaignId, {
+      new: p.new.length,
+      alreadyContacted: p.alreadyContacted.length,
+      suppressed: p.suppressed.length,
+      invalid: p.invalid.length,
+    });
+    return { ok: true, ...res };
+  } catch (e) {
+    if (e instanceof CampaignAccessError) return { ok: false, error: `${e.message}. Open the campaign and try again.` };
+    throw e;
+  }
+}

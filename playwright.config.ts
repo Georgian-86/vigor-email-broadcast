@@ -23,6 +23,8 @@ export default defineConfig({
       AUTH_DEV_USER_EMAIL: process.env.AUTH_DEV_USER_EMAIL ?? "maya.chen@vigorlaunchpad.example",
       AUTH_DEV_USER_ROLE: process.env.AUTH_DEV_USER_ROLE ?? "admin",
       SENDING_ENABLED: "false",
+      // Import preview skips real DNS so screenshots are deterministic.
+      IMPORT_SKIP_MX: "true",
       DATABASE_URL: process.env.DATABASE_URL ?? "postgresql://postgres:postgres@localhost:5432/vigor_dev",
     },
   },

@@ -1,6 +1,6 @@
 import { promises as dns } from "node:dns";
 
-type Resolver = (domain: string) => Promise<unknown[]>;
+export type Resolver = (domain: string) => Promise<unknown[]>;
 
 const defaultAddrResolver: Resolver = async (d) => {
   try {

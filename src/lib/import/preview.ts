@@ -1,0 +1,172 @@
+import type { Resolver } from "./mx";
+import { checkMx } from "./mx";
+import { classifyRow } from "./classify";
+import { normalizeEmail } from "./normalize";
+import { withService, withUser } from "@/lib/db/server";
+import type { SuppressionReason } from "@/lib/db/types";
+
+/** A contact emailed by anyone on the team within this many days is held back. */
+export const COOLDOWN_DAYS = 90;
+
+export type ColumnMapping = {
+  email: string;
+  first_name?: string;
+  last_name?: string;
+  company?: string;
+};
+
+/** One sheet row after mapping. `row` is the 1-based data row (the header is not counted). */
+export type Row = {
+  row: number;
+  email: string;
+  first_name: string | null;
+  last_name: string | null;
+  company: string | null;
+};
+
+export type InvalidReason = "invalid" | "role" | "disposable" | "no_mx" | "duplicate_in_file";
+/** `unsubscribe`, `bounce` and the other suppression reasons. */
+export type SuppressedReason = SuppressionReason;
+
+export type ImportPreview = {
+  new: Row[];
+  alreadyContacted: (Row & { by: string; at: string })[];
+  suppressed: (Row & { reason: SuppressedReason })[];
+  invalid: (Row & { reason: InvalidReason })[];
+};
+
+export type PreviewOptions = {
+  /** DNS resolvers for the MX check; tests inject stubs so nothing touches real DNS. */
+  resolver?: Resolver;
+  addrResolver?: Resolver;
+  mxTimeoutMs?: number;
+  now?: Date;
+};
+
+type ContactRow = {
+  email: string;
+  status: string;
+  last_contacted_at: Date | null;
+  last_contacted_by: string | null;
+  by_name: string | null;
+};
+
+const clean = (v: string | undefined): string | null => {
+  const t = (v ?? "").trim();
+  return t === "" ? null : t;
+};
+
+/**
+ * Sorts sheet rows into new / already contacted / suppressed / invalid. Pure with respect to
+ * the database: nothing is written. Never trust a classification computed anywhere else.
+ */
+export async function buildImportPreview(
+  sheetRows: Record<string, string>[],
+  mapping: ColumnMapping,
+  ownerId: string,
+  opts: PreviewOptions = {},
+): Promise<ImportPreview> {
+  const out: ImportPreview = { new: [], alreadyContacted: [], suppressed: [], invalid: [] };
+  const now = opts.now ?? new Date();
+
+  // 1. Syntax, role, disposable and in-file duplicates need no I/O.
+  const seen = new Set<string>();
+  const candidates: Row[] = [];
+  sheetRows.forEach((r, i) => {
+    const raw = (r[mapping.email] ?? "").trim();
+    const base = {
+      row: i + 1,
+      first_name: mapping.first_name ? clean(r[mapping.first_name]) : null,
+      last_name: mapping.last_name ? clean(r[mapping.last_name]) : null,
+      company: mapping.company ? clean(r[mapping.company]) : null,
+    };
+    const cls = classifyRow(raw);
+    if (cls !== "ok") {
+      out.invalid.push({ ...base, email: raw, reason: cls });
+      return;
+    }
+    const email = normalizeEmail(raw)!;
+    if (seen.has(email)) {
+      out.invalid.push({ ...base, email, reason: "duplicate_in_file" });
+      return;
+    }
+    seen.add(email);
+    candidates.push({ ...base, email });
+  });
+  if (candidates.length === 0) return sortByRow(out);
+
+  const emails = candidates.map((c) => c.email);
+  const domains = [...new Set(emails.map((e) => e.split("@")[1]))];
+
+  // 2. Suppressions (email or whole domain) and existing contacts. Both are team-wide reads.
+  const suppressions = await withUser(ownerId, async (c) => {
+    const { rows } = await c.query<{ kind: string; value: string; reason: SuppressedReason }>(
+      "select kind, value, reason from suppressions where (kind = 'email' and value = any($1)) or (kind = 'domain' and value = any($2))",
+      [emails, domains],
+    );
+    return rows;
+  });
+  const bySuppressedEmail = new Map(suppressions.filter((s) => s.kind === "email").map((s) => [s.value, s.reason]));
+  const bySuppressedDomain = new Map(suppressions.filter((s) => s.kind === "domain").map((s) => [s.value, s.reason]));
+
+  // Profiles are readable only by their owner under RLS, so rep names come from the service role.
+  const contacts = await withService(async (c) => {
+    const { rows } = await c.query<ContactRow>(
+      `select c.email, c.status, c.last_contacted_at, c.last_contacted_by,
+              coalesce(nullif(btrim(p.full_name), ''), p.email) as by_name
+         from contacts c left join profiles p on p.id = c.last_contacted_by
+        where c.email = any($1)`,
+      [emails],
+    );
+    return new Map(rows.map((r) => [r.email, r]));
+  });
+
+  const remaining: Row[] = [];
+  for (const cand of candidates) {
+    const reason = bySuppressedEmail.get(cand.email) ?? bySuppressedDomain.get(cand.email.split("@")[1]);
+    if (reason) {
+      out.suppressed.push({ ...cand, reason });
+      continue;
+    }
+    // Contacts that already unsubscribed or bounced stay out even if no suppression row exists.
+    const existing = contacts.get(cand.email);
+    if (existing?.status === "unsubscribed" || existing?.status === "bounced") {
+      out.suppressed.push({ ...cand, reason: existing.status === "bounced" ? "bounce" : "unsubscribe" });
+      continue;
+    }
+    remaining.push(cand);
+  }
+
+  // 3. MX only for rows that could still be imported, so suppressed domains cost no DNS.
+  const mx = await checkMx(
+    remaining.map((c) => c.email.split("@")[1]),
+    opts.resolver,
+    opts.addrResolver,
+    opts.mxTimeoutMs,
+  );
+  const cutoff = now.getTime() - COOLDOWN_DAYS * 86_400_000;
+  for (const cand of remaining) {
+    if (mx.get(cand.email.split("@")[1]) === false) {
+      out.invalid.push({ ...cand, reason: "no_mx" });
+      continue;
+    }
+    const existing = contacts.get(cand.email);
+    const last = existing?.last_contacted_at;
+    if (existing && last && last.getTime() > cutoff) {
+      const by = existing.last_contacted_by === ownerId ? "You" : (existing.by_name ?? "A teammate");
+      out.alreadyContacted.push({ ...cand, by, at: last.toISOString() });
+      continue;
+    }
+    out.new.push(cand);
+  }
+  return sortByRow(out);
+}
+
+function sortByRow(p: ImportPreview): ImportPreview {
+  const byRow = (a: Row, b: Row) => a.row - b.row;
+  p.new.sort(byRow);
+  p.alreadyContacted.sort(byRow);
+  p.suppressed.sort(byRow);
+  p.invalid.sort(byRow);
+  return p;
+}
