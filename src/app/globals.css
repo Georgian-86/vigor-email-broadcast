@@ -1,26 +1,280 @@
 @import "tailwindcss";
 
+/*
+ * Vigor Outreach design tokens. Binding spec: docs/03-design-system.md §2.
+ * Every color is a 6-digit hex so tests/design/contrast.test.ts can verify it.
+ * Components reference these only through the Tailwind names in @theme below.
+ */
+
+/* Dark is the default theme. */
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --bg: #0F0F0E;
+  --surface-1: #161615;
+  --surface-2: #1E1E1C;
+  --surface-3: #272725;
+  --border: #2A2A27;
+  /* Lifted from #3A3A36 to reach 3:1 against --bg and --surface-1 (WCAG 1.4.11). */
+  --border-strong: #65645E;
+  --text: #EDEDE9;
+  --text-muted: #A3A29B;
+  --text-faint: #86857E;
+  --accent: #0356AB;
+  --accent-fg: #FFFFFF;
+  --accent-text: #4D9BF0;
+  /* #0356AB at 18% over --surface-1 */
+  --accent-subtle: #132230;
+  --success: #4CB782;
+  --warning: #D9A441;
+  --danger: #EF5D5D;
+  --info: #7AA2C7;
+  --brand-tile: #0F0F0E;
+
+  --scrim: rgb(5 5 4 / 0.72);
+  --shadow-1: none;
+  --shadow-2: none;
+  --shadow-3: 0 16px 48px -12px rgb(0 0 0 / 0.55);
+
+  /* Radius is locked: --radius-sm 6px and --radius-lg 14px live in @theme below. */
+  --radius: 10px;
+
+  --dur-fast: 120ms;
+  --dur: 180ms;
+  --dur-slow: 240ms;
+  --ease: cubic-bezier(0.2, 0, 0, 1);
+
+  color-scheme: dark;
 }
 
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+[data-theme="light"] {
+  --bg: #FAFAF8;
+  --surface-1: #FFFFFF;
+  --surface-2: #F4F4F1;
+  --surface-3: #EBEBE7;
+  --border: #E4E3DE;
+  /* Darkened from #CFCEC8 to reach 3:1 against --bg and --surface-1 (WCAG 1.4.11). */
+  --border-strong: #8D8C86;
+  --text: #161615;
+  --text-muted: #5C5B55;
+  /* Darkened from #7A7972, which was 4.37:1 on --surface-1 (spec requires >= 4.5:1). */
+  --text-faint: #6F6E67;
+  --accent: #0356AB;
+  --accent-fg: #FFFFFF;
+  --accent-text: #0356AB;
+  /* #0356AB at 8% over --surface-1 (white) */
+  --accent-subtle: #EBF1F8;
+  /* Darkened from #1F7A4D so badge text clears 4.5:1 on its tint over --surface-2. */
+  --success: #1C7349;
+  --warning: #8A5A00;
+  --danger: #B42318;
+  --info: #2F5F8A;
+  --brand-tile: #0F0F0E;
+
+  --scrim: rgb(22 22 21 / 0.4);
+  --shadow-1: 0 1px 2px rgb(22 22 21 / 0.06);
+  --shadow-2: 0 8px 24px -8px rgb(22 22 21 / 0.12);
+  --shadow-3: 0 16px 48px -12px rgb(22 22 21 / 0.24);
+
+  color-scheme: light;
 }
 
-@media (prefers-color-scheme: dark) {
+@media (prefers-reduced-motion: reduce) {
   :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+    --dur-fast: 0ms;
+    --dur: 0ms;
+    --dur-slow: 0ms;
   }
 }
 
-body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+@theme inline {
+  --color-*: initial;
+  --color-bg: var(--bg);
+  --color-surface-1: var(--surface-1);
+  --color-surface-2: var(--surface-2);
+  --color-surface-3: var(--surface-3);
+  --color-border: var(--border);
+  --color-border-strong: var(--border-strong);
+  --color-text: var(--text);
+  --color-muted: var(--text-muted);
+  --color-faint: var(--text-faint);
+  --color-accent: var(--accent);
+  --color-accent-fg: var(--accent-fg);
+  --color-accent-text: var(--accent-text);
+  --color-accent-subtle: var(--accent-subtle);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-danger: var(--danger);
+  --color-info: var(--info);
+  --color-brand-tile: var(--brand-tile);
+  --color-scrim: var(--scrim);
+  --color-transparent: transparent;
+  --color-current: currentColor;
+
+  --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, monospace;
+
+  /* Type scale: ratio 1.2, base 14px (design §2.2). */
+  --text-*: initial;
+  --text-xs: 12px;
+  --text-xs--line-height: 16px;
+  --text-xs--font-weight: 500;
+  --text-xs--letter-spacing: 0.01em;
+  --text-sm: 14px;
+  --text-sm--line-height: 20px;
+  --text-base: 16px;
+  --text-base--line-height: 24px;
+  --text-lg: 20px;
+  --text-lg--line-height: 28px;
+  --text-lg--font-weight: 600;
+  --text-lg--letter-spacing: -0.01em;
+  --text-xl: 24px;
+  --text-xl--line-height: 32px;
+  --text-xl--font-weight: 600;
+  --text-xl--letter-spacing: -0.015em;
+  --text-2xl: 30px;
+  --text-2xl--line-height: 36px;
+  --text-2xl--font-weight: 600;
+  --text-2xl--letter-spacing: -0.02em;
+  --text-display: 40px;
+  --text-display--line-height: 44px;
+  --text-display--font-weight: 500;
+  --text-display--letter-spacing: -0.03em;
+
+  --tracking-caps: 0.04em;
+
+  /* Radius is locked to three steps (design §2.3). */
+  --radius-*: initial;
+  --radius-sm: 6px;
+  --radius-md: var(--radius);
+  --radius-lg: 14px;
+
+  --shadow-*: initial;
+  --shadow-raised: var(--shadow-1);
+  --shadow-overlay: var(--shadow-2);
+  --shadow-dialog: var(--shadow-3);
+
+  --ease-standard: var(--ease);
+  --default-transition-duration: var(--dur-fast);
+  --default-transition-timing-function: var(--ease);
+
+  --breakpoint-sm: 640px;
+  --breakpoint-md: 768px;
+  --breakpoint-lg: 1024px;
+  --breakpoint-xl: 1280px;
+
+  --animate-fade-in: fade-in var(--dur) var(--ease);
+  --animate-fade-out: fade-out var(--dur-fast) var(--ease);
+  --animate-dialog-in: dialog-in var(--dur-slow) var(--ease);
+  --animate-dialog-out: fade-out var(--dur) var(--ease);
+  --animate-pop-in: pop-in var(--dur) var(--ease);
+  --animate-sheet-in: sheet-in var(--dur-slow) var(--ease);
+  --animate-toast-in: toast-in var(--dur) var(--ease);
+  --animate-spin: spin 800ms linear infinite;
+  --animate-pulse: pulse 1.6s var(--ease) infinite;
+}
+
+/* Radix exposes state through data attributes; these keep markup free of arbitrary variants. */
+@custom-variant light (&:where([data-theme="light"], [data-theme="light"] *));
+@custom-variant state-open (&[data-state="open"]);
+@custom-variant state-closed (&[data-state="closed"]);
+@custom-variant state-active (&[data-state="active"]);
+@custom-variant highlighted (&[data-highlighted]);
+@custom-variant swipe-end (&[data-swipe="end"]);
+@custom-variant drag-over (&[data-drag="over"]);
+@custom-variant active-nav (&[aria-current="page"]);
+@custom-variant current-step (&[aria-current="step"]);
+@custom-variant placeholder-shown (&[data-placeholder]);
+
+@utility duration-fast {
+  transition-duration: var(--dur-fast);
+}
+@utility duration-base {
+  transition-duration: var(--dur);
+}
+@utility duration-slow {
+  transition-duration: var(--dur-slow);
+}
+/* Press feedback for buttons (design §3: active translateY 0.5px). */
+@utility press {
+  &:active:not(:disabled):not([aria-disabled="true"]) {
+    transform: translateY(0.5px);
+  }
+}
+/* Hover shifts any fill a step toward the text color: lighter in dark, darker in light. */
+@utility hover-tint {
+  background-image: linear-gradient(var(--tint, transparent), var(--tint, transparent));
+  &:hover:not(:disabled):not([aria-disabled="true"]) {
+    --tint: color-mix(in srgb, var(--text) 8%, transparent);
+  }
+}
+@utility tabular {
+  font-variant-numeric: tabular-nums;
+}
+/* Focus: 2px accent-text ring with a 2px canvas offset, keyboard only (design §2.3). */
+@utility focus-ring {
+  &:focus-visible {
+    outline: 2px solid var(--accent-text);
+    outline-offset: 2px;
+  }
+}
+@utility focus-ring-inset {
+  &:focus-visible {
+    outline: 2px solid var(--accent-text);
+    outline-offset: -2px;
+  }
+}
+
+@keyframes fade-in {
+  from { opacity: 0; }
+}
+@keyframes fade-out {
+  to { opacity: 0; }
+}
+@keyframes dialog-in {
+  from { opacity: 0; transform: translateY(4px) scale(0.98); }
+}
+@keyframes pop-in {
+  from { opacity: 0; transform: translateY(-2px); }
+}
+@keyframes sheet-in {
+  from { transform: translateX(-100%); }
+}
+@keyframes toast-in {
+  from { opacity: 0; transform: translateY(8px); }
+}
+@keyframes pulse {
+  50% { opacity: 0.55; }
+}
+
+@layer base {
+  *,
+  ::before,
+  ::after {
+    border-color: var(--border);
+  }
+  html {
+    background: var(--bg);
+    color: var(--text);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+  }
+  body {
+    font-family: var(--font-sans);
+    font-size: 14px;
+    line-height: 20px;
+    min-height: 100dvh;
+  }
+  ::selection {
+    background: var(--accent);
+    color: var(--accent-fg);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    ::before,
+    ::after {
+      animation-duration: 0ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0ms !important;
+    }
+  }
 }

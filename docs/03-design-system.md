@@ -29,20 +29,22 @@ Neutrals are warm (OKLCH hue ≈ 85, chroma ≤ 0.006). Surfaces step up in ligh
 | `--bg` | `#0F0F0E` | `#FAFAF8` | App canvas |
 | `--surface-1` | `#161615` | `#FFFFFF` | Cards, table body, sidebar |
 | `--surface-2` | `#1E1E1C` | `#F4F4F1` | Hover rows, inputs, nested panels |
-| `--surface-3` | `#272725` | `#EBEBE7` | Popovers, dialogs, active nav item |
+| `--surface-3` | `#272725` | `#EBEBE7` | Popovers, dialogs, toasts (dark). In light, overlays use `--surface-1` + shadow |
 | `--border` | `#2A2A27` | `#E4E3DE` | Hairlines: inputs, table rows |
-| `--border-strong` | `#3A3A36` | `#CFCEC8` | Focus-adjacent, dividers that must read |
+| `--border-strong` | `#65645E` | `#8D8C86` | Control boundaries that must read: input hover, dropzone, stepper (≥ 3:1 on `--bg`/`--surface-1`) |
 | `--text` | `#EDEDE9` | `#161615` | Primary text, numerals |
 | `--text-muted` | `#A3A29B` | `#5C5B55` | Secondary text, labels |
-| `--text-faint` | `#86857E` | `#7A7972` | Placeholders, disabled, meta (≥ 4.5:1 on `--surface-1`) |
+| `--text-faint` | `#86857E` | `#6F6E67` | Placeholders, disabled, meta (≥ 4.5:1 on `--surface-1`) |
 | `--accent` | `#0356AB` | `#0356AB` | **Vigor cobalt** (from the logo). Fills only: primary button, selected nav pill, meter fill. White text on it = 7.18:1 |
 | `--accent-fg` | `#FFFFFF` | `#FFFFFF` | Text/icons on `--accent` |
 | `--accent-text` | `#4D9BF0` | `#0356AB` | Accent as text or line: links, focus ring, active tab underline, active nav marker. Dark 6.63:1 on `--bg`, light 6.87:1 on `--bg` |
 | `--accent-subtle` | `#0356AB` at 18% over `--surface-1` | `#0356AB` at 8% over white | Selected row, active tab background |
-| `--success` | `#4CB782` | `#1F7A4D` | Sent, replied, healthy |
+| `--success` | `#4CB782` | `#1C7349` | Sent, replied, healthy |
 | `--warning` | `#D9A441` | `#8A5A00` | Warming up, near cap, lint warnings |
 | `--danger` | `#EF5D5D` | `#B42318` | Bounced, failed, paused by breaker, destructive |
 | `--info` | `#7AA2C7` | `#2F5F8A` | Drafted, scheduled |
+
+**Token amendments (Task 5.5):** the original `--border-strong` (`#3A3A36` / `#CFCEC8`) was 1.7:1 / 1.5:1 against `--bg`, light `--text-faint` `#7A7972` was 4.37:1 on `--surface-1`, and light `--success` `#1F7A4D` fell under 4.5:1 on its own 10% badge tint over `--surface-2`. The values above are the nearest warm greys / greens that pass `tests/design/contrast.test.ts`.
 
 Semantic colors are never the only signal: every status pairs color with an icon and a word (colorblind-safe).
 
