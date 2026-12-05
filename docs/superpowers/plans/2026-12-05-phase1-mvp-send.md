@@ -12,7 +12,7 @@
 
 ## Global Constraints
 
-- Node 20 LTS; TypeScript `strict: true`; no `any` in `src/lib`.
+- Node 22 LTS (Node 20 is EOL since 2026-04-30); TypeScript `strict: true`; no `any` in `src/lib`.
 - Emails stored `trim().toLowerCase()`.
 - Hard per-mailbox max **100/day**; `DOMAIN_DAILY_CAP` default **500**; warm-up `RAMP = [20, 40, 70, 100]` by week.
 - Random gap between sends per mailbox: **90–300 s** default.
