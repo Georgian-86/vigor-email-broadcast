@@ -167,6 +167,78 @@
     "ast_hash": "ad9e5774d8b84ee4fd252d056ae1e98f",
     "semantic_hash": ""
   },
+  "src/app/auth/callback/route.ts": {
+    "mtime": 1796494515.2207985,
+    "seen": 1796494527.381269,
+    "ast_hash": "4ea3ced030eed96bd7fd9719dfaf3003",
+    "semantic_hash": ""
+  },
+  "src/app/login/login-button.tsx": {
+    "mtime": 1796494515.2223172,
+    "seen": 1796494527.3813045,
+    "ast_hash": "318fd278d66bc3e28e12fefe216f2e0b",
+    "semantic_hash": ""
+  },
+  "src/app/login/page.tsx": {
+    "mtime": 1796494515.2234957,
+    "seen": 1796494527.3813057,
+    "ast_hash": "cc1a601ecdabef04a5fbe9db78dbf0a6",
+    "semantic_hash": ""
+  },
+  "src/lib/auth/dev.ts": {
+    "mtime": 1796494515.2140245,
+    "seen": 1796494527.3813229,
+    "ast_hash": "824a3086a08f2a67d01d02f3adf39211",
+    "semantic_hash": ""
+  },
+  "src/lib/auth/domain.ts": {
+    "mtime": 1796494515.21039,
+    "seen": 1796494527.3813236,
+    "ast_hash": "0db3d6ec67665f2f00d3f551a5dac5eb",
+    "semantic_hash": ""
+  },
+  "src/lib/auth/paths.ts": {
+    "mtime": 1796494515.2154088,
+    "seen": 1796494527.3813243,
+    "ast_hash": "2d3acbe9fe020ea8e29bb12f935261e6",
+    "semantic_hash": ""
+  },
+  "src/lib/auth/require.ts": {
+    "mtime": 1796494515.2182856,
+    "seen": 1796494527.3813255,
+    "ast_hash": "7118173da8a85b4c1568518c72566b1b",
+    "semantic_hash": ""
+  },
+  "src/lib/supabase/server.ts": {
+    "mtime": 1796494515.2170634,
+    "seen": 1796494527.381363,
+    "ast_hash": "5d6fbc446de0c558e0762546e567102d",
+    "semantic_hash": ""
+  },
+  "src/middleware.ts": {
+    "mtime": 1796494515.219462,
+    "seen": 1796494527.3813794,
+    "ast_hash": "f43c11df3a03f5a27ee790b060af0565",
+    "semantic_hash": ""
+  },
+  "tests/auth/dev.test.ts": {
+    "mtime": 1796494492.3338237,
+    "seen": 1796494527.3813803,
+    "ast_hash": "9a125c01cb430057af6d50182501e668",
+    "semantic_hash": ""
+  },
+  "tests/auth/domain.test.ts": {
+    "mtime": 1796494492.3303893,
+    "seen": 1796494527.381381,
+    "ast_hash": "305c57fc70b944f21338b6a8436eec15",
+    "semantic_hash": ""
+  },
+  "tests/auth/require.int.test.ts": {
+    "mtime": 1796494492.334968,
+    "seen": 1796494527.3813818,
+    "ast_hash": "86012677f2a47a80ceb16d277ecd5a50",
+    "semantic_hash": ""
+  },
   "package-lock.json": {
     "mtime": 1796493971.7223706,
     "seen": 1796493997.5395653,
