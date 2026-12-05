@@ -1,0 +1,1 @@
+-- Intentionally empty: profiles are created by the handle_new_user trigger on first sign-in.
