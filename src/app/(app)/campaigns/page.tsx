@@ -1,0 +1,98 @@
+import Link from "next/link";
+import { Plus, Send } from "lucide-react";
+import { PageHeader } from "@/components/shell/page-header";
+import { Button } from "@/components/ui/button";
+import { EmptyState } from "@/components/ui/empty-state";
+import { ICON } from "@/components/ui/icon";
+import { Meter } from "@/components/ui/meter";
+import { StatusBadge } from "@/components/ui/status-badge";
+import { Table, TableBody, TableCell, TableEmpty, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { requireUser } from "@/lib/auth/require";
+import { MODE_LABEL, formatWhen } from "@/lib/campaign/format";
+import { listCampaigns } from "@/lib/campaign/queries";
+
+export const metadata = { title: "Campaigns" };
+
+export default async function CampaignsPage() {
+  const user = await requireUser();
+  const campaigns = await listCampaigns(user.id);
+  const newButton = (
+    <Button asChild variant="primary">
+      <Link href="/campaigns/new">
+        <Plus {...ICON} />
+        New campaign
+      </Link>
+    </Button>
+  );
+  return (
+    <>
+      <PageHeader
+        title="Campaigns"
+        description="Each campaign sends one template to a list of contacts from your own mailbox, inside a sending window."
+        actions={campaigns.length > 0 ? newButton : undefined}
+      />
+      <Table>
+        <TableHeader>
+          <TableRow>
+            <TableHead>Campaign</TableHead>
+            <TableHead>Status</TableHead>
+            <TableHead className="max-md:hidden">Mode</TableHead>
+            <TableHead className="max-sm:hidden">Progress</TableHead>
+            <TableHead className="max-lg:hidden">Starts</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {campaigns.length === 0 ? (
+            <TableEmpty columns={5}>
+              <EmptyState
+                icon={<Send {...ICON} />}
+                title="No campaigns yet"
+                description="Pick contacts and a template, set a sending window, and the engine paces the emails from your mailbox."
+                action={newButton}
+              />
+            </TableEmpty>
+          ) : (
+            campaigns.map((c) => {
+              const href = c.status === "draft" ? `/campaigns/new?id=${c.id}` : `/campaigns/${c.id}`;
+              const total = c.messages || c.contacts;
+              return (
+                <TableRow key={c.id}>
+                  <TableCell className="max-w-72 py-2">
+                    <Link
+                      href={href}
+                      className="focus-ring block truncate rounded-sm font-medium text-text hover:text-accent-text"
+                    >
+                      {c.name}
+                    </Link>
+                    <span className="block truncate font-mono text-xs text-faint">{c.mailbox_email}</span>
+                  </TableCell>
+                  <TableCell>
+                    <StatusBadge kind="campaign" status={c.status} />
+                  </TableCell>
+                  <TableCell className="text-muted max-md:hidden">{MODE_LABEL[c.mode]}</TableCell>
+                  <TableCell className="w-56 max-sm:hidden">
+                    {c.messages > 0 ? (
+                      <div className="flex items-center gap-3">
+                        <Meter value={c.done} max={c.messages} label={`${c.name} progress`} className="w-24" />
+                        <span className="tabular font-mono text-xs text-muted">
+                          {c.done} / {c.messages}
+                        </span>
+                      </div>
+                    ) : (
+                      <span className="text-xs text-faint">
+                        {total} {total === 1 ? "contact" : "contacts"}, not scheduled
+                      </span>
+                    )}
+                  </TableCell>
+                  <TableCell mono className="text-xs text-muted max-lg:hidden">
+                    {c.start_at ? formatWhen(c.start_at, c.timezone) : "Not set"}
+                  </TableCell>
+                </TableRow>
+              );
+            })
+          )}
+        </TableBody>
+      </Table>
+    </>
+  );
+}

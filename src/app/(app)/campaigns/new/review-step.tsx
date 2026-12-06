@@ -1,0 +1,153 @@
+import Link from "next/link";
+import { Callout } from "@/components/ui/callout";
+import { Stat, StatGroup } from "@/components/ui/stat";
+import { estimateSchedule } from "@/lib/campaign/eta";
+import { MODE_LABEL, dayList, formatLocalDay, formatWhen, tzLabel } from "@/lib/campaign/format";
+import type { CampaignView, ReviewCheck } from "@/lib/campaign/queries";
+import { MIN_GAP_FLOOR_S, dailyCap } from "@/lib/engine/pacing";
+import { ScheduleButton } from "./schedule-button";
+import { Unresolved } from "./unresolved";
+import { stepHref } from "./wizard-footer";
+
+const MS_PER_DAY = 86_400_000;
+
+function capNote(m: CampaignView["mailbox"], now: Date): string {
+  if (m.status === "paused") return "Mailbox is paused";
+  if (m.status === "active") return "Mailbox daily limit";
+  if (!m.warmup_started_on) return "Warming up, week 1 of 4";
+  const days = Math.floor((now.getTime() - Date.parse(`${m.warmup_started_on.slice(0, 10)}T00:00:00Z`)) / MS_PER_DAY);
+  return `Warming up, week ${Math.min(4, Math.max(1, Math.floor(days / 7) + 1))} of 4`;
+}
+
+function Row({ label, children, href }: { label: string; children: React.ReactNode; href?: string }) {
+  return (
+    <div className="flex flex-col gap-1 py-3 sm:flex-row sm:gap-6">
+      <dt className="text-sm text-muted sm:w-40 sm:shrink-0">{label}</dt>
+      <dd className="flex min-w-0 flex-1 items-baseline justify-between gap-4 text-sm text-text">
+        <span className="min-w-0 wrap-break-word">{children}</span>
+        {href && (
+          <Link href={href} className="focus-ring shrink-0 rounded-sm text-sm text-accent-text hover:underline">
+            Change
+          </Link>
+        )}
+      </dd>
+    </div>
+  );
+}
+
+/** Restates everything the rep chose, today's cap and an ETA, then schedules (design §4). */
+export function ReviewStep({
+  camp,
+  check,
+  sendingEnabled,
+  now,
+}: {
+  camp: CampaignView;
+  check: ReviewCheck;
+  sendingEnabled: boolean;
+  now: Date;
+}) {
+  const window = {
+    timezone: camp.timezone,
+    window_start: camp.window_start,
+    window_end: camp.window_end,
+    send_days: camp.send_days,
+  };
+  const start = camp.start_at && camp.start_at > now ? camp.start_at : now;
+  let eta: ReturnType<typeof estimateSchedule> = null;
+  try {
+    const lo = Math.max(camp.mailbox.min_gap_s, MIN_GAP_FLOOR_S);
+    eta = estimateSchedule({
+      count: camp.contacts,
+      mailbox: camp.mailbox,
+      window,
+      start,
+      gapSeconds: { min: lo, max: Math.max(camp.mailbox.max_gap_s, lo) },
+    });
+  } catch {
+    eta = null;
+  }
+  const noun = camp.mode === "draft" ? "draft" : "email";
+  const plural = (n: number) => `${n} ${noun}${n === 1 ? "" : "s"}`;
+  const id = camp.id;
+
+  return (
+    <section aria-label="Review" className="flex flex-col gap-6">
+      <StatGroup>
+        <Stat label="Contacts" value={String(camp.contacts)} sub={plural(camp.contacts)} />
+        <Stat label="Today's cap" value={String(dailyCap(camp.mailbox, now))} sub={capNote(camp.mailbox, now)} />
+        <Stat
+          label="Sending days"
+          value={eta ? `≈ ${eta.days}` : "—"}
+          sub={
+            eta && eta.lastDay
+              ? `at up to ${Math.min(eta.perDay, eta.todayCap)} a day at first, ending about ${formatLocalDay(eta.lastDay)}`
+              : "Cannot send until the mailbox is active"
+          }
+        />
+      </StatGroup>
+
+      <dl className="flex max-w-3xl flex-col divide-y divide-border rounded-md bg-surface-1 px-6 py-2 shadow-raised">
+        <Row label="Contacts" href={stepHref(id, "contacts")}>
+          {camp.contacts} {camp.contacts === 1 ? "prospect" : "prospects"}
+        </Row>
+        <Row label="Template" href={stepHref(id, "template")}>
+          {camp.template?.name ?? <span className="text-danger">None chosen</span>}
+        </Row>
+        <Row label="Mode" href={stepHref(id, "mode")}>
+          {MODE_LABEL[camp.mode]}
+        </Row>
+        <Row label="Send from">
+          <span className="font-mono">{camp.mailbox.email}</span>
+        </Row>
+        <Row label="Window" href={stepHref(id, "schedule")}>
+          <span className="tabular font-mono">
+            {camp.window_start} to {camp.window_end}
+          </span>{" "}
+          ({tzLabel(camp.timezone)}), {dayList(camp.send_days)}
+        </Row>
+        <Row label="Starts" href={stepHref(id, "schedule")}>
+          <span className="tabular font-mono">{formatWhen(start, camp.timezone)}</span>
+          {start === now && <span className="text-muted"> (now)</span>}
+        </Row>
+      </dl>
+
+      <div className="flex max-w-3xl flex-col gap-3">
+        {!sendingEnabled && (
+          <Callout tone="info" title="Sending is off in this environment">
+            Messages will be recorded as {camp.mode === "draft" ? "drafted" : "sent"} on schedule, but nothing is
+            delivered to Gmail. Only production delivers.
+          </Callout>
+        )}
+        {camp.mode === "draft" && (
+          <Callout tone="info" title="Drafts land in your Gmail Drafts folder">
+            You send each one yourself. If a prospect unsubscribes after their draft is created, the draft stays in
+            Gmail: delete it by hand.
+          </Callout>
+        )}
+        {camp.mailbox.status === "paused" && (
+          <Callout tone="warning" title="Your mailbox is paused">
+            Nothing goes out from {camp.mailbox.email} until an admin resumes it. You can still schedule now.
+          </Callout>
+        )}
+        {!check.ok && check.kind === "unresolved" && <Unresolved rows={check.rows} total={check.total} />}
+        {!check.ok && check.kind !== "unresolved" && (
+          <Callout tone="danger" title="Not ready to schedule">
+            {check.message}
+          </Callout>
+        )}
+        <p className="text-sm text-muted">
+          Right before each {noun} is created, the suppression list and the team&rsquo;s 90-day contact history are
+          checked again; contacts that fail are skipped, not emailed.
+        </p>
+      </div>
+
+      <ScheduleButton
+        campaignId={id}
+        label={`Schedule ${plural(camp.contacts)}`}
+        disabled={!check.ok}
+        back={{ href: stepHref(id, "schedule"), label: "Schedule" }}
+      />
+    </section>
+  );
+}

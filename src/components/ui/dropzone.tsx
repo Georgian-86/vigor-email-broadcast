@@ -19,6 +19,8 @@ export interface DropzoneProps {
   /** Shown to the user, e.g. "CSV or XLSX". */
   acceptLabel: string;
   maxBytes?: number;
+  /** What to do about an oversize file; defaults to advice for spreadsheets. */
+  tooLargeHint?: string;
   disabled?: boolean;
   className?: string;
 }
@@ -36,6 +38,7 @@ export function Dropzone({
   accept,
   acceptLabel,
   maxBytes = 5 * MB,
+  tooLargeHint = "Split the sheet or remove unused columns.",
   disabled,
   className,
 }: DropzoneProps) {
@@ -44,12 +47,12 @@ export function Dropzone({
   const [over, setOver] = React.useState(false);
   const [localError, setLocalError] = React.useState<string | null>(null);
   const busy = state.status === "uploading";
-  const limit = `${Math.round(maxBytes / MB)} MB`;
+  const limit = maxBytes >= MB ? `${Math.round(maxBytes / MB)} MB` : `${Math.round(maxBytes / 1024)} KB`;
 
   function take(file: File | undefined) {
     if (!file) return;
     if (file.size > maxBytes) {
-      setLocalError(`${file.name} is larger than ${limit}. Split the sheet or remove unused columns.`);
+      setLocalError(`${file.name} is larger than ${limit}. ${tooLargeHint}`);
       return;
     }
     setLocalError(null);
