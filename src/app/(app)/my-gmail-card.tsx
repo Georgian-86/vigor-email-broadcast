@@ -1,7 +1,8 @@
-import { CircleCheck, CircleDashed, Link2, Mail, RefreshCw, TriangleAlert, Unlink } from "lucide-react";
+import { CircleCheck, CircleDashed, Link2, Mail, RefreshCw, TriangleAlert } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ICON } from "@/components/ui/icon";
+import { DisconnectGmailButton } from "./disconnect-gmail-button";
 import type { MyGmailMailbox } from "@/lib/gmail/my-gmail";
 
 const dateFmt = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
@@ -12,17 +13,6 @@ function ConnectForm({ label, reconnect }: { label: string; reconnect?: boolean 
     <form action="/api/gmail/connect" method="post">
       <Button type="submit" variant="secondary" icon={reconnect ? <RefreshCw {...ICON} /> : <Link2 {...ICON} />}>
         {label}
-      </Button>
-    </form>
-  );
-}
-
-function DisconnectForm({ id, email }: { id: string; email: string }) {
-  return (
-    <form action="/api/gmail/disconnect" method="post">
-      <input type="hidden" name="mailboxId" value={id} />
-      <Button type="submit" variant="ghost" icon={<Unlink {...ICON} />} aria-label={`Disconnect ${email}`}>
-        Disconnect
       </Button>
     </form>
   );
@@ -63,11 +53,11 @@ export function MyGmailCard({ mailboxes }: { mailboxes: MyGmailMailbox[] }) {
             </div>
             <div className="flex shrink-0 items-center gap-2">
               {state === "connected" ? (
-                <DisconnectForm id={m.id} email={m.email} />
+                <DisconnectGmailButton id={m.id} email={m.email} />
               ) : state === "needs_reconnect" ? (
                 <>
                   <ConnectForm label="Reconnect Gmail" reconnect />
-                  <DisconnectForm id={m.id} email={m.email} />
+                  <DisconnectGmailButton id={m.id} email={m.email} />
                 </>
               ) : (
                 <ConnectForm label="Connect Gmail" />

@@ -74,3 +74,14 @@ test("unknown ?gmail values render nothing and are never echoed", async ({ page 
   await expect(page.getByRole("heading", { name: "Overview", level: 1 })).toBeVisible();
   await expect(page.getByText("owned")).toHaveCount(0);
 });
+
+test("disconnect asks for confirmation first and can be cancelled", async ({ page }) => {
+  await setBox("connected");
+  await page.goto("/");
+  await page.getByRole("region", { name: "My Gmail" }).getByRole("button", { name: /Disconnect/ }).click();
+  const dialog = page.getByRole("alertdialog", { name: "Disconnect Gmail?" });
+  await expect(dialog).toContainText("Queued emails wait until you reconnect.");
+  await dialog.getByRole("button", { name: "Keep connected" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "My Gmail" })).toContainText("Connected");
+});

@@ -1,3 +1,4 @@
+import { createDraftCampaign } from "@/lib/campaign/draft";
 import type { Pool } from "pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { Sender } from "@/lib/gmail/client";
@@ -137,6 +138,24 @@ beforeEach(async () => {
 });
 
 describe("scheduleCampaign", () => {
+  it("refuses mode draft on an oauth mailbox (mode step bypassed) and leaves the campaign a draft", async () => {
+    await q("update mailboxes set auth_mode = 'oauth' where id = $1", [mailbox]);
+    const c = await draft();
+    await q("update campaigns set mode = 'draft' where id = $1", [c.id]);
+    await expect(scheduleCampaign(c.id, rep)).rejects.toMatchObject({ code: "draft_unsupported_oauth" });
+    expect(await status(c.id)).toBe("draft");
+    expect(await messages(c.id)).toEqual([]);
+  });
+
+  it("a campaign created on an oauth mailbox defaults to mode send; dwd stays draft", async () => {
+    const dwd = await createDraftCampaign(rep, { name: "a", mailboxId: mailbox });
+    await q("update mailboxes set auth_mode = 'oauth' where id = $1", [mailbox]);
+    const oauth = await createDraftCampaign(rep, { name: "b", mailboxId: mailbox });
+    const rows = await q<{ id: string; mode: string }>("select id, mode from campaigns where id = any($1)", [[dwd, oauth]]);
+    expect(rows.find((r) => r.id === dwd)?.mode).toBe("draft");
+    expect(rows.find((r) => r.id === oauth)?.mode).toBe("send");
+  });
+
   it("throws UnresolvedPlaceholders when a row is missing company and has no fallback", async () => {
     const c = await draft({ contacts: [{}, { company: null }, { company: "  " }] });
     const err = await scheduleCampaign(c.id, rep).catch((e: unknown) => e);

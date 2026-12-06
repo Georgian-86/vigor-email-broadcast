@@ -38,7 +38,10 @@ export async function createDraftCampaign(
     // A rep's own mailbox only. RLS raises on someone else's; this also covers admins, whose RLS
     // reach is wider: a campaign sends from its owner's mailbox.
     const { rows } = await c.query<{ id: string }>(
-      "insert into campaigns (owner_id, mailbox_id, name) values ($1, $2, $3) returning id",
+      `insert into campaigns (owner_id, mailbox_id, name, mode)
+       values ($1, $2, $3, coalesce((select case when auth_mode = 'oauth' then 'send' else 'draft' end
+                                       from mailboxes where id = $2), 'draft'))
+       returning id`,
       [userId, input.mailboxId, name],
     );
     const owner = await c.query<{ owner_id: string }>("select owner_id from mailboxes where id = $1", [input.mailboxId]);

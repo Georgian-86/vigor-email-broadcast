@@ -23,7 +23,7 @@ describe("gmailNotice", () => {
     expect(gmailNotice("no_mailbox")?.body).toContain("Ask an admin to add your mailbox first");
     expect(gmailNotice("scope_missing")?.body).toContain("Send email on your behalf");
     expect(gmailNotice("state")?.title).toContain("expired");
-    expect(gmailNotice("config")?.title).toContain("isn't set up yet".replace("isn't", "is not"));
+    expect(gmailNotice("config")?.title).toContain("is not set up yet");
   });
   it("ignores anything outside the vocabulary and never echoes it", () => {
     for (const v of ["<script>alert(1)</script>", "", "Connected", undefined, ["connected"], 5, "__proto__"])

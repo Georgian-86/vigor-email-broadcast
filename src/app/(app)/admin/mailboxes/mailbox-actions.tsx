@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { useRouter } from "next/navigation";
-import { Plus, Send, Unlink } from "lucide-react";
+import { Plus, Send } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Callout } from "@/components/ui/callout";
 import {
@@ -50,18 +50,6 @@ export function TestMailboxButton({ id }: { id: string }) {
     <Button size="sm" icon={<Send {...ICON} />} loading={busy} onClick={run}>
       Test connection
     </Button>
-  );
-}
-
-/** Admin disconnect: a plain form POST to the route (Origin-checked there); it redirects to Overview with the result. */
-export function DisconnectMailboxForm({ id, email }: { id: string; email: string }) {
-  return (
-    <form action="/api/gmail/disconnect" method="post" className="inline">
-      <input type="hidden" name="mailboxId" value={id} />
-      <Button type="submit" size="sm" variant="ghost" icon={<Unlink {...ICON} />} aria-label={`Disconnect Gmail for ${email}`}>
-        Disconnect
-      </Button>
-    </form>
   );
 }
 

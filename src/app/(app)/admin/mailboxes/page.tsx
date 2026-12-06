@@ -8,7 +8,8 @@ import { Badge } from "@/components/ui/badge";
 import { requireAdminPage } from "@/lib/auth/require";
 import { listMailboxes, listOwners } from "@/lib/admin/queries";
 import { dailyCap } from "@/lib/engine/pacing";
-import { AddMailboxDialog, DisconnectMailboxForm, TestMailboxButton } from "./mailbox-actions";
+import { AddMailboxDialog, TestMailboxButton } from "./mailbox-actions";
+import { DisconnectGmailButton } from "../../disconnect-gmail-button";
 import { liveSendingEnabled } from "@/lib/gmail/client";
 
 export const metadata = { title: "Mailboxes" };
@@ -89,7 +90,7 @@ export default async function MailboxesPage() {
                     {m.sent} <span className="text-faint">/ {dailyCap(m, now)}</span>
                   </TableCell>
                   <TableCell className="text-right whitespace-nowrap">
-                    {m.auth_mode === "oauth" && m.oauth_status && <DisconnectMailboxForm id={m.id} email={m.email} />}
+                    {m.auth_mode === "oauth" && m.oauth_status && <DisconnectGmailButton id={m.id} email={m.email} size="sm" />}
                     <TestMailboxButton id={m.id} />
                   </TableCell>
                 </TableRow>
