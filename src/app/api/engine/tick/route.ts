@@ -1,0 +1,49 @@
+import { createHash, timingSafeEqual } from "node:crypto";
+import { withService } from "@/lib/db/server";
+import { runTick } from "@/lib/engine/tick";
+import { senderFromEnv } from "@/lib/gmail/client";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+export const maxDuration = 60;
+
+const json = (body: unknown, status: number) =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json", "cache-control": "no-store" },
+  });
+
+const digest = (s: string) => createHash("sha256").update(s, "utf8").digest();
+
+/** Constant-time bearer check: comparing fixed-length digests hides the secret's length too. */
+function authorised(header: string | null, secret: string): boolean {
+  const m = /^Bearer (.+)$/.exec(header ?? "");
+  return m !== null && timingSafeEqual(digest(m[1]), digest(secret));
+}
+
+/** Called every minute by pg_cron (migration 0004_cron.sql). Returns the PII-free TickResult. */
+export async function POST(req: Request): Promise<Response> {
+  const secret = process.env.CRON_SECRET;
+  if (!secret) return json({ error: "not_configured" }, 500);
+  if (!authorised(req.headers.get("authorization"), secret)) return json({ error: "unauthorized" }, 401);
+
+  try {
+    // Only mailboxes registered by an admin, on our own domain, may be impersonated.
+    const domain = process.env.ALLOWED_DOMAIN?.trim().toLowerCase();
+    const allowed = await withService(async (c) => {
+      const { rows } = await c.query<{ email: string }>("select email from mailboxes");
+      return new Set(rows.map((r) => r.email).filter((e) => domain && e.endsWith(`@${domain}`)));
+    });
+    const result = await runTick({
+      senderFor: (email) => senderFromEnv(email, allowed),
+      now: () => new Date(),
+      rng: Math.random,
+    });
+    return json(result, 200);
+  } catch (err) {
+    // Name and code only: driver and config messages can embed row values.
+    const e = err as { name?: unknown; code?: unknown };
+    console.error("engine.tick_failed", { name: e?.name, code: e?.code });
+    return json({ error: "tick_failed" }, 500);
+  }
+}

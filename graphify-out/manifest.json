@@ -42,9 +42,9 @@
     "semantic_hash": ""
   },
   "docs/02-architecture.md": {
-    "mtime": 1796493858.8144171,
-    "seen": 1796493997.5395565,
-    "ast_hash": "5abf939e1e8ef2397896ed25c9771411",
+    "mtime": 1796535006.2621448,
+    "seen": 1796535007.8904686,
+    "ast_hash": "910b2828419a3e24145d9781606b1420",
     "semantic_hash": ""
   },
   "docs/superpowers/plans/2026-12-05-phase1-mvp-send.md": {
@@ -990,15 +990,33 @@
     "semantic_hash": ""
   },
   "src/lib/engine/pacing.ts": {
-    "mtime": 1796534099.5421174,
-    "seen": 1796534124.1965158,
-    "ast_hash": "153a1d61abba2572e7634c37023d93cf",
+    "mtime": 1796534196.0279567,
+    "seen": 1796535007.8893185,
+    "ast_hash": "17db5a705bea33caae4561dca046629b",
     "semantic_hash": ""
   },
   "tests/engine/pacing.test.ts": {
-    "mtime": 1796534082.7459638,
-    "seen": 1796534124.1974912,
-    "ast_hash": "0a27aa859069c69c604d8ea63c6cff51",
+    "mtime": 1796534196.0288231,
+    "seen": 1796535007.8899422,
+    "ast_hash": "105b3369978bef656473dd79dc8958a5",
+    "semantic_hash": ""
+  },
+  "src/app/api/engine/tick/route.ts": {
+    "mtime": 1796534815.7340074,
+    "seen": 1796535007.8881624,
+    "ast_hash": "dd56ba06ced149a2baffe56e037a34a3",
+    "semantic_hash": ""
+  },
+  "src/lib/engine/tick.ts": {
+    "mtime": 1796534868.3254392,
+    "seen": 1796535007.8893204,
+    "ast_hash": "53442ac57f9454c802ee2112114d8494",
+    "semantic_hash": ""
+  },
+  "tests/engine/tick.int.test.ts": {
+    "mtime": 1796534832.1038783,
+    "seen": 1796535007.8899448,
+    "ast_hash": "3d145ad45333d59ae4efbe5b9a07a343",
     "semantic_hash": ""
   },
   "package-lock.json": {

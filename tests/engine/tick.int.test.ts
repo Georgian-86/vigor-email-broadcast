@@ -1,0 +1,692 @@
+import type { Pool } from "pg";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { google } from "googleapis";
+import { GmailConfigError, GmailSendError, senderFromEnv, type Sender } from "@/lib/gmail/client";
+import { nextWindowStart } from "@/lib/engine/pacing";
+import { runTick, type TickDeps } from "@/lib/engine/tick";
+import { POST } from "@/app/api/engine/tick/route";
+import { isPublicPath } from "@/lib/auth/paths";
+import { closeDb, createCampaignWithMessage, createMailbox, createUser, resetDb } from "../helpers/db";
+
+const ENV = {
+  ALLOWED_DOMAIN: "vigor.test",
+  APP_BASE_URL: "https://test.invalid",
+  COMPANY_POSTAL_ADDRESS: "Vigor Launchpad, 1 Main St, Springfield",
+  UNSUBSCRIBE_SECRET: "u".repeat(32),
+  SENDING_ENABLED: "true",
+};
+const ALL_DAYS = [1, 2, 3, 4, 5, 6, 7];
+
+let pool: Pool;
+let ownerId: string;
+let mailboxId: string;
+let mailboxEmail: string;
+
+type Call = { kind: "send" | "draft"; mailbox: string; raw: string; threadId?: string };
+
+/** Records every call; `fail` (if set) is thrown instead of returning ids. */
+function fakeSender() {
+  const calls: Call[] = [];
+  let n = 0;
+  const state: { fail?: () => Error } = {};
+  const senderFor = (mailbox: string): Sender => ({
+    async send(raw, threadId) {
+      calls.push({ kind: "send", mailbox, raw, threadId });
+      if (state.fail) throw state.fail();
+      n++;
+      return { id: `gm_${n}`, threadId: `th_${n}` };
+    },
+    async createDraft(raw, threadId) {
+      calls.push({ kind: "draft", mailbox, raw, threadId });
+      if (state.fail) throw state.fail();
+      n++;
+      return { id: `dr_${n}`, messageId: `gm_${n}`, threadId: `th_${n}` };
+    },
+  });
+  return { calls, senderFor, state };
+}
+
+const deps = (senderFor: TickDeps["senderFor"], over: Partial<TickDeps> = {}): TickDeps => ({
+  senderFor,
+  now: () => new Date(),
+  rng: () => 0.5,
+  env: ENV,
+  ...over,
+});
+
+/** Decoded MIME: header folding undone, quoted-printable body decoded. */
+function decodeMime(raw: string): string {
+  const mime = Buffer.from(raw, "base64url").toString("utf8");
+  const i = mime.indexOf("\r\n\r\n");
+  const head = mime.slice(0, i).replace(/\r\n[ \t]+/g, " ");
+  const body = mime
+    .slice(i)
+    .replace(/=\r\n/g, "")
+    .replace(/=([0-9A-F]{2})/g, (_, h: string) => String.fromCharCode(parseInt(h, 16)));
+  return head + body;
+}
+
+const q = async <T = Record<string, unknown>>(sql: string, params: unknown[] = []) =>
+  (await pool.query(sql, params)).rows as T[];
+const msg = async (id: string) =>
+  (await q<Record<string, unknown>>("select * from messages where id = $1", [id]))[0];
+const events = async (type: string) =>
+  q<{ entity_id: string; payload: Record<string, unknown> }>(
+    "select entity_id, payload from events where type = $1 order by created_at",
+    [type],
+  );
+
+/** A send-ready campaign: all-day window every day, a step-0 template, one due message. */
+async function seed(
+  opts: {
+    mode?: "send" | "draft";
+    campaignStatus?: "scheduled" | "running" | "paused" | "cancelled" | "completed" | "draft";
+    subject?: string;
+    body?: string;
+    mailbox?: string;
+    dueIn?: string;
+  } = {},
+) {
+  const mb = opts.mailbox ?? mailboxId;
+  const c = await createCampaignWithMessage({
+    ownerId,
+    mailboxId: mb,
+    campaignStatus: opts.campaignStatus ?? "running",
+    dueIn: opts.dueIn,
+  });
+  await pool.query(
+    `update campaigns set mode = $2, timezone = 'UTC', window_start = '00:00', window_end = '23:59:59',
+       send_days = $3 where id = $1`,
+    [c.campaignId, opts.mode ?? "send", ALL_DAYS],
+  );
+  const t = await q<{ id: string }>(
+    "insert into templates (owner_id, name, subject, body_text) values ($1, 't', $2, $3) returning id",
+    [ownerId, opts.subject ?? "Hello {{first_name}}", opts.body ?? "Hi {{first_name}}, a quick note about {{company}}."],
+  );
+  await pool.query("insert into campaign_steps (campaign_id, step_no, template_id) values ($1, 0, $2)", [
+    c.campaignId,
+    t[0].id,
+  ]);
+  await pool.query("update contacts set first_name = 'asha', company = 'Acme' where id = $1", [c.contactId]);
+  const email = (await q<{ email: string }>("select email from contacts where id = $1", [c.contactId]))[0].email;
+  return { ...c, email };
+}
+
+beforeAll(async () => {
+  pool = await resetDb();
+});
+afterAll(async () => {
+  const { getPool } = await import("@/lib/db/server");
+  await getPool().end();
+  await closeDb();
+});
+beforeEach(async () => {
+  await pool.query(
+    `delete from events; delete from suppressions; delete from messages; delete from campaign_contacts;
+     delete from campaign_steps; delete from templates; delete from campaigns; delete from contacts;
+     delete from mailboxes; delete from profiles; delete from auth.users`,
+  );
+  ownerId = await createUser("rep@vigor.test");
+  await pool.query("update profiles set full_name = 'Rita Rep' where id = $1", [ownerId]);
+  mailboxEmail = "rita@vigor.test";
+  mailboxId = await createMailbox(ownerId, { email: mailboxEmail });
+});
+
+describe("runTick: send path", () => {
+  it("sends one due message, records gmail ids, reserves the gap and logs message.sent", async () => {
+    const s = await seed({ campaignStatus: "scheduled" });
+    const f = fakeSender();
+    const before = Date.now();
+    const r = await runTick(deps(f.senderFor));
+    const after = Date.now();
+
+    expect(f.calls).toHaveLength(1);
+    expect(f.calls[0]).toMatchObject({ kind: "send", mailbox: mailboxEmail, threadId: undefined });
+    expect(r).toMatchObject({ processed: 1, sent: 1, drafted: 0, failed: 0, unknown: 0 });
+    expect(r.aborted).toBeUndefined();
+
+    const m = await msg(s.messageId);
+    expect(m).toMatchObject({
+      status: "sent",
+      gmail_message_id: "gm_1",
+      gmail_thread_id: "th_1",
+      rfc822_message_id: `<${s.messageId}@vigor.test>`,
+      subject: "Hello Asha",
+      error: null,
+    });
+    expect(m.sent_at).toBeInstanceOf(Date);
+
+    const mb = (await q<{ next_send_at: Date }>("select next_send_at from mailboxes where id = $1", [mailboxId]))[0];
+    const gap = mb.next_send_at.getTime();
+    expect(gap).toBeGreaterThanOrEqual(before + 90_000);
+    expect(gap).toBeLessThanOrEqual(after + 300_000);
+
+    const sent = await events("message.sent");
+    expect(sent).toHaveLength(1);
+    expect(sent[0].entity_id).toBe(s.messageId);
+    expect(sent[0].payload).toMatchObject({ gmail_message_id: "gm_1", gmail_thread_id: "th_1" });
+    expect(sent[0].payload.dry_run).toBeUndefined();
+    expect(JSON.stringify(sent[0].payload)).not.toContain("@");
+  });
+
+  it("updates contact last_contacted_*, campaign_contact thread id and moves campaign scheduled -> running", async () => {
+    const s = await seed({ campaignStatus: "scheduled" });
+    await runTick(deps(fakeSender().senderFor));
+    const contact = (await q("select status, last_contacted_at, last_contacted_by from contacts where id = $1", [s.contactId]))[0];
+    expect(contact.status).toBe("contacted");
+    expect(contact.last_contacted_at).toBeInstanceOf(Date);
+    expect(contact.last_contacted_by).toBe(ownerId);
+    const cc = (await q("select gmail_thread_id from campaign_contacts where id = $1", [s.campaignContactId]))[0];
+    expect(cc.gmail_thread_id).toBe("th_1");
+    const camp = (await q("select status from campaigns where id = $1", [s.campaignId]))[0];
+    expect(camp.status).toBe("running");
+  });
+
+  it("passes MIME with List-Unsubscribe, postal address, plain text and our Message-ID; no tracking", async () => {
+    const s = await seed();
+    const f = fakeSender();
+    await runTick(deps(f.senderFor));
+    const mime = decodeMime(f.calls[0].raw);
+    expect(mime).toContain(`Message-ID: <${s.messageId}@vigor.test>`);
+    expect(mime).toMatch(
+      new RegExp(`List-Unsubscribe: <mailto:${mailboxEmail}\\?subject=unsubscribe>, <https://test\\.invalid/u/v1\\.`),
+    );
+    expect(mime).toContain("List-Unsubscribe-Post: List-Unsubscribe=One-Click");
+    expect(mime).toContain("Content-Type: text/plain");
+    expect(mime).toContain("Vigor Launchpad, 1 Main St, Springfield");
+    expect(mime).toContain(`To: ${s.email}`);
+    expect(mime).toContain("From: Rita Rep <rita@vigor.test>");
+    expect(mime).toContain("Hi Asha, a quick note about Acme.");
+    expect(mime).not.toMatch(/<img/i);
+  });
+
+  it("two due messages on one mailbox: only one is sent this tick", async () => {
+    await seed();
+    await seed();
+    const f = fakeSender();
+    const r = await runTick(deps(f.senderFor));
+    expect(f.calls).toHaveLength(1);
+    expect(r.sent).toBe(1);
+    const counts = await q<{ status: string; n: number }>(
+      "select status, count(*)::int n from messages group by status order by status",
+    );
+    expect(counts).toEqual([
+      { status: "queued", n: 1 },
+      { status: "sent", n: 1 },
+    ]);
+  });
+
+  it("two concurrent ticks on the same mailbox send exactly one message", async () => {
+    await seed();
+    await seed();
+    const f = fakeSender();
+    const [a, b] = await Promise.all([runTick(deps(f.senderFor)), runTick(deps(f.senderFor))]);
+    expect(f.calls).toHaveLength(1);
+    expect(a.sent + b.sent).toBe(1);
+    expect((await q("select 1 from messages where status = 'sent'")).length).toBe(1);
+  });
+
+  it("sends one message per mailbox per tick across several mailboxes", async () => {
+    const mb2 = await createMailbox(ownerId, { email: "rita2@vigor.test" });
+    await seed();
+    await seed({ mailbox: mb2 });
+    const f = fakeSender();
+    const r = await runTick(deps(f.senderFor));
+    expect(r.sent).toBe(2);
+    expect(f.calls.map((c) => c.mailbox).sort()).toEqual(["rita2@vigor.test", "rita@vigor.test"]);
+  });
+});
+
+describe("runTick: drafts", () => {
+  it("mode draft creates a draft, sets sent_at and counts toward the cap", async () => {
+    const s = await seed({ mode: "draft" });
+    const f = fakeSender();
+    const r = await runTick(deps(f.senderFor));
+    expect(f.calls).toEqual([expect.objectContaining({ kind: "draft" })]);
+    expect(r).toMatchObject({ drafted: 1, sent: 0 });
+    const m = await msg(s.messageId);
+    expect(m).toMatchObject({ status: "drafted", gmail_message_id: "gm_1", gmail_thread_id: "th_1" });
+    expect(m.sent_at).toBeInstanceOf(Date);
+    expect((await events("message.drafted"))[0].payload).toMatchObject({ draft_id: "dr_1" });
+    expect((await q("select sent_today($1, 'UTC') n", [mailboxId]))[0].n).toBe(1);
+    const contact = (await q("select last_contacted_by from contacts where id = $1", [s.contactId]))[0];
+    expect(contact.last_contacted_by).toBe(ownerId);
+  });
+});
+
+describe("runTick: caps and gap (checked before claim)", () => {
+  it("mailbox at cap: nothing claimed, skipped.cap", async () => {
+    await pool.query("update mailboxes set max_daily = 1 where id = $1", [mailboxId]);
+    const done = await seed();
+    await pool.query("update messages set status = 'sent', sent_at = now() where id = $1", [done.messageId]);
+    const s = await seed();
+    const f = fakeSender();
+    const r = await runTick(deps(f.senderFor));
+    expect(f.calls).toHaveLength(0);
+    expect(r.skipped.cap).toBe(1);
+    expect((await msg(s.messageId)).status).toBe("queued");
+    expect(await events("message.claimed")).toHaveLength(0);
+  });
+
+  it("an unknown row counts toward sent_today and the cap", async () => {
+    await pool.query("update mailboxes set max_daily = 1 where id = $1", [mailboxId]);
+    const u = await seed();
+    await pool.query("update messages set status = 'unknown', claimed_at = now() where id = $1", [u.messageId]);
+    expect((await q("select sent_today($1, 'UTC') n", [mailboxId]))[0].n).toBe(1);
+    expect((await q("select domain_sent_today('UTC') n"))[0].n).toBe(1);
+    await seed();
+    const f = fakeSender();
+    const r = await runTick(deps(f.senderFor));
+    expect(f.calls).toHaveLength(0);
+    expect(r.skipped.cap).toBe(1);
+  });
+
+  it("domain cap reached: skipped.domain_cap", async () => {
+    const other = await createMailbox(ownerId, { email: "other@vigor.test" });
+    const done = await seed({ mailbox: other });
+    await pool.query("update messages set status = 'sent', sent_at = now() where id = $1", [done.messageId]);
+    await seed();
+    const f = fakeSender();
+    const r = await runTick(deps(f.senderFor, { env: { ...ENV, DOMAIN_DAILY_CAP: "1" } }));
+    expect(f.calls).toHaveLength(0);
+    expect(r.skipped.domain_cap).toBe(2);
+  });
+
+  it("next_send_at in the future: skipped.gap", async () => {
+    await pool.query("update mailboxes set next_send_at = now() + interval '2 minutes' where id = $1", [mailboxId]);
+    await seed();
+    const f = fakeSender();
+    const r = await runTick(deps(f.senderFor));
+    expect(f.calls).toHaveLength(0);
+    expect(r.skipped.gap).toBe(1);
+  });
+
+  it("paused mailbox is not touched", async () => {
+    await pool.query("update mailboxes set status = 'paused' where id = $1", [mailboxId]);
+    const s = await seed();
+    const f = fakeSender();
+    const r = await runTick(deps(f.senderFor));
+    expect(f.calls).toHaveLength(0);
+    expect(r.skipped.paused).toBe(1);
+    expect((await msg(s.messageId)).status).toBe("queued");
+  });
+
+  it("no due message: skipped.empty", async () => {
+    await seed({ dueIn: "1 hour" });
+    const r = await runTick(deps(fakeSender().senderFor));
+    expect(r.skipped.empty).toBe(1);
+  });
+
+  it("deadline passed: remaining mailboxes are skipped", async () => {
+    await seed();
+    const f = fakeSender();
+    const r = await runTick(deps(f.senderFor, { deadlineMs: 0 }));
+    expect(f.calls).toHaveLength(0);
+    expect(r.skipped.deadline).toBe(1);
+  });
+});
+
+describe("runTick: message checks after claim", () => {
+  it("outside the window: released to queued with due_at = next window start", async () => {
+    const now = new Date();
+    const s = await seed();
+    const today = now.getUTCDay() === 0 ? 7 : now.getUTCDay();
+    const days = ALL_DAYS.filter((d) => d !== today);
+    await pool.query("update campaigns set send_days = $2 where id = $1", [s.campaignId, days]);
+    const f = fakeSender();
+    const r = await runTick(deps(f.senderFor, { now: () => now }));
+    expect(f.calls).toHaveLength(0);
+    expect(r.deferred).toBe(1);
+    const m = await msg(s.messageId);
+    expect(m.status).toBe("queued");
+    expect(m.claimed_at).toBeNull();
+    const expected = nextWindowStart(now, {
+      timezone: "UTC",
+      window_start: "00:00",
+      window_end: "23:59:59",
+      send_days: days,
+    });
+    expect((m.due_at as Date).getTime()).toBe(expected.getTime());
+    expect((await events("message.deferred"))[0].payload).toMatchObject({ reason: "window" });
+    const mb = (await q("select next_send_at from mailboxes where id = $1", [mailboxId]))[0];
+    expect(mb.next_send_at).toBeNull();
+  });
+
+  it("contact suppressed after queueing: cancelled, sender not called", async () => {
+    const s = await seed();
+    await pool.query("insert into suppressions (kind, value, reason) values ('email', $1, 'unsubscribe')", [s.email]);
+    const f = fakeSender();
+    const r = await runTick(deps(f.senderFor));
+    expect(f.calls).toHaveLength(0);
+    expect(r.cancelled).toBe(1);
+    expect(await msg(s.messageId)).toMatchObject({ status: "cancelled", error: "suppressed:email" });
+    expect(await events("message.cancelled")).toHaveLength(1);
+  });
+
+  it("domain suppression on a parent domain cancels", async () => {
+    const s = await seed();
+    await pool.query("update contacts set email = 'x@eu.acme-corp.org' where id = $1", [s.contactId]);
+    await pool.query("insert into suppressions (kind, value, reason) values ('domain', 'acme-corp.org', 'client')");
+    const f = fakeSender();
+    await runTick(deps(f.senderFor));
+    expect(f.calls).toHaveLength(0);
+    expect(await msg(s.messageId)).toMatchObject({ status: "cancelled", error: "suppressed:domain" });
+  });
+
+  it("contact with status replied: cancelled", async () => {
+    const s = await seed();
+    await pool.query("update contacts set status = 'replied' where id = $1", [s.contactId]);
+    const f = fakeSender();
+    await runTick(deps(f.senderFor));
+    expect(f.calls).toHaveLength(0);
+    expect(await msg(s.messageId)).toMatchObject({ status: "cancelled", error: "contact_status:replied" });
+  });
+
+  it("campaign_contact not active: cancelled", async () => {
+    const s = await seed();
+    await pool.query("update campaign_contacts set status = 'skipped' where id = $1", [s.campaignContactId]);
+    const f = fakeSender();
+    await runTick(deps(f.senderFor));
+    expect(f.calls).toHaveLength(0);
+    expect(await msg(s.messageId)).toMatchObject({ status: "cancelled", error: "campaign_contact_status:skipped" });
+  });
+
+  it("paused campaign is not claimed", async () => {
+    const s = await seed({ campaignStatus: "paused" });
+    const f = fakeSender();
+    const r = await runTick(deps(f.senderFor));
+    expect(f.calls).toHaveLength(0);
+    expect(r.skipped.empty).toBe(1);
+    expect((await msg(s.messageId)).status).toBe("queued");
+  });
+
+  it("render with a missing placeholder: failed with the field name, sender not called", async () => {
+    const s = await seed({ body: "Hi {{first_name}}, loved your {{favourite_tool}}." });
+    const f = fakeSender();
+    const r = await runTick(deps(f.senderFor));
+    expect(f.calls).toHaveLength(0);
+    expect(r.failed).toBe(1);
+    const m = await msg(s.messageId);
+    expect(m.status).toBe("failed");
+    expect(m.error).toContain("favourite_tool");
+    expect(await events("message.failed")).toHaveLength(1);
+  });
+
+  it("uses campaign_contact vars over contact fields", async () => {
+    const s = await seed({ body: "Hi {{first_name}}, about {{project}}." });
+    await pool.query(`update campaign_contacts set vars = '{"project":"Apollo"}' where id = $1`, [s.campaignContactId]);
+    const f = fakeSender();
+    await runTick(deps(f.senderFor));
+    expect(decodeMime(f.calls[0].raw)).toContain("Hi Asha, about Apollo.");
+  });
+
+  it("step_no > 0 fails closed with step_unsupported_phase1", async () => {
+    const s = await seed();
+    await pool.query("update messages set step_no = 1 where id = $1", [s.messageId]);
+    const f = fakeSender();
+    await runTick(deps(f.senderFor));
+    expect(f.calls).toHaveLength(0);
+    expect(await msg(s.messageId)).toMatchObject({ status: "failed", error: "step_unsupported_phase1" });
+  });
+
+  it("blank owner full_name: released, mailbox.config_error, nothing sent", async () => {
+    await pool.query("update profiles set full_name = '  ' where id = $1", [ownerId]);
+    const s = await seed();
+    const f = fakeSender();
+    await runTick(deps(f.senderFor));
+    expect(f.calls).toHaveLength(0);
+    expect(await msg(s.messageId)).toMatchObject({ status: "queued", claimed_at: null });
+    expect(await events("mailbox.config_error")).toHaveLength(1);
+  });
+
+  it("stale sending row (claimed 11 min ago) becomes unknown and is not sent", async () => {
+    const s = await seed();
+    await pool.query(
+      "update messages set status = 'sending', claimed_at = now() - interval '11 minutes' where id = $1",
+      [s.messageId],
+    );
+    const f = fakeSender();
+    const r = await runTick(deps(f.senderFor));
+    expect(f.calls).toHaveLength(0);
+    expect(r.staleMarkedUnknown).toBe(1);
+    expect((await msg(s.messageId)).status).toBe("unknown");
+  });
+});
+
+describe("runTick: Gmail errors (R16)", () => {
+  const rateLimit = () => new GmailSendError("rate", 429, undefined, undefined);
+
+  it("429: requeued at +5 min with attempt+1; the 3rd failure is failed", async () => {
+    const s = await seed();
+    const f = fakeSender();
+    f.state.fail = rateLimit;
+    let now = new Date();
+    for (let i = 1; i <= 3; i++) {
+      await pool.query("update mailboxes set next_send_at = null where id = $1", [mailboxId]);
+      await pool.query("update messages set due_at = now() - interval '1 minute' where id = $1 and status = 'queued'", [s.messageId]);
+      const r = await runTick(deps(f.senderFor, { now: () => now }));
+      const m = await msg(s.messageId);
+      expect(m.attempt).toBe(i);
+      if (i < 3) {
+        expect(r.requeued).toBe(1);
+        expect(m.status).toBe("queued");
+        expect(m.claimed_at).toBeNull();
+        expect((m.due_at as Date).getTime()).toBe(now.getTime() + 5 * 60_000);
+        const mb = (await q<{ next_send_at: Date }>("select next_send_at from mailboxes where id = $1", [mailboxId]))[0];
+        expect(mb.next_send_at.getTime()).toBeGreaterThanOrEqual(now.getTime() + 5 * 60_000);
+      } else {
+        expect(r.failed).toBe(1);
+        expect(m.status).toBe("failed");
+        expect(m.error).toBe("gmail_rate_limited");
+      }
+      now = new Date();
+    }
+    expect(f.calls).toHaveLength(3);
+    expect(await events("message.retry")).toHaveLength(2);
+  });
+
+  it("403 rateLimitExceeded is requeued at +5 min", async () => {
+    const s = await seed();
+    const f = fakeSender();
+    f.state.fail = () => new GmailSendError("rate", 403, "rateLimitExceeded", undefined);
+    const now = new Date();
+    const r = await runTick(deps(f.senderFor, { now: () => now }));
+    expect(r.requeued).toBe(1);
+    expect(r.aborted).toBeUndefined();
+    const m = await msg(s.messageId);
+    expect(m).toMatchObject({ status: "queued", attempt: 1 });
+    expect((m.due_at as Date).getTime()).toBe(now.getTime() + 5 * 60_000);
+  });
+
+  it("5xx: unknown, never retried, and the rest of the tick is aborted", async () => {
+    const mb2 = await createMailbox(ownerId, { email: "rita2@vigor.test" });
+    // Iteration order is next_send_at nulls first: make the failing mailbox go first.
+    await pool.query("update mailboxes set next_send_at = now() - interval '1 hour' where id = $1", [mailboxId]);
+    await pool.query("update mailboxes set next_send_at = now() - interval '1 minute' where id = $1", [mb2]);
+    const s = await seed();
+    const s2 = await seed({ mailbox: mb2 });
+    const f = fakeSender();
+    f.state.fail = () => new GmailSendError("boom", 503, undefined, undefined);
+    const r = await runTick(deps(f.senderFor));
+    expect(f.calls).toHaveLength(1);
+    expect(r).toMatchObject({ unknown: 1, aborted: "gmail_unavailable" });
+    expect(await msg(s.messageId)).toMatchObject({ status: "unknown", error: "gmail_ambiguous:503", attempt: 0 });
+    expect((await msg(s2.messageId)).status).toBe("queued");
+
+    // Never retried: a later tick does not pick it up again.
+    f.state.fail = undefined;
+    await pool.query("update mailboxes set next_send_at = null");
+    await runTick(deps(f.senderFor));
+    expect((await msg(s.messageId)).status).toBe("unknown");
+    expect(f.calls.filter((c) => c.mailbox === "rita@vigor.test")).toHaveLength(1);
+  });
+
+  it("no status (socket error/timeout): unknown and abort", async () => {
+    const s = await seed();
+    const f = fakeSender();
+    f.state.fail = () => new GmailSendError("ETIMEDOUT", undefined, undefined, "ETIMEDOUT");
+    const r = await runTick(deps(f.senderFor));
+    expect(r.aborted).toBe("gmail_unavailable");
+    expect(await msg(s.messageId)).toMatchObject({ status: "unknown", error: "gmail_ambiguous:no_status" });
+  });
+
+  it("other 4xx: failed with status and reason; the tick continues", async () => {
+    const s = await seed();
+    const f = fakeSender();
+    f.state.fail = () => new GmailSendError("bad", 400, "invalidArgument", undefined);
+    const r = await runTick(deps(f.senderFor));
+    expect(r.failed).toBe(1);
+    expect(r.aborted).toBeUndefined();
+    expect(await msg(s.messageId)).toMatchObject({ status: "failed", error: "gmail_400:invalidArgument" });
+  });
+
+  it("401: failed and the tick is aborted", async () => {
+    const mb2 = await createMailbox(ownerId, { email: "rita2@vigor.test" });
+    // Iteration order is next_send_at nulls first: make the failing mailbox go first.
+    await pool.query("update mailboxes set next_send_at = now() - interval '1 hour' where id = $1", [mailboxId]);
+    await pool.query("update mailboxes set next_send_at = now() - interval '1 minute' where id = $1", [mb2]);
+    const s = await seed();
+    const s2 = await seed({ mailbox: mb2 });
+    const f = fakeSender();
+    f.state.fail = () => new GmailSendError("auth", 401, "authError", undefined);
+    const r = await runTick(deps(f.senderFor));
+    expect(r.aborted).toBe("auth");
+    expect(f.calls).toHaveLength(1);
+    expect((await msg(s.messageId)).status).toBe("failed");
+    expect((await msg(s2.messageId)).status).toBe("queued");
+  });
+
+  it("403 non-rate: failed and the tick is aborted", async () => {
+    const s = await seed();
+    const f = fakeSender();
+    f.state.fail = () => new GmailSendError("forbidden", 403, "forbidden", undefined);
+    const r = await runTick(deps(f.senderFor));
+    expect(r.aborted).toBe("auth");
+    expect(await msg(s.messageId)).toMatchObject({ status: "failed", error: "gmail_403:forbidden" });
+  });
+
+  it("GmailConfigError: released with attempt unchanged; tick aborted", async () => {
+    const s = await seed();
+    const f = fakeSender();
+    f.state.fail = () => new GmailConfigError("GOOGLE_SA_KEY_B64 is not set");
+    const r = await runTick(deps(f.senderFor));
+    expect(r.aborted).toBe("config");
+    expect(await msg(s.messageId)).toMatchObject({ status: "queued", attempt: 0, claimed_at: null });
+    expect(await events("engine.config_error")).toHaveLength(1);
+  });
+
+  it("NotAllowedMailbox from senderFor: mailbox skipped, nothing claimed", async () => {
+    const s = await seed();
+    const { NotAllowedMailbox } = await import("@/lib/gmail/client");
+    const r = await runTick(
+      deps(() => {
+        throw new NotAllowedMailbox("rita@vigor.test");
+      }),
+    );
+    expect(r.skipped.not_allowed).toBe(1);
+    expect((await msg(s.messageId)).status).toBe("queued");
+    expect(await events("mailbox.not_allowed")).toHaveLength(1);
+  });
+
+  it("SendingDisabled from senderFor: tick aborted, nothing claimed", async () => {
+    const s = await seed();
+    const { SendingDisabled } = await import("@/lib/gmail/client");
+    const r = await runTick(
+      deps(() => {
+        throw new SendingDisabled();
+      }),
+    );
+    expect(r.aborted).toBe("config");
+    expect((await msg(s.messageId)).status).toBe("queued");
+  });
+});
+
+describe("runTick: dry run and config", () => {
+  it("SENDING_ENABLED unset: dry-run sender records sent with dry_run: true and makes no Gmail call", async () => {
+    const s = await seed();
+    const gmailSpy = vi.spyOn(google, "gmail");
+    const info = vi.spyOn(console, "info").mockImplementation(() => undefined);
+    const env = { ...ENV, SENDING_ENABLED: undefined };
+    try {
+      const r = await runTick(
+        deps((mb) => senderFromEnv(mb, new Set([mb]), env), { env }),
+      );
+      expect(r.sent).toBe(1);
+      expect(gmailSpy).not.toHaveBeenCalled();
+    } finally {
+      gmailSpy.mockRestore();
+      info.mockRestore();
+    }
+    expect((await msg(s.messageId)).status).toBe("sent");
+    expect((await events("message.sent"))[0].payload).toMatchObject({ dry_run: true });
+  });
+
+  it.each(["ALLOWED_DOMAIN", "APP_BASE_URL", "COMPANY_POSTAL_ADDRESS", "UNSUBSCRIBE_SECRET"])(
+    "missing %s throws before any claim",
+    async (key) => {
+      const s = await seed();
+      const f = fakeSender();
+      await expect(runTick(deps(f.senderFor, { env: { ...ENV, [key]: "" } }))).rejects.toThrow(key);
+      expect((await msg(s.messageId)).status).toBe("queued");
+      expect(await events("message.claimed")).toHaveLength(0);
+    },
+  );
+
+  it("http APP_BASE_URL throws before any claim", async () => {
+    await seed();
+    await expect(
+      runTick(deps(fakeSender().senderFor, { env: { ...ENV, APP_BASE_URL: "http://test.invalid" } })),
+    ).rejects.toThrow(/APP_BASE_URL/);
+    expect(await events("message.claimed")).toHaveLength(0);
+  });
+});
+
+describe("POST /api/engine/tick", () => {
+  const call = (auth?: string) =>
+    POST(
+      new Request("https://app.test/api/engine/tick", {
+        method: "POST",
+        headers: auth ? { authorization: auth } : {},
+      }),
+    );
+
+  beforeEach(() => {
+    Object.assign(process.env, { ...ENV, SENDING_ENABLED: "false", CRON_SECRET: "c".repeat(40) });
+  });
+
+  it("is public in middleware", () => {
+    expect(isPublicPath("/api/engine/tick")).toBe(true);
+  });
+
+  it("401 without a bearer", async () => {
+    await seed();
+    expect((await call()).status).toBe(401);
+    expect(await events("message.claimed")).toHaveLength(0);
+  });
+
+  it("401 with a wrong bearer", async () => {
+    expect((await call(`Bearer ${"x".repeat(40)}`)).status).toBe(401);
+    expect((await call("Bearer ")).status).toBe(401);
+  });
+
+  it("500 when CRON_SECRET is not set, and the tick never runs", async () => {
+    await seed();
+    delete process.env.CRON_SECRET;
+    expect((await call(`Bearer ${"c".repeat(40)}`)).status).toBe(500);
+    expect(await events("message.claimed")).toHaveLength(0);
+  });
+
+  it("runs the tick with the right bearer and returns a PII-free TickResult", async () => {
+    await seed();
+    const info = vi.spyOn(console, "info").mockImplementation(() => undefined);
+    try {
+      const res = await call(`Bearer ${"c".repeat(40)}`);
+      expect(res.status).toBe(200);
+      const body = await res.text();
+      expect(JSON.parse(body)).toMatchObject({ processed: 1, sent: 1 });
+      expect(body).not.toContain("@");
+    } finally {
+      info.mockRestore();
+    }
+  });
+});
