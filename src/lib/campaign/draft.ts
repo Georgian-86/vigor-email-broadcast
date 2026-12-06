@@ -193,7 +193,8 @@ export async function listEligibleContacts(userId: string, campaignId: string): 
             select 1 from suppressions s
              where (s.kind = 'email' and s.value = co.email)
                 or (s.kind = 'domain' and (split_part(co.email, '@', 2) = s.value
-                                           or split_part(co.email, '@', 2) like '%.' || s.value)))
+                                           -- parent-domain match by suffix, not LIKE ('_'/'%' are literal)
+                                           or right(split_part(co.email, '@', 2), length(s.value) + 1) = '.' || s.value)))
           and not exists (
             select 1 from campaign_contacts other join campaigns oc on oc.id = other.campaign_id
              where other.contact_id = co.id and other.campaign_id <> $1

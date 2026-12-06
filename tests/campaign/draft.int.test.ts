@@ -256,4 +256,17 @@ describe("listEligibleContacts", () => {
     ]);
     expect(rows[1]).toMatchObject({ id: ok, first_name: "Ines", company: "Halyard" });
   });
+  it("matches parent-domain suppressions literally: '_' and '%' are not wildcards (Minor 8)", async () => {
+    const id = await createDraftCampaign(rep, { name: "x", mailboxId: mailbox });
+    await q(
+      "insert into suppressions (kind, value, reason) values ('domain', 'ac_e.example', 'client'), ('domain', 'b%.example', 'client')",
+    );
+    await contact("a@sub.acme.example"); // would match '%.ac_e.example' as a LIKE pattern
+    await contact("b@sub.bzz.example"); // would match '%.b%.example'
+    await contact("c@sub.ac_e.example"); // a real subdomain of a suppressed domain
+    await contact("d@ac_e.example"); // the suppressed domain itself
+    await contact("e@xac_e.example"); // not a subdomain: no dot boundary
+    const rows = await listEligibleContacts(rep, id);
+    expect(rows.map((r) => r.email)).toEqual(["a@sub.acme.example", "b@sub.bzz.example", "e@xac_e.example"]);
+  });
 });
