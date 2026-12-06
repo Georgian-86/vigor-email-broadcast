@@ -15,6 +15,8 @@ let mailboxId: string;
 const ctx = (token: string) => ({ params: Promise.resolve({ token }) });
 const post = (token: string, body = ONE_CLICK, type = "application/x-www-form-urlencoded") =>
   POST(new Request(`http://app.test/u/${token}`, { method: "POST", headers: { "content-type": type }, body }), ctx(token));
+const postForm = (token: string, body: FormData) =>
+  POST(new Request(`http://app.test/u/${token}`, { method: "POST", body }), ctx(token));
 const emailOf = async (contactId: string) =>
   (await pool.query<{ email: string }>("select email from contacts where id = $1", [contactId])).rows[0].email;
 const count = async (table: string) =>
@@ -58,6 +60,22 @@ describe("POST /u/:token one-click", () => {
     expect(ev.rows[0]).toMatchObject({ type: "contact.unsubscribed", entity: "contact", entity_id: s.contactId });
     expect(ev.rows[0].payload).toEqual({ source: "one_click" });
     expect(JSON.stringify(ev.rows)).not.toContain(s.email);
+  });
+
+  it("accepts a real multipart/form-data one-click body (RFC 8058 section 3.2)", async () => {
+    const s = await seed();
+    const fd = new FormData();
+    fd.set("List-Unsubscribe", "One-Click");
+    const res = await postForm(makeUnsubToken(s.email, SECRET), fd);
+    expect(res.status).toBe(200);
+    expect((await pool.query("select payload from events")).rows[0].payload).toEqual({ source: "one_click" });
+  });
+
+  it("matches the content type case-insensitively", async () => {
+    const s = await seed();
+    const res = await post(makeUnsubToken(s.email, SECRET), ONE_CLICK, "Application/X-WWW-Form-Urlencoded");
+    expect(res.status).toBe(200);
+    expect((await pool.query("select payload from events")).rows[0].payload).toEqual({ source: "one_click" });
   });
 
   it("is idempotent: second POST is 200 with no duplicate rows or events", async () => {
@@ -114,10 +132,26 @@ describe("POST /u/:token from the confirm form", () => {
     expect((await pool.query("select status from messages where id = $1", [s.messageId])).rows[0].status).toBe("cancelled");
   });
 
-  it("treats a multipart or text body as the confirm form too", async () => {
+  it("treats a text/plain body as the confirm form", async () => {
     const s = await seed();
     const res = await post(makeUnsubToken(s.email, SECRET), "x", "text/plain");
     expect(res.status).toBe(303);
+  });
+
+  it("treats a multipart body without the one-click field as the confirm form (303, source link)", async () => {
+    const s = await seed();
+    const fd = new FormData();
+    fd.set("other", "1");
+    const res = await postForm(makeUnsubToken(s.email, SECRET), fd);
+    expect(res.status).toBe(303);
+    expect((await pool.query("select payload from events")).rows[0].payload).toEqual({ source: "link" });
+  });
+
+  it("does not throw on a malformed multipart body: treated as the confirm form (303, source link)", async () => {
+    const s = await seed();
+    const res = await post(makeUnsubToken(s.email, SECRET), "not multipart at all", "multipart/form-data; boundary=zzz");
+    expect(res.status).toBe(303);
+    expect((await pool.query("select payload from events")).rows[0].payload).toEqual({ source: "link" });
   });
 });
 

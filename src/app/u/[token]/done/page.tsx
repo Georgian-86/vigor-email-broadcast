@@ -1,6 +1,6 @@
 import { UnsubCard } from "../unsub-card";
 
-export const metadata = { title: "Unsubscribed", robots: { index: false, follow: false } };
+export const metadata = { title: { absolute: "Unsubscribed · Vigor Launchpad" } };
 
 export default function DonePage() {
   return (

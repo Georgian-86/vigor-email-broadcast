@@ -2,8 +2,6 @@ import { Button } from "@/components/ui/button";
 import { unsubscribeSecret, verifyUnsubToken } from "@/lib/unsubscribe/token";
 import { UnsubCard } from "../unsub-card";
 
-export const metadata = { title: "Unsubscribe", robots: { index: false, follow: false } };
-
 export default async function ConfirmPage({ params }: { params: Promise<{ token: string }> }) {
   const { token } = await params;
   if (!verifyUnsubToken(token, unsubscribeSecret())) {

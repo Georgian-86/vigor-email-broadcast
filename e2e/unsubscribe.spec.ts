@@ -13,6 +13,12 @@ const VIEWPORTS = { desktop: { width: 1440, height: 900 }, mobile: { width: 390,
 const THEMES = ["dark", "light"] as const;
 const token = makeUnsubToken("sam.rivera@northwind-studio.example", SECRET);
 
+async function expectPublicMetadata(page: Page, title: string) {
+  await expect(page).toHaveTitle(title);
+  await expect(page.locator('meta[name="description"]')).toHaveCount(0);
+  await expect(page.locator('meta[name="robots"]')).toHaveAttribute("content", /noindex/);
+}
+
 async function settle(page: Page) {
   await page.evaluate(() => document.fonts.ready);
   await page.waitForLoadState("networkidle");
@@ -36,6 +42,7 @@ for (const theme of THEMES) {
         await expect(form).toHaveAttribute("action", `/u/${token}`);
         await expect(page.getByRole("button", { name: "Unsubscribe" })).toBeVisible();
         await expect(page.getByRole("link")).toHaveCount(0);
+        await expectPublicMetadata(page, "Unsubscribe · Vigor Launchpad");
         await settle(page);
         await shot(page, `unsubscribe-confirm-${vp}-${theme}`);
       });
@@ -44,6 +51,7 @@ for (const theme of THEMES) {
         await page.goto(`/u/${token}/done`);
         await expect(page.getByRole("heading", { name: "You're unsubscribed" })).toBeVisible();
         await expect(page.getByRole("link")).toHaveCount(0);
+        await expectPublicMetadata(page, "Unsubscribed · Vigor Launchpad");
         await settle(page);
         await shot(page, `unsubscribe-done-${vp}-${theme}`);
       });
@@ -52,6 +60,7 @@ for (const theme of THEMES) {
         await page.goto("/u/v1.bm9ib2R5.AAAA/confirm");
         await expect(page.getByRole("heading", { name: "This link isn't valid" })).toBeVisible();
         await expect(page.locator("form")).toHaveCount(0);
+        await expectPublicMetadata(page, "Unsubscribe · Vigor Launchpad");
         await settle(page);
         await shot(page, `unsubscribe-invalid-${vp}-${theme}`);
       });

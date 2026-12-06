@@ -21,9 +21,12 @@ export async function POST(req: Request, { params }: Ctx): Promise<Response> {
   const email = verifyUnsubToken(token, unsubscribeSecret());
   if (!email) return text("This unsubscribe link is not valid.", 400);
 
-  // RFC 8058: mail providers POST `List-Unsubscribe=One-Click` with no cookies or JavaScript.
-  const isForm = (req.headers.get("content-type") ?? "").startsWith("application/x-www-form-urlencoded");
-  const oneClick = isForm && new URLSearchParams(await req.text()).get("List-Unsubscribe") === "One-Click";
+  // RFC 8058: mail providers POST `List-Unsubscribe=One-Click` (multipart/form-data per the RFC,
+  // urlencoded in practice) with no cookies or JavaScript.
+  const type = (req.headers.get("content-type") ?? "").toLowerCase();
+  const isForm = type.startsWith("application/x-www-form-urlencoded") || type.startsWith("multipart/form-data");
+  const form = isForm ? await req.formData().catch(() => null) : null;
+  const oneClick = form?.get("List-Unsubscribe") === "One-Click";
 
   if (oneClick) {
     await unsubscribe(email, "one_click");
