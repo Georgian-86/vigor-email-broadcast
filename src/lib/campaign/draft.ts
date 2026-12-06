@@ -3,7 +3,7 @@ import { fromZonedTime } from "date-fns-tz";
 import { auditWith } from "@/lib/audit";
 import { leaveUserRole, withUser } from "@/lib/db/server";
 import type { CampaignMode } from "@/lib/db/types";
-import { nextWindowStart } from "@/lib/engine/pacing";
+import { ALWAYS_OPEN, nextWindowStart } from "@/lib/engine/pacing";
 import { CampaignError } from "./schedule";
 
 /**
@@ -106,6 +106,12 @@ export async function setCampaignMode(userId: string, campaignId: string, mode: 
 }
 
 export type ScheduleInput = {
+  /**
+   * "now" (the default): start as soon as the campaign is scheduled, any hour, every day; the
+   * fields below except `timezone` are ignored. "later": the start time and window below apply.
+   * Pacing is the same either way (caps, 90-300 s gaps, suppression re-check).
+   */
+  when: "now" | "later";
   /** YYYY-MM-DD in `timezone` */
   startDate: string;
   /** HH:MM in `timezone` */
@@ -121,7 +127,21 @@ const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const TIME = /^\d{2}:\d{2}$/;
 
 /** Validates the window with the engine's own rules, so a saved schedule can always send. */
-export function parseSchedule(input: ScheduleInput) {
+export function parseSchedule(input: ScheduleInput): {
+  window: { timezone: string; window_start: string; window_end: string; send_days: number[] };
+  startAt: Date | null;
+} {
+  if (input.when === "now") {
+    const window = { timezone: String(input.timezone), ...ALWAYS_OPEN, send_days: [...ALWAYS_OPEN.send_days] };
+    try {
+      nextWindowStart(new Date(), window); // throws on a bad timezone
+    } catch {
+      throw new CampaignError("invalid_window");
+    }
+    // No start_at: scheduleCampaign starts it at the moment the rep presses the button.
+    return { window, startAt: null };
+  }
+  if (input.when !== "later") throw new CampaignError("invalid_window");
   const sendDays = [...new Set(Array.isArray(input.sendDays) ? input.sendDays : [])].sort();
   if (
     !DATE.test(input.startDate) ||

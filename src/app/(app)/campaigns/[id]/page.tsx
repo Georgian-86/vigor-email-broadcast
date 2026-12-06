@@ -10,7 +10,7 @@ import { Stat, StatGroup } from "@/components/ui/stat";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { Table, TableBody, TableCell, TableEmpty, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { requireUser } from "@/lib/auth/require";
-import { MODE_LABEL, dayList, formatWhen, messageNote, tzLabel } from "@/lib/campaign/format";
+import { MODE_LABEL, formatWhen, messageNote, queuedNote, windowSummary } from "@/lib/campaign/format";
 import { getCampaign, recentMessages } from "@/lib/campaign/queries";
 import type { MessageStatus } from "@/lib/db/types";
 import { CampaignControls } from "./campaign-controls";
@@ -40,7 +40,7 @@ export default async function CampaignPage({ params }: { params: Promise<{ id: s
       <PageHeader
         title={camp.name}
         badge={<StatusBadge kind="campaign" status={camp.status} />}
-        description={`${MODE_LABEL[camp.mode]} from ${camp.mailbox.email || "the owner's mailbox"}, ${camp.window_start} to ${camp.window_end} (${tzLabel(camp.timezone)}), ${dayList(camp.send_days)}.`}
+        description={`${MODE_LABEL[camp.mode]} from ${camp.mailbox.email || "the owner's mailbox"}, ${windowSummary(camp)}.`}
         actions={<CampaignControls id={camp.id} status={camp.status} queued={n("queued")} />}
       />
 
@@ -64,7 +64,7 @@ export default async function CampaignPage({ params }: { params: Promise<{ id: s
             value={String(done)}
             sub={`of ${total} ${total === 1 ? "email" : "emails"}`}
           />
-          <Stat label="Queued" value={String(n("queued") + n("sending"))} sub={camp.status === "paused" ? "Waiting for resume" : "Waiting for the window"} />
+          <Stat label="Queued" value={String(n("queued") + n("sending"))} sub={queuedNote(camp, new Date())} />
           <Stat label="Needs attention" value={String(attention)} sub={attention ? "Failed or unconfirmed" : "None so far"} />
         </StatGroup>
         {total > 0 && <Meter value={done} max={total} label="Campaign progress" />}

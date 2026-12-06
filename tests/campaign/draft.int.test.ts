@@ -115,6 +115,7 @@ describe("campaign drafts", () => {
 
     await setCampaignMode(rep, id, "send");
     await setCampaignSchedule(rep, id, {
+      when: "later",
       startDate: "2030-03-04",
       startTime: "09:30",
       timezone: "America/New_York",
@@ -136,6 +137,28 @@ describe("campaign drafts", () => {
     });
   });
 
+  it("Send now stores the always-open window in the rep's timezone and no start time", async () => {
+    const id = await createDraftCampaign(rep, { name: "x", mailboxId: mailbox });
+    const later = { when: "later" as const, startDate: "2030-03-04", startTime: "09:30", timezone: "UTC", windowStart: "09:30", windowEnd: "17:30", sendDays: [1] };
+    await setCampaignSchedule(rep, id, later);
+    // The later-only fields are ignored, even if malformed.
+    await setCampaignSchedule(rep, id, { ...later, when: "now", timezone: "Asia/Kolkata", startDate: "", windowEnd: "08:00", sendDays: [] });
+    const [row] = await q<Record<string, unknown>>(
+      "select timezone, window_start::text, window_end::text, send_days, start_at from campaigns where id = $1",
+      [id],
+    );
+    expect(row).toEqual({
+      timezone: "Asia/Kolkata",
+      window_start: "00:00:00",
+      window_end: "24:00:00",
+      send_days: [1, 2, 3, 4, 5, 6, 7],
+      start_at: null,
+    });
+    await expect(setCampaignSchedule(rep, id, { ...later, when: "now", timezone: "Mars/Olympus" })).rejects.toMatchObject({
+      code: "invalid_window",
+    });
+  });
+
   it("setCampaignMode accepts draft and send on an oauth mailbox", async () => {
     await q("update mailboxes set auth_mode = 'oauth' where id = $1", [mailbox]);
     const id = await createDraftCampaign(rep, { name: "x", mailboxId: mailbox });
@@ -149,7 +172,7 @@ describe("campaign drafts", () => {
     const id = await createDraftCampaign(rep, { name: "x", mailboxId: mailbox });
     const { id: theirs } = await saveTemplate(otherRep, TPL);
     await expect(setCampaignTemplate(rep, id, theirs)).rejects.toMatchObject({ code: "no_template" });
-    const sched = { startDate: "2030-03-04", startTime: "09:00", timezone: "UTC", windowStart: "09:00", windowEnd: "17:00", sendDays: [1] };
+    const sched = { when: "later" as const, startDate: "2030-03-04", startTime: "09:00", timezone: "UTC", windowStart: "09:00", windowEnd: "17:00", sendDays: [1] };
     await expect(setCampaignSchedule(rep, id, { ...sched, timezone: "Mars/Olympus" })).rejects.toMatchObject({ code: "invalid_window" });
     await expect(setCampaignSchedule(rep, id, { ...sched, windowEnd: "08:00" })).rejects.toMatchObject({ code: "invalid_window" });
     await expect(setCampaignSchedule(rep, id, { ...sched, sendDays: [] })).rejects.toMatchObject({ code: "invalid_window" });

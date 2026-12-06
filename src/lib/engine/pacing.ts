@@ -65,18 +65,38 @@ function assertTimezone(tz: string): void {
   }
 }
 
-function parseTime(s: string): number {
+const END_OF_DAY = 24 * 3600;
+
+/** Seconds since local midnight. `endOfDay` also allows "24:00[:00]" (Postgres `time` allows it). */
+function parseTime(s: string, endOfDay = false): number {
   const m = /^(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(s);
   if (!m) throw new Error(`Invalid time of day: ${JSON.stringify(s)}`);
   const [h, min, sec] = [Number(m[1]), Number(m[2]), Number(m[3] ?? 0)];
+  if (endOfDay && h === 24 && min === 0 && sec === 0) return END_OF_DAY;
   if (h > 23 || min > 59 || sec > 59) throw new Error(`Invalid time of day: ${JSON.stringify(s)}`);
   return h * 3600 + min * 60 + sec;
+}
+
+/**
+ * "Send now": the whole day, every day. window_end "24:00" makes [00:00, 24:00) cover
+ * 23:59:59. Only the window opens wider; caps, gaps and suppression still apply per send.
+ */
+export const ALWAYS_OPEN = { window_start: "00:00", window_end: "24:00", send_days: [1, 2, 3, 4, 5, 6, 7] } as const;
+
+/** True for the "Send now" window, in its stored ("00:00:00"/"24:00:00") or HH:MM form. */
+export function isAlwaysOpen(c: { window_start: string; window_end: string; send_days: readonly number[] }): boolean {
+  try {
+    if (parseTime(c.window_start) !== 0 || parseTime(c.window_end, true) !== END_OF_DAY) return false;
+  } catch {
+    return false;
+  }
+  return [1, 2, 3, 4, 5, 6, 7].every((d) => c.send_days.includes(d));
 }
 
 function parseWindow(c: WindowConfig): { start: number; end: number } {
   assertTimezone(c.timezone);
   const start = parseTime(c.window_start);
-  const end = parseTime(c.window_end);
+  const end = parseTime(c.window_end, true);
   if (end <= start) {
     throw new Error("window_end must be after window_start (overnight windows are not supported)");
   }

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { fromZonedTime } from "date-fns-tz";
 import {
   DOMAIN_DAILY_CAP_DEFAULT,
   MAILBOX_HARD_CAP,
@@ -11,6 +12,8 @@ import {
   gapBounds,
   MAX_GAP_CEIL_S,
   nextWindowStart,
+  ALWAYS_OPEN,
+  isAlwaysOpen,
 } from "@/lib/engine/pacing";
 
 const d = (iso: string) => new Date(iso);
@@ -127,6 +130,38 @@ describe("isWithinWindow", () => {
   });
   it("throws on a malformed time", () => {
     expect(() => isWithinWindow(d("2026-06-30T14:00:00Z"), { ...NY, window_start: "9am" })).toThrow();
+  });
+});
+
+describe("always-open window (Send now)", () => {
+  const KOL = { ...ALWAYS_OPEN, send_days: [...ALWAYS_OPEN.send_days], timezone: "Asia/Kolkata" };
+  it("is 00:00 to 24:00 on every day", () => {
+    expect(ALWAYS_OPEN).toEqual({ window_start: "00:00", window_end: "24:00", send_days: [1, 2, 3, 4, 5, 6, 7] });
+  });
+  it("is open at local 00:00, 12:00 and 23:59:59 in Asia/Kolkata (UTC+5:30), every weekday", () => {
+    // 2026-12-07 is a Monday; walk the whole week.
+    for (let day = 7; day <= 13; day++) {
+      const dd = String(day).padStart(2, "0");
+      for (const t of ["00:00:00", "12:00:00", "23:59:59"]) {
+        const now = fromZonedTime(`2026-12-${dd}T${t}`, "Asia/Kolkata");
+        expect(isWithinWindow(now, KOL), `${dd} ${t}`).toBe(true);
+        expect(nextWindowStart(now, KOL)).toEqual(now);
+      }
+    }
+  });
+  it("accepts 24:00 and 24:00:00 (Postgres time::text) as the end only", () => {
+    const now = d("2026-06-30T03:59:59Z");
+    expect(isWithinWindow(now, { ...KOL, window_end: "24:00:00", window_start: "00:00:00" })).toBe(true);
+    expect(() => isWithinWindow(now, { ...KOL, window_start: "24:00" })).toThrow();
+    expect(() => isWithinWindow(now, { ...KOL, window_end: "24:01" })).toThrow();
+    expect(() => isWithinWindow(now, { ...KOL, window_end: "24:00:01" })).toThrow();
+  });
+  it("isAlwaysOpen recognises the stored and the text forms only", () => {
+    expect(isAlwaysOpen(KOL)).toBe(true);
+    expect(isAlwaysOpen({ ...KOL, window_start: "00:00:00", window_end: "24:00:00", send_days: [7, 1, 2, 3, 4, 5, 6] })).toBe(true);
+    expect(isAlwaysOpen({ ...KOL, window_end: "23:59" })).toBe(false);
+    expect(isAlwaysOpen({ ...KOL, send_days: [1, 2, 3, 4, 5] })).toBe(false);
+    expect(isAlwaysOpen({ ...KOL, window_start: "09:00", window_end: "17:00" })).toBe(false);
   });
 });
 

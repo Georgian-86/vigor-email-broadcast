@@ -4,7 +4,7 @@ import { Stat, StatGroup } from "@/components/ui/stat";
 import { estimateSchedule } from "@/lib/campaign/eta";
 import { MODE_LABEL, dayList, formatLocalDay, formatWhen, tzLabel } from "@/lib/campaign/format";
 import type { CampaignView, ReviewCheck } from "@/lib/campaign/queries";
-import { gapBounds } from "@/lib/engine/pacing";
+import { gapBounds, isAlwaysOpen } from "@/lib/engine/pacing";
 import { ScheduleButton } from "./schedule-button";
 import { Unresolved } from "./unresolved";
 import { stepHref } from "./wizard-footer";
@@ -54,6 +54,7 @@ export function ReviewStep({
     window_end: camp.window_end,
     send_days: camp.send_days,
   };
+  const sendNow = isAlwaysOpen(window);
   const start = camp.start_at && camp.start_at > now ? camp.start_at : now;
   let eta: ReturnType<typeof estimateSchedule> = null;
   try {
@@ -109,14 +110,28 @@ export function ReviewStep({
           <span className="font-mono">{camp.mailbox.email}</span>
         </Row>
         <Row label="Window" href={stepHref(id, "schedule")}>
-          <span className="tabular font-mono">
-            {camp.window_start} to {camp.window_end}
-          </span>{" "}
-          ({tzLabel(camp.timezone)}), {dayList(camp.send_days)}
+          {sendNow ? (
+            "Any time, every day"
+          ) : (
+            <>
+              <span className="tabular font-mono">
+                {camp.window_start} to {camp.window_end}
+              </span>{" "}
+              ({tzLabel(camp.timezone)}), {dayList(camp.send_days)}
+            </>
+          )}
         </Row>
         <Row label="Starts" href={stepHref(id, "schedule")}>
-          <span className="tabular font-mono">{formatWhen(start, camp.timezone)}</span>
-          {start === now && <span className="text-muted"> (now)</span>}
+          {sendNow && start === now ? (
+            <>
+              Right away <span className="text-muted">(one at a time, a few minutes apart)</span>
+            </>
+          ) : (
+            <>
+              <span className="tabular font-mono">{formatWhen(start, camp.timezone)}</span>
+              {start === now && <span className="text-muted"> (now)</span>}
+            </>
+          )}
         </Row>
       </dl>
 
@@ -152,7 +167,12 @@ export function ReviewStep({
 
       <ScheduleButton
         campaignId={id}
-        label={`Schedule ${plural(camp.contacts)}`}
+        label={
+          sendNow
+            ? `${camp.mode === "draft" ? "Create" : "Send"} ${plural(camp.contacts)} now`
+            : `Schedule ${plural(camp.contacts)}`
+        }
+        startsNow={sendNow}
         disabled={!check.ok}
         back={{ href: stepHref(id, "schedule"), label: "Schedule" }}
       />

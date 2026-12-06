@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { useRouter } from "next/navigation";
-import { CalendarClock } from "lucide-react";
+import { CalendarClock, Send } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Callout } from "@/components/ui/callout";
 import { ICON } from "@/components/ui/icon";
@@ -18,9 +18,12 @@ export function ScheduleButton({
   label,
   disabled,
   back,
+  startsNow = false,
 }: {
   campaignId: string;
   label: string;
+  /** Send now: the queue starts at once (still paced), so say "Started", not "Scheduled". */
+  startsNow?: boolean;
   disabled: boolean;
   back: { href: string; label: string };
 }) {
@@ -37,7 +40,8 @@ export function ScheduleButton({
     try {
       const res = await scheduleAction(campaignId);
       if (res.ok) {
-        toast({ title: `Scheduled ${res.queued} ${res.queued === 1 ? "email" : "emails"}`, tone: "success" });
+        const what = `${res.queued} ${res.queued === 1 ? "email" : "emails"}`;
+        toast({ title: startsNow ? `Started ${what}` : `Scheduled ${what}`, tone: "success" });
         router.push(`/campaigns/${campaignId}`);
         return;
       }
@@ -59,7 +63,13 @@ export function ScheduleButton({
         </Callout>
       )}
       <WizardFooter back={back}>
-        <Button variant="primary" icon={<CalendarClock {...ICON} />} disabled={disabled} loading={busy} onClick={schedule}>
+        <Button
+          variant="primary"
+          icon={startsNow ? <Send {...ICON} /> : <CalendarClock {...ICON} />}
+          disabled={disabled}
+          loading={busy}
+          onClick={schedule}
+        >
           {label}
         </Button>
       </WizardFooter>

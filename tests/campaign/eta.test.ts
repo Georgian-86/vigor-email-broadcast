@@ -28,6 +28,25 @@ describe("estimateSchedule", () => {
     expect(Math.ceil(count / 100)).toBe(days);
   });
 
+  it("Send now (00:00-24:00, every day): still limited by the daily cap, starting today", () => {
+    const sendNow = {
+      timezone: "Asia/Kolkata",
+      window_start: "00:00",
+      window_end: "24:00",
+      send_days: [1, 2, 3, 4, 5, 6, 7],
+    };
+    const lateSunday = new Date("2026-12-06T18:00:00Z"); // 23:30 Sun in Kolkata
+    const e = estimateSchedule({
+      count: 250,
+      mailbox: active,
+      window: sendNow,
+      start: lateSunday,
+      gapSeconds: { min: 90, max: 300 },
+    });
+    expect(e).toMatchObject({ startDayCap: 100, perDay: 443, days: 3, lastDay: "2026-12-08" }); // 86400 s / 195 s average gap
+    expect(e?.startDay.toISOString().slice(0, 10)).toBe("2026-12-06");
+  });
+
   it("takes the start-day cap from the start day, not from today (I2)", () => {
     // Warm-up began 9 days before "today" (week 2: 40/day). The campaign starts four weeks later,
     // when the ramp is at 100: the cap shown and the day count must both use 100.
@@ -40,7 +59,13 @@ describe("estimateSchedule", () => {
 
   it("limits the start-day cap by what the window fits", () => {
     const hour = { ...WEEKDAYS, window_start: "09:00", window_end: "10:00" };
-    const e = estimateSchedule({ count: 5, mailbox: active, window: hour, start: monday, gapSeconds: { min: 90, max: 300 } });
+    const e = estimateSchedule({
+      count: 5,
+      mailbox: active,
+      window: hour,
+      start: monday,
+      gapSeconds: { min: 90, max: 300 },
+    });
     expect(e).toMatchObject({ startDayCap: 18, perDay: 18, days: 1 });
   });
 
@@ -60,7 +85,13 @@ describe("estimateSchedule", () => {
 
   it("limits a short window by the minimum gap", () => {
     const hour = { ...WEEKDAYS, window_start: "09:00", window_end: "10:00" };
-    const e = estimateSchedule({ count: 50, mailbox: active, window: hour, start: monday, gapSeconds: { min: 90, max: 300 } });
+    const e = estimateSchedule({
+      count: 50,
+      mailbox: active,
+      window: hour,
+      start: monday,
+      gapSeconds: { min: 90, max: 300 },
+    });
     // 3600 s / 195 s average gap = 18 per day.
     expect(e).toMatchObject({ perDay: 18, days: 3 });
   });

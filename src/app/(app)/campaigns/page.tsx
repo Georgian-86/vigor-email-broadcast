@@ -85,7 +85,7 @@ export default async function CampaignsPage() {
                     )}
                   </TableCell>
                   <TableCell mono className="text-xs text-muted max-lg:hidden">
-                    {c.start_at ? formatWhen(c.start_at, c.timezone) : "Not set"}
+                    {c.start_at ? formatWhen(c.start_at, c.timezone) : c.send_now ? "Send now" : "Not set"}
                   </TableCell>
                 </TableRow>
               );
