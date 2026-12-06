@@ -9,7 +9,7 @@ Reference: `docs/02-architecture.md` (section 7 is the checklist this runbook ex
 - Production sends only when **both** are true: Vercel `VERCEL_ENV=production` (Vercel sets this itself) **and** `SENDING_ENABLED=true`.
 - Everywhere else (local, Vercel Preview, any test project) `SENDING_ENABLED=false`.
 - In production, if `SENDING_ENABLED` is not `true`, every tick stops before touching any message (`aborted: "config"`). That is the safe state.
-- `AUTH_DEV_USER_EMAIL` and `AUTH_DEV_USER_ROLE` must **never** be set on Vercel, in any environment. The app refuses to start when `NODE_ENV=production` and `AUTH_DEV_USER_EMAIL` is set, and Vercel sets `NODE_ENV=production` on every deployment, previews included.
+- `AUTH_DEV_USER_EMAIL` and `AUTH_DEV_USER_ROLE` must **never** be set on Vercel, in any environment. Every request errors when `NODE_ENV=production` and `AUTH_DEV_USER_EMAIL` is set, and Vercel sets `NODE_ENV=production` on every deployment, previews included.
 - Never add open or click tracking. Never raise caps in the database (the code caps: 100 per mailbox per day, 500 per domain per day, 90-300 s gaps, warm-up ramp 20/40/70/100 per week).
 - Never auto-retry a message that may have reached Gmail. Section 9 explains how to handle `unknown` messages by hand.
 - `UNSUBSCRIBE_SECRET` must never change after the first real email goes out. Every unsubscribe link already sitting in prospects' inboxes is signed with it; changing it breaks them all.
@@ -121,7 +121,7 @@ Set `APP` to your production URL and `SECRET` to the CRON_SECRET value.
    ```
    curl -i -X POST -H "Authorization: Bearer $SECRET" $APP/api/engine/tick
    ```
-   Expected: `HTTP 200` and JSON containing `"aborted":"config"`. That is correct and safe: production refuses to run while sending is off. (`500 tick_failed` -> look at Vercel runtime logs for `engine.tick_failed`; usually a bad `DATABASE_URL`, `ALLOWED_DOMAIN`, `APP_BASE_URL` not https, or missing `COMPANY_POSTAL_ADDRESS` / `UNSUBSCRIBE_SECRET`.)
+   Expected: `HTTP 200` and JSON containing `"aborted":"config"`. That is correct and safe: production refuses to run while sending is off. While `SENDING_ENABLED` is unset or `false` in production, Vercel logs an `engine.config_error` (`dry_run_in_production`) every minute; this is expected until sending is switched on. (`500 tick_failed` -> look at Vercel runtime logs for `engine.tick_failed`; usually a bad `DATABASE_URL`, `ALLOWED_DOMAIN`, `APP_BASE_URL` not https, or missing `COMPANY_POSTAL_ADDRESS` / `UNSUBSCRIBE_SECRET`.)
 3. Wait 2-3 minutes, then check the scheduler. See section 3: **both** queries must look good.
 
 ### Step 5. Pilot (one rep, five test inboxes)
@@ -138,7 +138,7 @@ Note on order: the engine refuses to run in production while `SENDING_ENABLED` i
    - "Gmail credentials are not configured correctly": `GOOGLE_SA_KEY_B64` is missing or not base64 of the JSON key.
    - "Gmail rejected the test message (HTTP ...)": the mailbox is not a real user.
    If Test connection fails, set `SENDING_ENABLED=false` again until fixed.
-5. Import 5 test contacts: Contacts -> Import. Use: one Gmail address, one Outlook/Microsoft 365 address, the unique address from mail-tester.com, and two more internal inboxes you can read. (If the importer rejects the mail-tester address, send to it from a normal test message instead and note this in your result.)
+5. Import 5 test contacts: Contacts -> Import. Use: one Gmail address, one Outlook/Microsoft 365 address, the unique address from mail-tester.com, and two more internal inboxes you can read.
 6. Create a template with a signature, then Campaigns -> New: that template, those contacts, mode **Send**, schedule inside the sending window (default Mon-Fri 09:00-17:00 in the campaign time zone). Five emails take roughly 8-25 minutes because of the 90-300 s gaps.
 7. Expected results (all must pass):
    - All five arrive in the **inbox**, not spam.
@@ -196,7 +196,7 @@ Healthy: `status = succeeded` and `status_code = 200` every minute.
 | `status_code = 404/308` | Wrong `app_base_url` (typo, trailing slash, redirecting domain) | Fix the Vault secret |
 | `error_msg` set / `timed_out` | URL unreachable, or a tick took over 60 s | Check the domain and Vercel status |
 | `cron_run_details.status = failed` with a null-url message | A Vault secret is missing | Create `app_base_url` / `cron_secret` |
-| Body contains `"aborted":"config"` with status 200 | Production but `SENDING_ENABLED` is not `true`, or config invalid | Expected while paused; otherwise fix env vars |
+| Body contains `"aborted":"config"` with status 200 | Production but `SENDING_ENABLED` is not `true`, or config invalid | Expected while sending is off (Vercel logs `engine.config_error` with `dry_run_in_production` every minute); otherwise fix env vars |
 | Body contains `"aborted":"auth"` | Google refused delegation (see `events` type `engine.auth_error`) | Re-check Step 1.2, key, user suspended |
 
 Any 200 response also lists counts (`sent`, `deferred`, `unknown`, `failed`, `skipped...`); it never contains addresses.
@@ -274,7 +274,7 @@ Pick the lightest tool that does the job. All take effect within about a minute,
    -- one mailbox
    update mailboxes set status = 'paused', paused_reason = 'manual pause' where email = 'rep@example.com';
    ```
-   A message already being handed to Gmail in the current tick still completes. To resume: `update mailboxes set status = 'warming', paused_reason = null where email = '...';` (or `'active'` for mailboxes that were active; this does not reset `warmup_started_on`). Note the ramp keeps counting from the original `warmup_started_on`.
+   A message already being handed to Gmail in the current tick still completes. To resume: `update mailboxes set status = 'warming', paused_reason = null where email = '...';` Restore each mailbox to the status it had before the pause: `'active'` for one that was `active`, `'warming'` for one that was `warming` (note which is which before you pause; this does not reset `warmup_started_on`). Note the ramp keeps counting from the original `warmup_started_on`.
 3. **Stop the scheduler** (the app keeps working, nothing sends):
    ```sql
    select cron.alter_job((select jobid from cron.job where jobname = 'engine-tick'), active := false);
@@ -316,7 +316,7 @@ A message becomes `unknown` when the engine cannot be sure whether Gmail accepte
    order by m.claimed_at;
    ```
 2. Ask the rep (or open the mailbox as the Workspace admin) and look in the rep's **Sent** folder (for a campaign in `draft` mode: **Drafts**). Search for the recipient, or paste the stored id without angle brackets: `rfc822msgid:<value of rfc822_message_id without the < >>`.
-3. **It is there** -> mark it sent (use the real time shown in Gmail; `drafted` instead of `sent` for draft-mode campaigns):
+3. **It is there** -> mark it sent (use the real time shown in Gmail). For a draft-mode campaign (`mode` = `draft`) the message is in Drafts: use status `'drafted'` instead of `'sent'` in the first statement below (`status = 'drafted'`); the second statement is the same.
    ```sql
    update messages set status = 'sent', sent_at = '2026-01-15 14:03:00+00', error = null
    where id = '<message id>' and status = 'unknown';
@@ -341,9 +341,9 @@ Many `unknown` rows at once usually means Gmail or the network had an outage dur
 
 ### Unsubscribes sent to the mailto: address (manual in Phase 1)
 Every email carries both an https one-click link (handled automatically) and a `mailto:` unsubscribe address. Mail clients may use the mailto. Those requests arrive **in the rep's own inbox** (subject "unsubscribe"). Phase 1 does not read inboxes, so reps must act on them by hand, at least daily:
-- Admin -> Suppressions -> **Add suppression** -> Email, the address, reason **Unsubscribe**. (Any rep can ask the admin to do this.)
+- Admin -> Suppressions -> **Add suppression** -> Email, the address, reason **Manual** (the dialog has no Unsubscribe reason; if it offers a notes field, write "mailto unsubscribe"). Any rep can ask the admin to do this.
 - Queued messages to that address are then cancelled at the moment the engine would send them (suppression is re-checked right before each send).
-- Replies are also not detected in Phase 1. Reps must not manually contact people who asked not to be contacted; add them to Suppressions too (reason Manual or Client).
+- Replies are also not detected in Phase 1. Reps must not manually contact people who asked not to be contacted; add them to Suppressions too (reason Manual or Existing client).
 
 ### Drafts of people who later unsubscribe
 For campaigns in **draft** mode, the engine puts the email in the rep's Gmail **Drafts**. If that contact later unsubscribes (or is suppressed), the already-created draft stays in the drafts folder. The rep must delete it by hand (Gmail: search `in:drafts to:address`) and not send it.
