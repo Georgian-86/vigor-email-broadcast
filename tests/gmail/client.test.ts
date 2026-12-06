@@ -20,15 +20,19 @@ import {
   senderFromEnv,
   NotAllowedMailbox,
   GmailSendError,
+  GmailConfigError,
+  SendingDisabled,
 } from "@/lib/gmail/client";
 
 const KEY = { client_email: "sa@proj.iam.gserviceaccount.com", private_key: "-----BEGIN PRIVATE KEY-----\nXX\n-----END PRIVATE KEY-----\n" };
 const KEY_B64 = Buffer.from(JSON.stringify(KEY)).toString("base64");
+const NO_RETRY = { retry: false, retryConfig: { retry: 0, noResponseRetries: 0 } };
 const allowed = new Set(["a@vigor.com"]);
 
 beforeEach(() => {
   vi.clearAllMocks();
   process.env.GOOGLE_SA_KEY_B64 = KEY_B64;
+  process.env.SENDING_ENABLED = "true";
 });
 afterEach(() => {
   delete process.env.GOOGLE_SA_KEY_B64;
@@ -69,7 +73,7 @@ describe("gmailSenderFor", () => {
     expect(send).toHaveBeenCalledTimes(1);
     const [params, opts] = send.mock.calls[0];
     expect(params).toEqual({ userId: "me", requestBody: { raw: "RAW", threadId: "thr" } });
-    expect(opts).toMatchObject({ retry: false });
+    expect(opts).toEqual(NO_RETRY);
     expect(out).toEqual({ id: "m1", threadId: "t1" });
   });
 
@@ -84,6 +88,7 @@ describe("gmailSenderFor", () => {
   it("createDraft returns ids and omits undefined threadId", async () => {
     draftsCreate.mockResolvedValue({ data: { id: "d1", message: { id: "m9", threadId: "t9" } } });
     const out = await gmailSenderFor("a@vigor.com", allowed).createDraft("RAW");
+    expect(draftsCreate.mock.calls[0][1]).toEqual(NO_RETRY);
     expect(draftsCreate.mock.calls[0][0]).toEqual({
       userId: "me",
       requestBody: { message: { raw: "RAW" } },
@@ -100,7 +105,7 @@ describe("gmailSenderFor", () => {
     await expect(p).rejects.toBeInstanceOf(GmailSendError);
     await expect(
       gmailSenderFor("a@vigor.com", allowed).send("RAW"),
-    ).rejects.toMatchObject({ status: 429, message: "Rate Limit Exceeded", cause: err });
+    ).rejects.toMatchObject({ status: 429, message: "Rate Limit Exceeded" });
     expect(send).toHaveBeenCalledTimes(2); // one call per send, no internal retry
   });
 
@@ -112,6 +117,71 @@ describe("gmailSenderFor", () => {
   it("leaves status undefined for network errors (code is a string)", async () => {
     send.mockRejectedValue(Object.assign(new Error("reset"), { code: "ECONNRESET" }));
     await expect(gmailSenderFor("a@vigor.com", allowed).send("R")).rejects.toMatchObject({ status: undefined });
+  });
+});
+
+describe("kill switch", () => {
+  it.each([undefined, "false", "TRUE", "1", ""])("gmailSenderFor throws SendingDisabled when SENDING_ENABLED=%j", (v) => {
+    if (v === undefined) delete process.env.SENDING_ENABLED;
+    else process.env.SENDING_ENABLED = v;
+    process.env.GOOGLE_SA_KEY_B64 = "%%%bad%%%"; // must throw before any decode
+    expect(() => gmailSenderFor("a@vigor.com", allowed)).toThrow(SendingDisabled);
+    expect(JWT).not.toHaveBeenCalled();
+  });
+  it("proceeds when SENDING_ENABLED === 'true'", () => {
+    expect(() => gmailSenderFor("a@vigor.com", allowed)).not.toThrow();
+  });
+});
+
+describe("error hygiene", () => {
+  it("does not leak raw MIME, recipient or subject through the wrapped error", async () => {
+    const raw = Buffer.from("To: victim@example.com\r\nSubject: Secret subj\r\n\r\nbody").toString("base64url");
+    const gaxiosLike = Object.assign(new Error("Backend Error"), {
+      code: 500,
+      status: 500,
+      config: { data: { raw }, body: raw },
+      response: { status: 500, config: { data: { raw } }, data: { error: { errors: [{ reason: "backendError" }] } } },
+    });
+    send.mockRejectedValue(gaxiosLike);
+    const err = await gmailSenderFor("a@vigor.com", allowed).send(raw).catch((e) => e);
+    expect(err).toBeInstanceOf(GmailSendError);
+    expect(err.status).toBe(500);
+    expect(err.reason).toBe("backendError");
+    const dump = [JSON.stringify(err), String(err), err.stack, JSON.stringify(err.cause), String(err.cause)].join("|");
+    for (const secret of [raw, "victim@example.com", "Secret subj"]) expect(dump).not.toContain(secret);
+    expect(err.cause).not.toBe(gaxiosLike);
+  });
+});
+
+describe("config errors", () => {
+  it("throws GmailConfigError (not GmailSendError) when the key is missing, without calling Gmail", async () => {
+    process.env.GOOGLE_SA_KEY_B64 = "";
+    const err = await gmailSenderFor("a@vigor.com", allowed).send("R").catch((e) => e);
+    expect(err).toBeInstanceOf(GmailConfigError);
+    expect(err).not.toBeInstanceOf(GmailSendError);
+    expect(send).not.toHaveBeenCalled();
+  });
+  it("uses a fixed message for invalid JSON and never echoes key bytes", async () => {
+    process.env.GOOGLE_SA_KEY_B64 = Buffer.from("SUPERSECRET{not json").toString("base64");
+    const err = await gmailSenderFor("a@vigor.com", allowed).send("R").catch((e) => e);
+    expect(err).toBeInstanceOf(GmailConfigError);
+    expect(err.message).toBe("GOOGLE_SA_KEY_B64 is not valid base64 JSON");
+    expect(JSON.stringify(err) + String(err) + err.stack + String(err.cause)).not.toContain("SUPERSECRET");
+  });
+  it.each([
+    [{ client_email: "", private_key: "k" }],
+    [{ client_email: "e@x", private_key: "" }],
+    [{ client_email: "e@x" }],
+    [{ client_email: 5, private_key: "k" }],
+    [[]],
+  ])("rejects a key missing client_email/private_key: %j", async (k) => {
+    process.env.GOOGLE_SA_KEY_B64 = Buffer.from(JSON.stringify(k)).toString("base64");
+    await expect(gmailSenderFor("a@vigor.com", allowed).send("R")).rejects.toBeInstanceOf(GmailConfigError);
+    expect(send).not.toHaveBeenCalled();
+  });
+  it("applies to createDraft too", async () => {
+    process.env.GOOGLE_SA_KEY_B64 = "";
+    await expect(gmailSenderFor("a@vigor.com", allowed).createDraft("R")).rejects.toBeInstanceOf(GmailConfigError);
   });
 });
 

@@ -1,5 +1,5 @@
 {
-  "0": "exceljs",
+  "0": "parse.ts",
   "1": "PRD — Vigor Outreach (internal cold-email tool)",
   "2": "require.ts",
   "3": "Vigor Outreach",
@@ -18,7 +18,7 @@
   "16": "inventory.tsx",
   "17": "postcss.config.mjs",
   "18": "types.ts",
-  "19": "jszip",
+  "19": "package.json",
   "20": "client.test.ts",
   "21": "render.ts",
   "22": "contrast.test.ts",
@@ -30,16 +30,13 @@
   "28": "vitest",
   "29": "sidebar.tsx",
   "30": "disposable-email-domains.d.ts",
-  "31": "clsx",
-  "32": "nodemailer",
-  "33": "@radix-ui/react-alert-dialog",
-  "34": "@radix-ui/react-select",
+  "31": "actions.ts",
+  "32": "mx.ts",
+  "33": "commit.ts",
+  "34": "copy.ts",
   "35": "import.spec.ts",
   "36": "make-fixtures.ts",
   "37": "tokens.test.ts",
-  "38": "disposable-email-domains",
-  "39": "@radix-ui/react-tooltip",
-  "40": "ui/page.tsx",
-  "41": "react-dom@19.1.0",
-  "42": "zod@^4.6.7"
+  "38": "preview.int.test.ts",
+  "39": "login/page.tsx"
 }

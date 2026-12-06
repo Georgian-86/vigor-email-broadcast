@@ -15,13 +15,34 @@ export class NotAllowedMailbox extends Error {
   }
 }
 
-/** Wraps a Gmail API failure, preserving the HTTP status for classification (Task 10). */
+/** Thrown when sending is attempted while SENDING_ENABLED !== "true". */
+export class SendingDisabled extends Error {
+  constructor() {
+    super("Sending is disabled (SENDING_ENABLED is not 'true')");
+    this.name = "SendingDisabled";
+  }
+}
+
+/** Bad or missing credentials/config. Nothing was sent: NOT an ambiguous send outcome. */
+export class GmailConfigError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "GmailConfigError";
+  }
+}
+
+/**
+ * A Gmail API call failed; the message MAY have been delivered (at-most-once: never auto-retry).
+ * Carries only a sanitised cause: the raw gaxios error holds the full MIME (recipient, subject, body).
+ */
 export class GmailSendError extends Error {
   readonly status?: number;
-  constructor(message: string, status: number | undefined, cause: unknown) {
-    super(message, { cause });
+  readonly reason?: string;
+  constructor(message: string, status: number | undefined, reason: string | undefined, code: string | undefined) {
+    super(message, { cause: { code, status, reason } });
     this.name = "GmailSendError";
     this.status = status;
+    this.reason = reason;
   }
 }
 
@@ -40,8 +61,42 @@ function statusOf(err: unknown): number | undefined {
   return undefined;
 }
 
-const wrap = (err: unknown) =>
-  new GmailSendError(err instanceof Error ? err.message : "Gmail request failed", statusOf(err), err);
+function wrap(err: unknown): GmailSendError {
+  const e = err as {
+    message?: unknown;
+    code?: unknown;
+    response?: { data?: { error?: { errors?: { reason?: unknown }[] } } };
+  };
+  const reason = e?.response?.data?.error?.errors?.[0]?.reason;
+  return new GmailSendError(
+    typeof e?.message === "string" ? e.message : "Gmail request failed",
+    statusOf(err),
+    typeof reason === "string" ? reason : undefined,
+    typeof e?.code === "string" ? e.code : undefined,
+  );
+}
+
+// At-most-once: no gaxios retry, even if a global google.options({ retryConfig }) is set.
+const NO_RETRY = { retry: false, retryConfig: { retry: 0, noResponseRetries: 0 } } as const;
+
+function decodeKey(b64: string | undefined): { client_email: string; private_key: string } {
+  if (!b64) throw new GmailConfigError("GOOGLE_SA_KEY_B64 is not set");
+  let key: unknown;
+  try {
+    key = JSON.parse(Buffer.from(b64, "base64").toString("utf8"));
+  } catch {
+    // Fixed message: V8's SyntaxError echoes bytes of the key.
+    throw new GmailConfigError("GOOGLE_SA_KEY_B64 is not valid base64 JSON");
+  }
+  const k = key as { client_email?: unknown; private_key?: unknown } | null;
+  if (
+    !k || typeof k.client_email !== "string" || !k.client_email ||
+    typeof k.private_key !== "string" || !k.private_key
+  ) {
+    throw new GmailConfigError("GOOGLE_SA_KEY_B64 must contain client_email and private_key");
+  }
+  return { client_email: k.client_email, private_key: k.private_key };
+}
 
 /**
  * Gmail sender impersonating `mailboxEmail` via domain-wide delegation.
@@ -55,16 +110,12 @@ export function gmailSenderFor(
 ): Sender {
   const mailbox = mailboxEmail.trim().toLowerCase();
   if (!allowed.has(mailbox)) throw new NotAllowedMailbox(mailbox);
+  if (env.SENDING_ENABLED !== "true") throw new SendingDisabled();
 
   let gmail: ReturnType<typeof google.gmail> | undefined;
   const client = () => {
     if (!gmail) {
-      const b64 = env.GOOGLE_SA_KEY_B64;
-      if (!b64) throw new Error("GOOGLE_SA_KEY_B64 is not set");
-      const key = JSON.parse(Buffer.from(b64, "base64").toString("utf8")) as {
-        client_email: string;
-        private_key: string;
-      };
+      const key = decodeKey(env.GOOGLE_SA_KEY_B64);
       const auth = new google.auth.JWT({
         email: key.client_email,
         key: key.private_key,
@@ -78,11 +129,11 @@ export function gmailSenderFor(
 
   return {
     async send(raw, threadId) {
+      const api = client(); // config errors surface unwrapped (GmailConfigError)
       try {
-        // retry:false — at-most-once: gaxios must never resend a message that may have reached Gmail.
-        const res = await client().users.messages.send(
+        const res = await api.users.messages.send(
           { userId: "me", requestBody: { raw, ...(threadId !== undefined ? { threadId } : {}) } },
-          { retry: false },
+          NO_RETRY,
         );
         return { id: res.data.id as string, threadId: res.data.threadId as string };
       } catch (err) {
@@ -90,13 +141,14 @@ export function gmailSenderFor(
       }
     },
     async createDraft(raw, threadId) {
+      const api = client();
       try {
-        const res = await client().users.drafts.create(
+        const res = await api.users.drafts.create(
           {
             userId: "me",
             requestBody: { message: { raw, ...(threadId !== undefined ? { threadId } : {}) } },
           },
-          { retry: false },
+          NO_RETRY,
         );
         return {
           id: res.data.id as string,

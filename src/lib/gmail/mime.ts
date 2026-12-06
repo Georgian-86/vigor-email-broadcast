@@ -1,4 +1,5 @@
 import MailComposer from "nodemailer/lib/mail-composer";
+import addressparser from "nodemailer/lib/addressparser";
 
 export type OutgoingMail = {
   from: { name: string; email: string };
@@ -43,6 +44,17 @@ function assertHttps(url: string): void {
   }
 }
 
+/** Exactly one non-group address; returns the bare address (display name dropped). */
+function singleRecipient(to: string): string {
+  const parsed = addressparser(to);
+  const only = parsed.length === 1 ? parsed[0] : undefined;
+  const address = only && !only.group ? only.address : undefined;
+  if (!address || !/^[^\s@<>,;]+@[^\s@<>,;]+$/.test(address)) {
+    throw new MimeError("to must be exactly one email address");
+  }
+  return address;
+}
+
 const escapeHtml = (s: string) =>
   s
     .replace(/&/g, "&amp;")
@@ -80,6 +92,7 @@ export async function buildMime(m: OutgoingMail): Promise<string> {
     throw new MimeError("unsubscribeMailto must be a mailto: URI");
   }
 
+  const recipient = singleRecipient(m.to);
   const address = m.postalAddress.trim();
   const optOut = `If you'd rather not hear from me, unsubscribe here: ${m.unsubscribeUrl}`;
   const text = `${m.text.replace(/\s+$/, "")}\n\n${optOut}\n${address}\n`;
@@ -92,7 +105,7 @@ export async function buildMime(m: OutgoingMail): Promise<string> {
 
   const composer = new MailComposer({
     from: { name: m.from.name, address: m.from.email },
-    to: m.to,
+    to: recipient,
     subject: m.subject,
     text,
     ...(html !== undefined ? { html } : {}),

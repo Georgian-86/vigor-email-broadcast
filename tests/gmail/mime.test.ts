@@ -130,6 +130,18 @@ describe("buildMime validation", () => {
     await expect(buildMime({ ...base, unsubscribeMailto: "mailto:a@b.com>\r\nBcc: x@y.com" })).rejects.toBeInstanceOf(MimeError);
   });
 
+  it.each(["a@x.com, b@y.com", "a@x.com; b@y.com", '"x" <a@b.com>, c@d.com', "g: a@b.com, c@d.com;", "", "no-at-sign"])(
+    "rejects a non-single recipient: %j",
+    async (to) => {
+      await expect(buildMime({ ...base, to })).rejects.toBeInstanceOf(MimeError);
+    },
+  );
+
+  it("sends to the bare address only, dropping any display name", async () => {
+    const h = headers(await decode({ ...base, to: "Lead Person <lead@example.com>" }));
+    expect(h).toMatch(/^To: lead@example\.com$/m);
+  });
+
   it("rejects a subject containing CRLF header injection", async () => {
     await expect(
       buildMime({ ...base, subject: "Hello\r\nBcc: x@y.com" }),
