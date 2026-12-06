@@ -116,9 +116,8 @@ function oauthErrorOf(err: unknown): string | undefined {
   return undefined;
 }
 
-function wrap(err: unknown): GmailSendError | GmailAuthError {
-  const oauth = oauthErrorOf(err);
-  if (oauth) return new GmailAuthError(oauth);
+/** Sanitised GmailSendError (ambiguous per classifySendError unless a definite 4xx). Never an auth error. */
+function sendErrorOf(err: unknown): GmailSendError {
   const e = err as {
     message?: unknown;
     code?: unknown;
@@ -131,6 +130,12 @@ function wrap(err: unknown): GmailSendError | GmailAuthError {
     typeof reason === "string" ? reason : undefined,
     typeof e?.code === "string" ? e.code : undefined,
   );
+}
+
+function wrap(err: unknown): GmailSendError | GmailAuthError {
+  const oauth = oauthErrorOf(err);
+  if (oauth) return new GmailAuthError(oauth);
+  return sendErrorOf(err);
 }
 
 // At-most-once: no gaxios retry, even if a global google.options({ retryConfig }) is set.
@@ -263,7 +268,8 @@ export function oauthSenderFor(
         );
         return { id: res.data.id as string, threadId: res.data.threadId as string };
       } catch (err) {
-        throw wrap(err);
+        // Send-only wrapper: past the refresh, an error can never be reclassified as a (non-ambiguous) auth error.
+        throw sendErrorOf(err);
       }
     },
     async createDraft() {

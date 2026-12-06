@@ -17,6 +17,7 @@ import {
   GmailAuthError,
   GmailConfigError,
   GmailSendError,
+  MailboxNotConnected,
   NotAllowedMailbox,
   SendingDisabled,
   type Sender,
@@ -47,7 +48,8 @@ export type SkipReason =
   | "domain_cap"
   | "gap"
   | "empty"
-  | "deadline";
+  | "deadline"
+  | "not_connected";
 
 export type AbortReason = "config" | "auth" | "gmail_unavailable";
 
@@ -65,6 +67,8 @@ export interface TickResult {
   errored: number;
   skipped: Record<SkipReason, number>;
   aborted?: AbortReason;
+  /** OAuth error code (code only, never a token) behind `aborted: 'auth'`, so unknown codes can be reclassified. */
+  authError?: string;
 }
 
 export interface TickDeps {
@@ -136,7 +140,7 @@ function emptyResult(): TickResult {
     requeued: 0,
     staleMarkedUnknown: 0,
     errored: 0,
-    skipped: { paused: 0, locked: 0, not_allowed: 0, cap: 0, domain_cap: 0, gap: 0, empty: 0, deadline: 0 },
+    skipped: { paused: 0, locked: 0, not_allowed: 0, cap: 0, domain_cap: 0, gap: 0, empty: 0, deadline: 0, not_connected: 0 },
   };
 }
 
@@ -147,6 +151,9 @@ interface MailboxRow extends MailboxPacingInput {
   min_gap_s: number;
   max_gap_s: number;
   next_send_at: Date | null;
+  auth_mode: "dwd" | "oauth";
+  oauth_status: string | null;
+  has_token: boolean;
 }
 
 interface ClaimedRow {
@@ -292,7 +299,9 @@ async function prepare(
   // Row lock serialises overlapping ticks on this mailbox; a locked row means another tick has it.
   const { rows: mbRows } = await c.query<MailboxRow>(
     `select m.id, m.email, m.status, m.max_daily, m.warmup_started_on::text as warmup_started_on,
-            m.min_gap_s, m.max_gap_s, m.next_send_at, p.full_name as owner_full_name
+            m.min_gap_s, m.max_gap_s, m.next_send_at, p.full_name as owner_full_name,
+            m.auth_mode, m.oauth_status,
+            exists (select 1 from private.mailbox_oauth_tokens t where t.mailbox_id = m.id) as has_token
        from mailboxes m join profiles p on p.id = m.owner_id
       where m.id = $1
         for update of m skip locked`,
@@ -313,8 +322,14 @@ async function prepare(
       await auditWith(c, "mailbox.not_allowed", "mailbox", mb.id);
       return { kind: "skip", reason: "not_allowed" };
     }
+    if (err instanceof MailboxNotConnected) return { kind: "skip", reason: "not_connected" };
     if (err instanceof SendingDisabled) return { kind: "abort", reason: "config" };
     throw err;
+  }
+  // Ruling: checked in every environment (senderFromEnv only throws this in production). The
+  // message stays queued, nothing is claimed.
+  if (mb.auth_mode === "oauth" && (!mb.has_token || mb.oauth_status !== "connected")) {
+    return { kind: "skip", reason: "not_connected" };
   }
 
   const now = deps.now();
@@ -384,6 +399,8 @@ async function prepare(
   if (!ctx) return fail("context_missing");
   // Phase 1 sends first touches only (design C2): follow-ups need Phase 2 reply detection.
   if (claimed.step_no > 0) return fail("step_unsupported_phase1");
+  // OAuth mailboxes are send-only (no gmail.compose): fail closed before any Gmail call.
+  if (mb.auth_mode === "oauth" && ctx.mode === "draft") return fail("draft_unsupported_oauth");
 
   if (ctx.campaign_status === "cancelled" || ctx.campaign_status === "completed") {
     return cancel(`campaign_status:${ctx.campaign_status}`);
@@ -524,13 +541,13 @@ type Outcome =
   | { kind: "ambiguous"; code: string }
   | { kind: "rejected"; status: number; reason: string; abort: boolean }
   | { kind: "config" }
-  | { kind: "auth"; oauthError: string };
+  | { kind: "auth"; oauthError: string; mailboxScoped: boolean };
 
 /** R16 classification. Anything we cannot prove was rejected before acceptance is ambiguous. */
 export function classifySendError(err: unknown): Exclude<Outcome, { kind: "ok" }> {
   if (err instanceof GmailConfigError) return { kind: "config" };
   // Token exchange failed (broken delegation, suspended user): the send request was never made.
-  if (err instanceof GmailAuthError) return { kind: "auth", oauthError: err.oauthError };
+  if (err instanceof GmailAuthError) return { kind: "auth", oauthError: err.oauthError, mailboxScoped: err.mailboxScoped };
   if (!(err instanceof GmailSendError)) return { kind: "ambiguous", code: "unexpected_error" };
   const { status, reason } = err;
   if (status === 429 || (status === 403 && reason !== undefined && RATE_LIMIT_REASONS.has(reason))) {
@@ -678,13 +695,23 @@ async function record(
     }
 
     case "auth": {
-      // Same as config: nothing was sent, so release with attempt unchanged and stop the tick.
+      // Same as config: nothing was sent, so release with attempt unchanged.
       await c.query(`update messages set status = 'queued', claimed_at = null where id = $1 and ${guard}`, [id]);
+      result.requeued++;
+      if (outcome.mailboxScoped) {
+        // Only this mailbox's grant is broken: park it for reconnect and let the tick carry on.
+        await c.query(
+          "update mailboxes set oauth_status = 'needs_reconnect', oauth_error = $2 where id = $1 and auth_mode = 'oauth'",
+          [job.mailboxId, outcome.oauthError],
+        );
+        await auditWith(c, "mailbox.needs_reconnect", "mailbox", job.mailboxId, { oauth_error: outcome.oauthError });
+        return undefined;
+      }
       await auditWith(c, "engine.auth_error", "message", id, {
         mailbox_id: job.mailboxId,
         oauth_error: outcome.oauthError,
       });
-      result.requeued++;
+      result.authError = outcome.oauthError;
       return "auth";
     }
   }

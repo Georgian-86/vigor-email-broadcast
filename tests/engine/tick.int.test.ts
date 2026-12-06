@@ -896,3 +896,166 @@ describe("final review: one mailbox cannot stall the engine (Minor 2)", () => {
     expect(ev.map((e) => e.payload)).toEqual([{ stage: "deliver", error: "RangeError" }]);
   });
 });
+
+describe("per-user OAuth mailboxes", () => {
+  const oauthMailbox = async (
+    id: string,
+    over: { status?: "connected" | "needs_reconnect" | null; token?: boolean } = {},
+  ) => {
+    await pool.query("update mailboxes set auth_mode = 'oauth', oauth_status = $2 where id = $1", [
+      id,
+      over.status === undefined ? "connected" : over.status,
+    ]);
+    if (over.token !== false) {
+      await pool.query(
+        `insert into private.mailbox_oauth_tokens (mailbox_id, google_sub, refresh_token_enc, scopes, connected_by)
+         values ($1, 'sub-1', 'v1.x.y.z', array['openid'], $2)`,
+        [id, ownerId],
+      );
+    }
+  };
+
+  it("oauth mailbox without token is skipped not_connected and its message stays queued", async () => {
+    await oauthMailbox(mailboxId, { token: false });
+    const s = await seed();
+    const f = fakeSender();
+    const r = await runTick(deps(f.senderFor));
+    expect(r.skipped.not_connected).toBe(1);
+    expect(r.processed).toBe(0);
+    expect(f.calls).toHaveLength(0);
+    expect(await msg(s.messageId)).toMatchObject({ status: "queued", attempt: 0, claimed_at: null });
+  });
+
+  it("MailboxNotConnected thrown by the sender factory is also a not_connected skip", async () => {
+    const s = await seed();
+    const { MailboxNotConnected } = await import("@/lib/gmail/client");
+    const r = await runTick(deps(() => { throw new MailboxNotConnected(); }));
+    expect(r.skipped.not_connected).toBe(1);
+    expect((await msg(s.messageId)).status).toBe("queued");
+  });
+
+  it("mailbox-scoped auth error releases message (attempt unchanged), sets needs_reconnect, and the next mailbox still sends in the same tick", async () => {
+    const mb2 = await createMailbox(ownerId, { email: "rita2@vigor.test" });
+    await oauthMailbox(mailboxId);
+    await pool.query("update mailboxes set next_send_at = now() - interval '1 hour' where id = $1", [mailboxId]);
+    await pool.query("update mailboxes set next_send_at = now() - interval '1 minute' where id = $1", [mb2]);
+    const a = await seed();
+    const b = await seed({ mailbox: mb2 });
+    const f = fakeSender();
+    const senderFor = (email: string): Sender =>
+      email === mailboxEmail
+        ? {
+            dryRun: false,
+            send: async () => {
+              throw new GmailAuthError("invalid_grant", true);
+            },
+            createDraft: async () => {
+              throw new Error("unused");
+            },
+          }
+        : f.senderFor(email);
+    const r = await runTick(deps(senderFor));
+    expect(r.aborted).toBeUndefined();
+    expect(r).toMatchObject({ sent: 1, requeued: 1, failed: 0 });
+    expect(await msg(a.messageId)).toMatchObject({ status: "queued", attempt: 0, claimed_at: null, error: null });
+    expect((await msg(b.messageId)).status).toBe("sent");
+    expect(f.calls).toHaveLength(1);
+    const [mb] = await q<{ oauth_status: string; oauth_error: string }>(
+      "select oauth_status, oauth_error from mailboxes where id = $1",
+      [mailboxId],
+    );
+    expect(mb).toEqual({ oauth_status: "needs_reconnect", oauth_error: "invalid_grant" });
+    const ev = await events("mailbox.needs_reconnect");
+    expect(ev).toHaveLength(1);
+    expect(ev[0].entity_id).toBe(mailboxId);
+    expect(ev[0].payload).toEqual({ oauth_error: "invalid_grant" });
+  });
+
+  it("app-scoped auth error aborts tick 'auth' and reports the OAuth code", async () => {
+    await oauthMailbox(mailboxId);
+    const s = await seed();
+    const f = fakeSender();
+    f.state.fail = () => new GmailAuthError("some_new_code", false);
+    const r = await runTick(deps(f.senderFor));
+    expect(r.aborted).toBe("auth");
+    expect(r.authError).toBe("some_new_code");
+    expect(await msg(s.messageId)).toMatchObject({ status: "queued", attempt: 0 });
+    expect((await q<{ oauth_status: string }>("select oauth_status from mailboxes where id = $1", [mailboxId]))[0].oauth_status).toBe("connected");
+    expect((await events("engine.auth_error"))[0].payload).toMatchObject({ oauth_error: "some_new_code" });
+  });
+
+  it("needs_reconnect mailbox skipped next tick", async () => {
+    await oauthMailbox(mailboxId, { status: "needs_reconnect" });
+    const s = await seed();
+    const f = fakeSender();
+    const r = await runTick(deps(f.senderFor));
+    expect(r.skipped.not_connected).toBe(1);
+    expect(f.calls).toHaveLength(0);
+    expect((await msg(s.messageId)).status).toBe("queued");
+  });
+
+  it("draft campaign on oauth mailbox -> failed draft_unsupported_oauth, sender never called", async () => {
+    await oauthMailbox(mailboxId);
+    const s = await seed({ mode: "draft" });
+    const f = fakeSender();
+    const r = await runTick(deps(f.senderFor));
+    expect(r.failed).toBe(1);
+    expect(f.calls).toHaveLength(0);
+    expect(await msg(s.messageId)).toMatchObject({ status: "failed", error: "draft_unsupported_oauth" });
+  });
+
+  it("oauth send still counts toward sent_today/domain cap and sets next_send_at gap", async () => {
+    await oauthMailbox(mailboxId);
+    await seed();
+    const f = fakeSender();
+    const before = Date.now();
+    const r = await runTick(deps(f.senderFor));
+    expect(r.sent).toBe(1);
+    const [c] = await q<{ mine: number; domain: number; next_send_at: Date }>(
+      `select sent_today(id, 'UTC') as mine, domain_sent_today('UTC') as domain, next_send_at
+         from mailboxes where id = $1`,
+      [mailboxId],
+    );
+    expect(c.mine).toBe(1);
+    expect(c.domain).toBe(1);
+    expect(c.next_send_at.getTime()).toBeGreaterThanOrEqual(before + 90_000);
+  });
+
+  it("suppressed contact on oauth mailbox -> cancelled, sender never called", async () => {
+    await oauthMailbox(mailboxId);
+    const s = await seed();
+    await pool.query("insert into suppressions (kind, value, reason) values ('email', $1, 'manual')", [s.email]);
+    const f = fakeSender();
+    const r = await runTick(deps(f.senderFor));
+    expect(r.cancelled).toBe(1);
+    expect(f.calls).toHaveLength(0);
+    expect(await msg(s.messageId)).toMatchObject({ status: "cancelled", error: "suppressed:email" });
+  });
+
+  it("route loads auths: an unconnected oauth mailbox is skipped in production, never sent via DWD", async () => {
+    await oauthMailbox(mailboxId, { token: false });
+    const s = await seed();
+    const keys = [...Object.keys(ENV), "CRON_SECRET", "VERCEL_ENV", "GOOGLE_SA_KEY_B64"];
+    const saved = Object.fromEntries(keys.map((k) => [k, process.env[k]]));
+    Object.assign(process.env, { ...ENV, CRON_SECRET: "c".repeat(40), VERCEL_ENV: "production" });
+    delete process.env.GOOGLE_SA_KEY_B64;
+    try {
+      const res = await POST(
+        new Request("https://app.test/api/engine/tick", {
+          method: "POST",
+          headers: { authorization: `Bearer ${"c".repeat(40)}` },
+        }),
+      );
+      expect(res.status).toBe(200);
+      const body = await res.json();
+      expect(body.skipped.not_connected).toBe(1);
+      expect(body.aborted).toBeUndefined();
+    } finally {
+      for (const k of keys) {
+        if (saved[k] === undefined) delete process.env[k];
+        else process.env[k] = saved[k];
+      }
+    }
+    expect((await msg(s.messageId)).status).toBe("queued");
+  });
+});

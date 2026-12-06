@@ -444,6 +444,31 @@ describe("oauthSenderFor", () => {
     expect(() => oauthSenderFor("x@evil.com", allowed, oauthAuth(), { ...env, GMAIL_TOKEN_ENC_KEY: "broken" })).toThrow(NotAllowedMailbox);
   });
 
+  it("disallowed mailbox with sending off -> NotAllowedMailbox, and no fetch is ever made", async () => {
+    const f = okFetch();
+    const globalFetch = vi.spyOn(globalThis, "fetch");
+    const off = { ...env, SENDING_ENABLED: undefined };
+    expect(() => oauthSenderFor("x@evil.com", allowed, oauthAuth(), off, asFetch(f))).toThrow(NotAllowedMailbox);
+    expect(f).not.toHaveBeenCalled();
+    expect(globalFetch).not.toHaveBeenCalled();
+    globalFetch.mockRestore();
+  });
+
+  it("an OAuth-shaped error thrown by messages.send is a GmailSendError, never an auth error (at-most-once)", async () => {
+    send.mockRejectedValue(Object.assign(new Error("boom"), { response: { data: { error: "invalid_grant" } } }));
+    const s = oauthSenderFor("a@vigor.com", allowed, oauthAuth(), env, asFetch(okFetch()));
+    const err = await s.send("RAW").catch((e) => e);
+    expect(err).toBeInstanceOf(GmailSendError);
+    expect(err).not.toBeInstanceOf(GmailAuthError);
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it("a token-endpoint-URL error thrown by messages.send is also a GmailSendError", async () => {
+    send.mockRejectedValue(Object.assign(new Error("boom"), { config: { url: "https://oauth2.googleapis.com/token" } }));
+    const err = await oauthSenderFor("a@vigor.com", allowed, oauthAuth(), env, asFetch(okFetch())).send("RAW").catch((e) => e);
+    expect(err).toBeInstanceOf(GmailSendError);
+  });
+
   it("SENDING_ENABLED off -> SendingDisabled", () => {
     expect(() => oauthSenderFor("a@vigor.com", allowed, oauthAuth(), { ...env, SENDING_ENABLED: "false" })).toThrow(SendingDisabled);
   });

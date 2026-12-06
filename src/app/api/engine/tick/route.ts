@@ -2,6 +2,7 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import { withService } from "@/lib/db/server";
 import { runTick } from "@/lib/engine/tick";
 import { senderFromEnv } from "@/lib/gmail/client";
+import { loadAuths } from "@/lib/gmail/oauth-store";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -30,12 +31,13 @@ export async function POST(req: Request): Promise<Response> {
   try {
     // Only mailboxes registered by an admin, on our own domain, may be impersonated.
     const domain = process.env.ALLOWED_DOMAIN?.trim().toLowerCase();
-    const allowed = await withService(async (c) => {
-      const { rows } = await c.query<{ email: string }>("select email from mailboxes");
-      return new Set(rows.map((r) => r.email).filter((e) => domain && e.endsWith(`@${domain}`)));
+    const { allowed, auths } = await withService(async (c) => {
+      const auths = await loadAuths(c);
+      const allowed = new Set([...auths.keys()].filter((e) => domain && e.endsWith(`@${domain}`)));
+      return { allowed, auths };
     });
     const result = await runTick({
-      senderFor: (email) => senderFromEnv(email, allowed),
+      senderFor: (email) => senderFromEnv(email, allowed, process.env, auths.get(email)),
       now: () => new Date(),
       rng: Math.random,
     });

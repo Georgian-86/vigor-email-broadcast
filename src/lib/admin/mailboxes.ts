@@ -6,13 +6,14 @@ import {
   GmailAuthError,
   GmailConfigError,
   GmailSendError,
+  MailboxNotConnected,
   NotAllowedMailbox,
   SendingDisabled,
-  dryRunSender,
-  gmailSenderFor,
-  liveSendingEnabled,
+  senderFromEnv,
+  type MailboxAuth,
   type Sender,
 } from "@/lib/gmail/client";
+import { loadAuths } from "@/lib/gmail/oauth-store";
 import { MimeError, buildMime } from "@/lib/gmail/mime";
 import { MAILBOX_HARD_CAP } from "@/lib/engine/pacing";
 import { UnsubscribeConfigError, makeUnsubToken, unsubscribeSecret } from "@/lib/unsubscribe/token";
@@ -106,6 +107,10 @@ export interface TestMailboxResult {
 function readable(err: unknown): string {
   if (err instanceof GmailConfigError)
     return "Gmail credentials are not configured correctly. Check GOOGLE_SA_KEY_B64 in this environment.";
+  if (err instanceof MailboxNotConnected)
+    return "This mailbox is not connected. The owner must click Connect Gmail.";
+  if (err instanceof GmailAuthError && err.mailboxScoped)
+    return `Google no longer accepts this mailbox's connection (${err.oauthError}). The owner must reconnect Gmail.`;
   if (err instanceof GmailAuthError)
     return `Google refused to let the app act as this mailbox (${err.oauthError}). Check domain-wide delegation for the Gmail scopes and that the mailbox exists and is active.`;
   if (err instanceof NotAllowedMailbox) return "This mailbox is not on the allowed domain.";
@@ -130,18 +135,19 @@ export async function testMailbox(
   assertAdmin(actor);
   const env = deps.env ?? process.env;
   try {
-    const row = UUID.test(String(id))
-      ? (
-          await withService((c) =>
-            c.query<{ email: string; owner_email: string }>(
-              `select m.email, p.email as owner_email from mailboxes m
-                 join profiles p on p.id = m.owner_id where m.id = $1`,
-              [id],
-            ),
-          )
-        ).rows[0]
+    const loaded = UUID.test(String(id))
+      ? await withService(async (c) => {
+          const { rows } = await c.query<{ email: string; owner_email: string }>(
+            `select m.email, p.email as owner_email from mailboxes m
+               join profiles p on p.id = m.owner_id where m.id = $1`,
+            [id],
+          );
+          return rows[0] ? { row: rows[0], auth: (await loadAuths(c)).get(rows[0].email) } : undefined;
+        })
       : undefined;
-    if (!row) return { ok: false, error: "That mailbox no longer exists." };
+    if (!loaded) return { ok: false, error: "That mailbox no longer exists." };
+    const { row } = loaded;
+    const auth: MailboxAuth = loaded.auth ?? { mode: "dwd" };
 
     const need = (key: string) => {
       const v = env[key]?.trim();
@@ -155,12 +161,11 @@ export async function testMailbox(
 
     // Same rule as the engine: only mailboxes on our own domain may be impersonated.
     const allowed = new Set(row.email.endsWith(`@${domain}`) ? [row.email] : []);
-    const live = liveSendingEnabled(env);
-    const sender = deps.senderFor
-      ? deps.senderFor(row.email)
-      : live
-        ? gmailSenderFor(row.email, allowed, env)
-        : dryRunSender((e) => console.info(e));
+    // An unconnected OAuth mailbox is reported in every environment, not only where senderFromEnv throws.
+    if (auth.mode === "oauth" && (!auth.refreshTokenEnc || auth.status !== "connected")) {
+      throw new MailboxNotConnected();
+    }
+    const sender = deps.senderFor ? deps.senderFor(row.email) : senderFromEnv(row.email, allowed, env, auth);
 
     const raw = await buildMime({
       from: { name: "Vigor Outreach", email: row.email },
@@ -180,6 +185,16 @@ export async function testMailbox(
     return { ok: true, dryRun: sender.dryRun };
   } catch (err) {
     console.error("mailbox test failed", err instanceof Error ? err.name : "unknown");
+    if (err instanceof GmailAuthError && err.mailboxScoped) {
+      // The stored grant is unusable: surface it to the owner exactly like a failed engine send.
+      await withService(async (c) => {
+        await c.query(
+          "update mailboxes set oauth_status = 'needs_reconnect', oauth_error = $2 where id = $1 and auth_mode = 'oauth'",
+          [id, err.oauthError],
+        );
+        await auditWith(c, "mailbox.needs_reconnect", "mailbox", id, { oauth_error: err.oauthError });
+      }).catch(() => undefined);
+    }
     await audit("mailbox.tested", "mailbox", id, { ok: false, error: err instanceof Error ? err.name : "unknown" }, actor.id).catch(
       () => undefined,
     );

@@ -177,6 +177,46 @@ describe("testMailbox", () => {
     }
   });
 
+  it("oauth mailbox: not connected is reported readably in any environment", async () => {
+    const { id } = await addMailbox(admin, mailboxInput(), ENV);
+    await pool.query("update mailboxes set auth_mode = 'oauth' where id = $1", [id]);
+    const res = await testMailbox(admin, id, { env: ENV });
+    expect(res.ok).toBe(false);
+    expect(res.error).toBe("This mailbox is not connected. The owner must click Connect Gmail.");
+  });
+
+  it("oauth mailbox: mailbox-scoped auth error is readable and sets needs_reconnect", async () => {
+    const { id } = await addMailbox(admin, mailboxInput(), ENV);
+    await pool.query("update mailboxes set auth_mode = 'oauth', oauth_status = 'connected' where id = $1", [id]);
+    await pool.query(
+      `insert into private.mailbox_oauth_tokens (mailbox_id, google_sub, refresh_token_enc, scopes, connected_by)
+       values ($1, 's', 'v1.x.y.z', array['openid'], $2)`,
+      [id, ownerId],
+    );
+    const res = await testMailbox(admin, id, {
+      env: { ...ENV, SENDING_ENABLED: "true", VERCEL_ENV: "production" },
+      senderFor: () => ({
+        dryRun: false,
+        send: async () => {
+          throw new GmailAuthError("invalid_grant", true);
+        },
+        createDraft: async () => {
+          throw new Error("unused");
+        },
+      }),
+    });
+    expect(res).toEqual({
+      ok: false,
+      error: "Google no longer accepts this mailbox's connection (invalid_grant). The owner must reconnect Gmail.",
+    });
+    const [row] = await q<{ oauth_status: string; oauth_error: string }>(
+      "select oauth_status, oauth_error from mailboxes where id = $1",
+      [id],
+    );
+    expect(row).toEqual({ oauth_status: "needs_reconnect", oauth_error: "invalid_grant" });
+    expect(await q("select 1 from events where type = 'mailbox.needs_reconnect'")).toHaveLength(1);
+  });
+
   it("maps Google and config failures to readable messages and never throws", async () => {
     const { id } = await addMailbox(admin, mailboxInput(), ENV);
     const live = { ...ENV, SENDING_ENABLED: "true", VERCEL_ENV: "production" };
