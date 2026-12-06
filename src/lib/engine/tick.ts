@@ -25,6 +25,8 @@ import { buildMime, MimeError } from "@/lib/gmail/mime";
 import { suppressionCandidates } from "@/lib/suppression/match";
 import { renderTemplate } from "@/lib/template/render";
 import { templateVars } from "@/lib/template/vars";
+import { htmlPolicyViolations } from "@/lib/template/html-policy";
+import { validateTemplate } from "@/lib/template/validate";
 import { makeUnsubToken, unsubscribeSecret } from "@/lib/unsubscribe/token";
 
 /**
@@ -415,6 +417,15 @@ async function prepare(
   }
 
   if (ctx.subject_tpl === null || ctx.body_text_tpl === null) return fail("step_template_missing");
+  // R27/R28 defence in depth: the stored template is re-checked here, before any Gmail call, in
+  // case it was changed outside the app after the campaign was scheduled.
+  const stored = validateTemplate({
+    name: "template",
+    subject: ctx.subject_tpl,
+    body_text: ctx.body_text_tpl,
+    body_html: ctx.body_html_tpl,
+  });
+  if (!stored.ok) return fail("template_policy");
   const vars = templateVars(ctx);
   const opts = { seed: messageId };
   const subject = renderTemplate(ctx.subject_tpl, vars, opts);
@@ -426,6 +437,8 @@ async function prepare(
   const missing = [...new Set(parts.flatMap((p) => p.missing))].sort();
   if (missing.length) return fail(`render_missing:${missing.join(",")}`);
   if (parts.some((p) => p.invalid.length)) return fail("render_invalid");
+  // Spintax can assemble markup the stored source does not show ("<{img|img}"): check the output.
+  if (html && htmlPolicyViolations(html.output).length) return fail("template_policy");
 
   const rfc822 = `<${messageId}@${cfg.allowedDomain}>`;
   const renderedSubject = subject.output.trim();

@@ -1,82 +1,121 @@
 /**
- * No-tracking policy for rep-authored HTML (ruling R26). The tick sends template markup as is
- * (it only escapes substituted values), so anything that makes a mail client fetch a remote
- * resource (an open pixel, a stylesheet, a font) or run code is refused at save and at schedule.
- * This is a deny-list over the raw source, not a sanitiser: it errs on the side of rejecting.
+ * No-tracking policy for rep-authored HTML (rulings R26 and R27). The tick sends template markup as
+ * is (it only escapes substituted values), so the HTML part is limited to simple formatting: an
+ * allow-list of tags, and `href` on links as the only attribute. Anything else is rejected, never
+ * cleaned up, so what the rep saves is exactly what is sent.
+ *
+ * The source is read with parse5's WHATWG tokenizer, which decodes character references in
+ * attribute values and lowercases tag and attribute names exactly as a mail client's parser would.
+ * Working on tokens (not a built tree) means every tag the author wrote is seen, including ones a
+ * tree builder would drop or move (`<html>`, `<body>`, stray tags inside tables).
  */
+import { Tokenizer, type Token } from "parse5";
 
 export type HtmlPolicyViolation = {
-  code: "remote_content" | "unsafe_link";
-  /** The offending text as matched (lowercased), e.g. "<img" or "javascript:". */
+  code: "disallowed_tag" | "disallowed_attribute" | "unsafe_link" | "disallowed_markup";
+  /** What was found, e.g. "<img>", "style=", "javascript:alert(1)". */
   match: string;
   message: string;
 };
 
-type Rule = { re: RegExp; label: string };
+export const ALLOWED_TAGS: ReadonlySet<string> = new Set([
+  "p", "br", "a", "b", "strong", "i", "em", "u", "ul", "ol", "li", "blockquote", "div", "span",
+  "h1", "h2", "h3", "h4", "h5", "h6", "table", "thead", "tbody", "tr", "td", "th", "hr",
+]);
 
-// Each rule names the construct in words a rep can act on.
-const REMOTE: Rule[] = [
-  ...["img", "script", "iframe", "object", "embed", "link", "form", "video", "audio", "source"].map((tag) => ({
-    re: new RegExp(`<${tag}\\b`, "i"),
-    label: `<${tag}`,
-  })),
-  // Not in the R26 list, but each can load a remote resource or post data on its own.
-  ...["svg", "image", "input", "picture", "track", "frame", "frameset", "base", "meta", "applet", "portal"].map(
-    (tag) => ({ re: new RegExp(`<${tag}\\b`, "i"), label: `<${tag}` }),
-  ),
-  { re: /srcset/i, label: "srcset" },
-  { re: /\bsrc\s*=/i, label: "src=" },
-  { re: /background\s*=/i, label: "background=" },
-  { re: /\bping\s*=/i, label: "ping=" },
-  { re: /url\s*\(/i, label: "url(" },
-  { re: /image-set\s*\(/i, label: "image-set(" },
-  { re: /@import/i, label: "@import" },
-];
-
-const HREF = /\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi;
 const ALLOWED_LINK = /^(?:https?:\/\/|mailto:)/;
-
-const NAMED: Record<string, string> = { colon: ":", tab: "\t", newline: "\n", sol: "/", lpar: "(", rpar: ")" };
-
-/** Decodes the entity tricks used to hide a scheme ("java&#x09;script&colon;"). */
-function decodeEntities(s: string): string {
-  return s.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);?/gi, (m, e: string) => {
-    if (e[0] === "#") {
-      const code = e[1] === "x" || e[1] === "X" ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
-      return Number.isFinite(code) ? String.fromCodePoint(code) : m;
-    }
-    return NAMED[e.toLowerCase()] ?? m;
-  });
-}
+// A "<" that did not open a tag but looks like an attempt to: "< img", "<{img|img}", "<{{tag}}".
+const BROKEN_TAG = /<\s*[a-z{!?/]/i;
+const CONDITIONAL = /\[\s*(?:if|endif)\b/i;
 
 /** Browsers drop ASCII whitespace and control characters inside a URL scheme. */
-const normaliseHref = (raw: string) =>
-  decodeEntities(raw)
-    .replace(/[\x00-\x20\x7f]/g, "")
-    .toLowerCase();
+const normaliseHref = (decoded: string) => decoded.replace(/[\x00-\x20\x7f]/g, "").toLowerCase();
+
+const SIMPLE = "HTML is limited to simple formatting (paragraphs, bold, italics, lists, headings, tables and links).";
 
 export function htmlPolicyViolations(html: string): HtmlPolicyViolation[] {
-  const out: HtmlPolicyViolation[] = [];
-  for (const rule of REMOTE) {
-    if (rule.re.test(html)) {
-      out.push({
-        code: "remote_content",
-        match: rule.label,
-        message: `Remove ${rule.label}: it makes the reader's mail client load content from a server, which works as an open tracker. Link to it instead.`,
+  const found = new Map<string, HtmlPolicyViolation>();
+  const add = (v: HtmlPolicyViolation) => {
+    const key = `${v.code}:${v.match}`;
+    if (!found.has(key)) found.set(key, v);
+  };
+  // Raw source of text runs (not decoded: "&lt;img" is a literal and fine). Runs that a tag
+  // separates are joined with a newline-free marker so "<" from one run never pairs with the next.
+  let text = "";
+  let lastEnd = -1;
+  const addText = (c: Token.CharacterToken) => {
+    const loc = c.location;
+    if (!loc) return;
+    if (loc.startOffset !== lastEnd) text += "\u0001";
+    text += html.slice(loc.startOffset, loc.endOffset);
+    lastEnd = loc.endOffset;
+  };
+
+  const tag = (t: Token.TagToken) => {
+    const name = t.tagName;
+    if (!ALLOWED_TAGS.has(name)) {
+      add({
+        code: "disallowed_tag",
+        match: `<${name}>`,
+        message: `Remove <${name}>. ${SIMPLE} Anything that loads images, styles or scripts can track opens.`,
+      });
+      return; // the whole tag goes, so its attributes need no separate line
+    }
+    for (const attr of t.attrs) {
+      if (name === "a" && attr.name === "href") {
+        const value = normaliseHref(attr.value);
+        if (!ALLOWED_LINK.test(value)) {
+          const shown = value.slice(0, 40) || "(empty)";
+          add({
+            code: "unsafe_link",
+            match: shown,
+            message: `The link "${shown}" must start with https://, http:// or mailto:. For a placeholder link, write the scheme first, for example https://{{website}}.`,
+          });
+        }
+        continue;
+      }
+      add({
+        code: "disallowed_attribute",
+        match: `${attr.name}=`,
+        message:
+          attr.name === "style"
+            ? `Remove style= attributes. Inline styles can load remote images, so they are not allowed. ${SIMPLE}`
+            : `Remove ${attr.name}= from <${name}>. The only attribute allowed is href on a link.`,
       });
     }
-  }
-  const badLinks = new Set<string>();
-  for (const m of html.matchAll(HREF)) {
-    const value = normaliseHref(m[1] ?? m[2] ?? m[3] ?? "");
-    if (!ALLOWED_LINK.test(value)) badLinks.add(value.slice(0, 40) || "(empty)");
-  }
-  for (const value of badLinks) {
-    out.push({
-      code: "unsafe_link",
-      match: value,
-      message: `The link "${value}" must start with https://, http:// or mailto:. For a placeholder link, write the scheme first, for example https://{{website}}.`,
+  };
+
+  const tokenizer = new Tokenizer(
+    { sourceCodeLocationInfo: true },
+    {
+      onStartTag: tag,
+      onEndTag: () => {},
+      onDoctype: () =>
+        add({ code: "disallowed_markup", match: "<!doctype>", message: `Remove the <!DOCTYPE> line. Paste only the body of the email. ${SIMPLE}` }),
+      onComment: (c) => {
+        if (CONDITIONAL.test(c.data) || c.data.includes("<")) {
+          add({
+            code: "disallowed_markup",
+            match: "<!--[if]-->",
+            message: "Remove conditional comments (<!--[if ...]>). They can hide markup that loads remote content.",
+          });
+        }
+      },
+      onCharacter: addText,
+      onNullCharacter: addText,
+      onWhitespaceCharacter: addText,
+      onEof: () => {},
+    },
+  );
+  tokenizer.write(html, true);
+
+  const broken = BROKEN_TAG.exec(text);
+  if (broken) {
+    add({
+      code: "disallowed_markup",
+      match: broken[0],
+      message: `"${broken[0]}" looks like a broken or generated tag. Write tags in full, without spaces or {placeholders}, or write &lt; for a literal "<".`,
     });
   }
-  return out;
+  return [...found.values()];
 }
