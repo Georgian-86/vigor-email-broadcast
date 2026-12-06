@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { useRouter } from "next/navigation";
-import { Plus, Send } from "lucide-react";
+import { Plus, Send, Unlink } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Callout } from "@/components/ui/callout";
 import {
@@ -20,7 +20,7 @@ import { ICON } from "@/components/ui/icon";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { useToast } from "@/components/ui/toast";
-import type { MailboxStatus } from "@/lib/db/types";
+import type { MailboxAuthMode, MailboxStatus } from "@/lib/db/types";
 import { addMailboxAction, testMailboxAction } from "./actions";
 
 /** Runs the connection test and reports the readable result inline (the row stays put). */
@@ -53,10 +53,27 @@ export function TestMailboxButton({ id }: { id: string }) {
   );
 }
 
+/** Admin disconnect: a plain form POST to the route (Origin-checked there); it redirects to Overview with the result. */
+export function DisconnectMailboxForm({ id, email }: { id: string; email: string }) {
+  return (
+    <form action="/api/gmail/disconnect" method="post" className="inline">
+      <input type="hidden" name="mailboxId" value={id} />
+      <Button type="submit" size="sm" variant="ghost" icon={<Unlink {...ICON} />} aria-label={`Disconnect Gmail for ${email}`}>
+        Disconnect
+      </Button>
+    </form>
+  );
+}
+
 const STATUS_OPTIONS = [
   { value: "warming", label: "Warming up" },
   { value: "active", label: "Active" },
   { value: "paused", label: "Paused" },
+];
+
+const AUTH_OPTIONS = [
+  { value: "dwd", label: "Domain-wide delegation" },
+  { value: "oauth", label: "Connect Gmail (owner)" },
 ];
 
 export function AddMailboxDialog({
@@ -73,6 +90,7 @@ export function AddMailboxDialog({
   const [ownerId, setOwnerId] = React.useState("");
   const [status, setStatus] = React.useState<MailboxStatus>("warming");
   const [warmup, setWarmup] = React.useState("");
+  const [authMode, setAuthMode] = React.useState<MailboxAuthMode>("dwd");
   const [maxDaily, setMaxDaily] = React.useState("100");
   const [errors, setErrors] = React.useState<Record<string, string>>({});
   const [error, setError] = React.useState<string | null>(null);
@@ -89,10 +107,18 @@ export function AddMailboxDialog({
         ownerId,
         status,
         warmupStartedOn: warmup || null,
+        authMode,
         maxDaily: maxDaily.trim() === "" ? Number.NaN : Number(maxDaily),
       });
       if (res.ok) {
-        toast({ title: "Mailbox added", description: "Run a connection test before its first campaign.", tone: "success" });
+        toast({
+          title: "Mailbox added",
+          description:
+            authMode === "oauth"
+              ? "Ask the owner to open Overview and choose Connect Gmail, then run a connection test."
+              : "Run a connection test before its first campaign.",
+          tone: "success",
+        });
         setOpen(false);
         setEmail("");
         router.refresh();
@@ -135,6 +161,17 @@ export function AddMailboxDialog({
               placeholder="Choose an owner"
               options={owners.map((o) => ({ value: o.id, label: o.email }))}
             />
+          </Field>
+          <Field
+            label="Auth"
+            hint={
+              authMode === "oauth"
+                ? "The owner connects their own Gmail with send-only access. Draft mode is not available."
+                : "Uses the workspace's domain-wide delegation. No action needed from the owner."
+            }
+            error={errors.authMode}
+          >
+            <Select value={authMode} onValueChange={(v) => setAuthMode(v as MailboxAuthMode)} options={AUTH_OPTIONS} />
           </Field>
           <div className="grid gap-4 sm:grid-cols-2">
             <Field label="Status" error={errors.status}>

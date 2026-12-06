@@ -1,5 +1,5 @@
 import { withUser } from "@/lib/db/server";
-import type { Campaign, CampaignStatus, Mailbox, MessageStatus } from "@/lib/db/types";
+import type { Campaign, CampaignStatus, Mailbox, MailboxAuthMode, MessageStatus } from "@/lib/db/types";
 import type { TemplateVarSource } from "@/lib/template/vars";
 import { CampaignError, UNRESOLVED_EXAMPLES, assertSendableTemplate, checkRender, type UnresolvedRow } from "./schedule";
 
@@ -55,7 +55,7 @@ export function myMailboxes(userId: string): Promise<MailboxOption[]> {
 }
 
 export type CampaignView = Campaign & {
-  mailbox: MailboxOption & { min_gap_s: number; max_gap_s: number };
+  mailbox: MailboxOption & { min_gap_s: number; max_gap_s: number; auth_mode: MailboxAuthMode };
   template: { id: string; name: string } | null;
   contacts: number;
   counts: Partial<Record<MessageStatus, number>>;
@@ -74,7 +74,7 @@ export function getCampaign(userId: string, id: string): Promise<CampaignView | 
     const camp = rows[0];
     if (!camp) return null;
     const mb = await c.query<CampaignView["mailbox"]>(
-      `select id, email, status, max_daily, warmup_started_on::text as warmup_started_on, min_gap_s, max_gap_s
+      `select id, email, status, max_daily, warmup_started_on::text as warmup_started_on, min_gap_s, max_gap_s, auth_mode
          from mailboxes where id = $1`,
       [camp.mailbox_id],
     );
@@ -103,6 +103,7 @@ export function getCampaign(userId: string, id: string): Promise<CampaignView | 
         warmup_started_on: null,
         min_gap_s: 0,
         max_gap_s: 0,
+        auth_mode: "dwd",
       },
       template: tpl.rows[0] ?? null,
       contacts: contacts.rows[0].n,

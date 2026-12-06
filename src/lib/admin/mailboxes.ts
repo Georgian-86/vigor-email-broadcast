@@ -1,7 +1,7 @@
 import { auditWith, audit } from "@/lib/audit";
 import { assertAdmin, type AuthUser } from "@/lib/auth/require";
 import { withService } from "@/lib/db/server";
-import type { MailboxStatus } from "@/lib/db/types";
+import type { MailboxAuthMode, MailboxStatus } from "@/lib/db/types";
 import {
   GmailAuthError,
   GmailConfigError,
@@ -30,6 +30,8 @@ export interface AddMailboxInput {
   /** ISO date (YYYY-MM-DD); warming mailboxes default to today. */
   warmupStartedOn?: string | null;
   maxDaily: number;
+  /** 'dwd' (domain-wide delegation, default) or 'oauth' (the owner connects their own Gmail). */
+  authMode?: MailboxAuthMode;
 }
 
 const STATUSES: MailboxStatus[] = ["warming", "active", "paused"];
@@ -60,6 +62,9 @@ export async function addMailbox(
   if (!UUID.test(ownerId)) errors.ownerId = "Choose who owns this mailbox.";
   if (!STATUSES.includes(input.status)) errors.status = "Choose warming, active or paused.";
 
+  const authMode: MailboxAuthMode = input.authMode ?? "dwd";
+  if (authMode !== "dwd" && authMode !== "oauth") errors.authMode = "Choose domain-wide delegation or Connect Gmail.";
+
   const maxDaily = input.maxDaily;
   if (!Number.isInteger(maxDaily) || maxDaily < 1 || maxDaily > MAILBOX_HARD_CAP)
     errors.maxDaily = `Daily limit must be a whole number from 1 to ${MAILBOX_HARD_CAP}.`;
@@ -74,9 +79,9 @@ export async function addMailbox(
     const owner = await c.query("select 1 from profiles where id = $1", [ownerId]);
     if (!owner.rowCount) throw new AdminValidationError({ ownerId: "That person has not signed in yet." });
     const { rows } = await c.query<{ id: string }>(
-      `insert into mailboxes (email, owner_id, status, warmup_started_on, max_daily)
-       values ($1, $2, $3, $4, $5) on conflict (email) do nothing returning id`,
-      [email, ownerId, input.status, warmup, maxDaily],
+      `insert into mailboxes (email, owner_id, status, warmup_started_on, max_daily, auth_mode)
+       values ($1, $2, $3, $4, $5, $6) on conflict (email) do nothing returning id`,
+      [email, ownerId, input.status, warmup, maxDaily, authMode],
     );
     if (!rows[0]) throw new AdminValidationError({ email: "This mailbox is already added." });
     await auditWith(
@@ -84,7 +89,7 @@ export async function addMailbox(
       "mailbox.added",
       "mailbox",
       rows[0].id,
-      { status: input.status, max_daily: maxDaily },
+      { status: input.status, max_daily: maxDaily, auth_mode: authMode },
       actor.id,
     );
     return { id: rows[0].id };

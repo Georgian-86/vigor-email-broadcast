@@ -75,6 +75,19 @@ describe("admin only", () => {
 });
 
 describe("addMailbox", () => {
+  it("stores authMode oauth, defaults to dwd and rejects anything else", async () => {
+    const dflt = await addMailbox(admin, mailboxInput({ email: "a@vigor.test" }), ENV);
+    const oauth = await addMailbox(admin, mailboxInput({ email: "b@vigor.test", authMode: "oauth" }), ENV);
+    const rows = await q<{ id: string; auth_mode: string; oauth_status: string | null }>(
+      "select id, auth_mode, oauth_status from mailboxes",
+    );
+    expect(rows.find((r) => r.id === dflt.id)).toMatchObject({ auth_mode: "dwd", oauth_status: null });
+    expect(rows.find((r) => r.id === oauth.id)).toMatchObject({ auth_mode: "oauth", oauth_status: null });
+    const bad = await addMailbox(admin, mailboxInput({ email: "c@vigor.test", authMode: "x" as never }), ENV).catch((e) => e);
+    expect(bad).toBeInstanceOf(AdminValidationError);
+    expect(Object.keys(bad.errors)).toEqual(["authMode"]);
+  });
+
   it("creates the mailbox and audits it without the address", async () => {
     const { id } = await addMailbox(admin, mailboxInput(), ENV);
     const [row] = await q<{ email: string; status: string; max_daily: number; warmup_started_on: string }>(

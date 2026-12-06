@@ -1,17 +1,33 @@
 import Link from "next/link";
 import { Send, Upload } from "lucide-react";
 import { PageHeader } from "@/components/shell/page-header";
+import { Callout } from "@/components/ui/callout";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { ICON } from "@/components/ui/icon";
 import { Stat, StatGroup } from "@/components/ui/stat";
+import { requireUser } from "@/lib/auth/require";
+import { myOauthMailboxes } from "@/lib/gmail/my-gmail";
+import { gmailNotice } from "@/lib/gmail/result-copy";
+import { MyGmailCard } from "./my-gmail-card";
 
 export const metadata = { title: "Overview" };
 
-export default function OverviewPage() {
+export default async function OverviewPage({ searchParams }: { searchParams: Promise<{ gmail?: string | string[] }> }) {
+  const user = await requireUser();
+  const mailboxes = await myOauthMailboxes(user.id);
+  const { gmail } = await searchParams;
+  // Fixed vocabulary only; unknown values render nothing. The mailbox shown is the user's own.
+  const notice = gmailNotice(gmail, mailboxes[0]?.email);
   return (
     <>
       <PageHeader title="Overview" description="Today's sending across your mailbox" />
+      {notice && (
+        <Callout tone={notice.tone === "success" ? "info" : notice.tone} title={notice.title}>
+          {notice.body}
+        </Callout>
+      )}
+      <MyGmailCard mailboxes={mailboxes} />
       <StatGroup>
         <Stat label="Sent today" value="—" sub="No sends yet" />
         <Stat label="Replies" value="—" sub="No sends yet" />

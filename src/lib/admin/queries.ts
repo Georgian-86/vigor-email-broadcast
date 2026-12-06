@@ -1,5 +1,5 @@
 import { withService } from "@/lib/db/server";
-import type { MailboxStatus, SuppressionKind, SuppressionReason } from "@/lib/db/types";
+import type { MailboxAuthMode, MailboxOauthStatus, MailboxStatus, SuppressionKind, SuppressionReason } from "@/lib/db/types";
 
 export interface MailboxRow {
   id: string;
@@ -10,6 +10,8 @@ export interface MailboxRow {
   warmup_started_on: string | null;
   paused_reason: string | null;
   sent: number;
+  auth_mode: MailboxAuthMode;
+  oauth_status: MailboxOauthStatus | null;
 }
 
 /** Admin view of every mailbox with today's count (service role: sent_today is service-only). */
@@ -18,7 +20,7 @@ export async function listMailboxes(): Promise<MailboxRow[]> {
     const { rows } = await c.query<MailboxRow>(
       `select m.id, m.email, p.email as owner_email, m.status, m.max_daily,
               m.warmup_started_on::text as warmup_started_on, m.paused_reason,
-              sent_today(m.id, 'UTC') as sent
+              sent_today(m.id, 'UTC') as sent, m.auth_mode, m.oauth_status
          from mailboxes m join profiles p on p.id = m.owner_id order by m.created_at`,
     );
     return rows;

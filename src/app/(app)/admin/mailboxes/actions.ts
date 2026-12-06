@@ -20,6 +20,7 @@ export async function addMailboxAction(input: AddMailboxInput): Promise<AddMailb
       status: input?.status,
       warmupStartedOn: input?.warmupStartedOn ? String(input.warmupStartedOn) : null,
       maxDaily: Number(input?.maxDaily),
+      authMode: input?.authMode === undefined ? "dwd" : input.authMode,
     });
     revalidatePath("/admin/mailboxes");
     return { ok: true, id };

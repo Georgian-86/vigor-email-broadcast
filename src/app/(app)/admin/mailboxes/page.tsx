@@ -1,4 +1,4 @@
-import { Inbox } from "lucide-react";
+import { CircleCheck, CircleDashed, Inbox, TriangleAlert } from "lucide-react";
 import { PageHeader } from "@/components/shell/page-header";
 import { Callout } from "@/components/ui/callout";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -8,7 +8,7 @@ import { Badge } from "@/components/ui/badge";
 import { requireAdminPage } from "@/lib/auth/require";
 import { listMailboxes, listOwners } from "@/lib/admin/queries";
 import { dailyCap } from "@/lib/engine/pacing";
-import { AddMailboxDialog, TestMailboxButton } from "./mailbox-actions";
+import { AddMailboxDialog, DisconnectMailboxForm, TestMailboxButton } from "./mailbox-actions";
 import { liveSendingEnabled } from "@/lib/gmail/client";
 
 export const metadata = { title: "Mailboxes" };
@@ -31,7 +31,7 @@ export default async function MailboxesPage() {
     <>
       <PageHeader
         title="Mailboxes"
-        description="The Google Workspace mailboxes reps send from. Caps and warm-up keep the main domain safe."
+        description="The Google Workspace mailboxes reps send from, by delegation or connected by their owner. Caps and warm-up keep the main domain safe."
         actions={mailboxes.length > 0 ? add : undefined}
       />
       {!sendingEnabled && (
@@ -45,6 +45,7 @@ export default async function MailboxesPage() {
             <TableHead>Mailbox</TableHead>
             <TableHead className="max-md:hidden">Owner</TableHead>
             <TableHead>Status</TableHead>
+            <TableHead className="max-md:hidden">Auth</TableHead>
             <TableHead numeric>Today</TableHead>
             <TableHead className="w-0">
               <span className="sr-only">Actions</span>
@@ -53,7 +54,7 @@ export default async function MailboxesPage() {
         </TableHeader>
         <TableBody>
           {mailboxes.length === 0 ? (
-            <TableEmpty columns={5}>
+            <TableEmpty columns={6}>
               <EmptyState
                 icon={<Inbox {...ICON} />}
                 title="No mailboxes yet"
@@ -73,10 +74,22 @@ export default async function MailboxesPage() {
                   <TableCell>
                     <Badge tone={s.tone}>{s.label}</Badge>
                   </TableCell>
+                  <TableCell className="max-md:hidden">
+                    {m.auth_mode === "dwd" ? (
+                      <span className="text-muted">Delegation</span>
+                    ) : m.oauth_status === "connected" ? (
+                      <Badge tone="success" icon={<CircleCheck {...ICON} />}>Gmail connected</Badge>
+                    ) : m.oauth_status === "needs_reconnect" ? (
+                      <Badge tone="warning" icon={<TriangleAlert {...ICON} />}>Needs reconnect</Badge>
+                    ) : (
+                      <Badge tone="neutral" icon={<CircleDashed {...ICON} />}>Not connected</Badge>
+                    )}
+                  </TableCell>
                   <TableCell numeric>
                     {m.sent} <span className="text-faint">/ {dailyCap(m, now)}</span>
                   </TableCell>
                   <TableCell className="text-right whitespace-nowrap">
+                    {m.auth_mode === "oauth" && m.oauth_status && <DisconnectMailboxForm id={m.id} email={m.email} />}
                     <TestMailboxButton id={m.id} />
                   </TableCell>
                 </TableRow>

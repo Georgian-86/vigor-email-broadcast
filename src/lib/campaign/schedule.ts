@@ -21,7 +21,8 @@ export type CampaignErrorCode =
   | "invalid_window"
   | "template_invalid"
   | "template_not_owned"
-  | "attachments_unsupported";
+  | "attachments_unsupported"
+  | "draft_unsupported_oauth";
 
 /** Says what happened and what to do (design §5). */
 const COPY: Record<CampaignErrorCode, string> = {
@@ -38,6 +39,7 @@ const COPY: Record<CampaignErrorCode, string> = {
   template_invalid: "The template cannot be sent as it is. Open it in Templates and fix the problems shown there.",
   template_not_owned: "A campaign can only use its owner's templates. Pick one of theirs, or duplicate this one into their account.",
   attachments_unsupported: "Attachments are not supported yet. Remove them, then schedule again.",
+  draft_unsupported_oauth: "Draft mode needs domain-wide delegation; this mailbox is connected with send-only access.",
 };
 
 export class CampaignError extends Error {

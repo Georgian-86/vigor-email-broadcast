@@ -98,6 +98,14 @@ export async function setCampaignMode(userId: string, campaignId: string, mode: 
   if (mode !== "draft" && mode !== "send") throw new Error("mode must be draft or send");
   await withUser(userId, async (c) => {
     const camp = await lockDraft(c, campaignId);
+    if (mode === "draft") {
+      // Ruling 3: OAuth mailboxes are send-only (gmail.send cannot create drafts).
+      const mb = await c.query<{ auth_mode: string }>(
+        "select m.auth_mode from campaigns ca join mailboxes m on m.id = ca.mailbox_id where ca.id = $1",
+        [camp.id],
+      );
+      if (mb.rows[0]?.auth_mode === "oauth") throw new CampaignError("draft_unsupported_oauth");
+    }
     await c.query("update campaigns set mode = $2 where id = $1", [camp.id, mode]);
   });
 }
