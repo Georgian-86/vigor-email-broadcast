@@ -989,6 +989,18 @@
     "ast_hash": "55f7f7e73892d0a7945bceedc18a0f11",
     "semantic_hash": ""
   },
+  "src/lib/engine/pacing.ts": {
+    "mtime": 1796534099.5421174,
+    "seen": 1796534124.1965158,
+    "ast_hash": "153a1d61abba2572e7634c37023d93cf",
+    "semantic_hash": ""
+  },
+  "tests/engine/pacing.test.ts": {
+    "mtime": 1796534082.7459638,
+    "seen": 1796534124.1974912,
+    "ast_hash": "0a27aa859069c69c604d8ea63c6cff51",
+    "semantic_hash": ""
+  },
   "package-lock.json": {
     "mtime": 1796495380.702421,
     "seen": 1796496285.9173856,
