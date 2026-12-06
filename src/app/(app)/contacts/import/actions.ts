@@ -8,6 +8,9 @@ import { GENERIC_IMPORT_ERROR, IMPORT_ERROR_COPY } from "./copy";
 
 type Failure = { ok: false; error: string };
 const UUID = /^[\da-f]{8}(?:\x2d[\da-f]{4}){3}\x2d[\da-f]{12}$/i;
+// Overall MX budgets: confirm re-runs the check, so it gets less time.
+const PREVIEW_MX_MS = 10_000;
+const CONFIRM_MX_MS = 5_000;
 // base64 inflates by 4/3; anything past this cannot be a file under parseSheet's 5 MB cap.
 const MAX_BASE64_CHARS = Math.ceil((5 * 1024 * 1024 * 4) / 3) + 16;
 
@@ -20,11 +23,11 @@ export type UploadInfo = {
 };
 
 /** E2E only: skips real DNS. Ignored in production, like the dev auth bypass. */
-function previewOptions(): PreviewOptions {
+function previewOptions(mxDeadlineMs: number): PreviewOptions {
   if (process.env.NODE_ENV !== "production" && process.env.IMPORT_SKIP_MX === "true") {
-    return { resolver: async () => [{}], addrResolver: async () => [{}] };
+    return { resolver: async () => [{}], addrResolver: async () => [{}], mxDeadlineMs };
   }
-  return {};
+  return { mxDeadlineMs };
 }
 
 async function parse(fileBase64: string, filename: string): Promise<ParsedSheet | Failure> {
@@ -87,7 +90,7 @@ export async function previewImport(
   if ("ok" in sheet) return sheet;
   const m = validMapping(mapping, sheet.headers);
   if (!m) return BAD_MAPPING;
-  return { ok: true, preview: await buildImportPreview(sheet.rows, m, user.id, previewOptions()) };
+  return { ok: true, preview: await buildImportPreview(sheet.rows, m, user.id, previewOptions(PREVIEW_MX_MS)) };
 }
 
 /**
@@ -107,7 +110,7 @@ export async function confirmImport(
   if (!m) return BAD_MAPPING;
   if (campaignId !== undefined && !UUID.test(campaignId)) return { ok: false, error: "That campaign link is not valid." };
 
-  const p = await buildImportPreview(sheet.rows, m, user.id, previewOptions());
+  const p = await buildImportPreview(sheet.rows, m, user.id, previewOptions(CONFIRM_MX_MS));
   try {
     const res = await commitImport(p.new, user.id, campaignId, {
       new: p.new.length,
@@ -117,7 +120,7 @@ export async function confirmImport(
     });
     return { ok: true, ...res };
   } catch (e) {
-    if (e instanceof CampaignAccessError) return { ok: false, error: `${e.message}. Open the campaign and try again.` };
+    if (e instanceof CampaignAccessError) return { ok: false, error: e.message };
     throw e;
   }
 }

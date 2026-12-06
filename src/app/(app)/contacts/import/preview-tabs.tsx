@@ -4,7 +4,14 @@ import { Ban, CalendarClock, CircleAlert, UserRoundCheck } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { EmptyState } from "@/components/ui/empty-state";
 import { ICON } from "@/components/ui/icon";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import type { ImportPreview, Row } from "@/lib/import/preview";
 import { INVALID_LABEL, SUPPRESSED_LABEL } from "./copy";
@@ -12,8 +19,13 @@ import { INVALID_LABEL, SUPPRESSED_LABEL } from "./copy";
 /** A tab never renders thousands of DOM rows; the full set is still what gets saved. */
 const SHOW_MAX = 200;
 
-const name = (r: Row) => [r.first_name, r.last_name].filter(Boolean).join(" ") || "—";
-const day = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric" });
+const name = (r: Row) =>
+  [r.first_name, r.last_name].filter(Boolean).join(" ") || "—";
+const day = new Intl.DateTimeFormat("en-GB", {
+  day: "numeric",
+  month: "short",
+  year: "numeric",
+});
 
 function Rows<T extends Row>({
   rows,
@@ -26,7 +38,8 @@ function Rows<T extends Row>({
   cells: (r: T) => React.ReactNode;
   empty: React.ReactNode;
 }) {
-  if (rows.length === 0) return <div className="rounded-md bg-surface-1 shadow-raised">{empty}</div>;
+  if (rows.length === 0)
+    return <div className="rounded-md bg-surface-1 shadow-raised">{empty}</div>;
   return (
     <div className="flex flex-col gap-3">
       <Table>
@@ -65,17 +78,33 @@ function Rows<T extends Row>({
 export function PreviewTabs({ preview }: { preview: ImportPreview }) {
   return (
     <Tabs defaultValue="new">
-      <TabsList>
-        <TabsTrigger value="new" count={preview.new.length}>
+      <TabsList className="gap-4 overflow-x-auto sm:gap-6">
+        <TabsTrigger
+          className="shrink-0 whitespace-nowrap"
+          value="new"
+          count={preview.new.length}
+        >
           New
         </TabsTrigger>
-        <TabsTrigger value="already" count={preview.alreadyContacted.length}>
+        <TabsTrigger
+          className="shrink-0 whitespace-nowrap"
+          value="already"
+          count={preview.alreadyContacted.length}
+        >
           Already contacted
         </TabsTrigger>
-        <TabsTrigger value="suppressed" count={preview.suppressed.length}>
+        <TabsTrigger
+          className="shrink-0 whitespace-nowrap"
+          value="suppressed"
+          count={preview.suppressed.length}
+        >
           Suppressed
         </TabsTrigger>
-        <TabsTrigger value="invalid" count={preview.invalid.length}>
+        <TabsTrigger
+          className="shrink-0 whitespace-nowrap"
+          value="invalid"
+          count={preview.invalid.length}
+        >
           Invalid
         </TabsTrigger>
       </TabsList>
@@ -83,7 +112,11 @@ export function PreviewTabs({ preview }: { preview: ImportPreview }) {
       <TabsContent value="new">
         <Rows
           rows={preview.new}
-          columns={[{ label: "Email" }, { label: "Name" }, { label: "Company" }]}
+          columns={[
+            { label: "Email" },
+            { label: "Name" },
+            { label: "Company" },
+          ]}
           cells={(r) => (
             <>
               <TableCell mono>{r.email}</TableCell>
@@ -104,7 +137,11 @@ export function PreviewTabs({ preview }: { preview: ImportPreview }) {
       <TabsContent value="already">
         <Rows
           rows={preview.alreadyContacted}
-          columns={[{ label: "Email" }, { label: "Last emailed by" }, { label: "Date" }]}
+          columns={[
+            { label: "Email" },
+            { label: "Last emailed by" },
+            { label: "Date" },
+          ]}
           cells={(r) => (
             <>
               <TableCell mono>{r.email}</TableCell>
@@ -152,7 +189,13 @@ export function PreviewTabs({ preview }: { preview: ImportPreview }) {
             <>
               <TableCell mono>{r.email || "—"}</TableCell>
               <TableCell>
-                <Badge tone={r.reason === "invalid" || r.reason === "no_mx" ? "danger" : "neutral"}>
+                <Badge
+                  tone={
+                    r.reason === "invalid" || r.reason === "no_mx"
+                      ? "danger"
+                      : "neutral"
+                  }
+                >
                   {INVALID_LABEL[r.reason]}
                 </Badge>
               </TableCell>

@@ -38,8 +38,12 @@ export async function checkMx(
   resolver: Resolver = (d) => dns.resolveMx(d),
   addrResolver: Resolver = defaultAddrResolver,
   timeoutMs = 3000,
+  /** Overall budget. Domains still unresolved when it passes count as deliverable. */
+  deadlineMs = 10_000,
 ): Promise<Map<string, boolean>> {
-  const unique = [...new Set(domains.map((d) => d.trim().toLowerCase()).filter(Boolean))];
+  const unique = [
+    ...new Set(domains.map((d) => d.trim().toLowerCase()).filter(Boolean)),
+  ];
   const result = new Map<string, boolean>();
 
   async function check(domain: string): Promise<boolean> {
@@ -58,12 +62,25 @@ export async function checkMx(
   }
 
   let next = 0;
+  let expired = false;
   const worker = async () => {
-    while (next < unique.length) {
+    while (!expired && next < unique.length) {
       const d = unique[next++];
-      result.set(d, await check(d));
+      const ok = await check(d);
+      if (!expired) result.set(d, ok);
     }
   };
-  await Promise.all(Array.from({ length: Math.min(10, unique.length) }, worker));
+  const pool = Promise.all(
+    Array.from({ length: Math.min(10, unique.length) }, worker),
+  );
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, deadlineMs);
+  });
+  await Promise.race([pool, deadline]);
+  clearTimeout(timer);
+  expired = true;
+  // Unknown is not invalid: anything not answered in time is treated as able to receive mail.
+  for (const d of unique) if (!result.has(d)) result.set(d, true);
   return result;
 }

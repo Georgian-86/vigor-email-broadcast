@@ -2,6 +2,7 @@ import type { Resolver } from "./mx";
 import { checkMx } from "./mx";
 import { classifyRow } from "./classify";
 import { normalizeEmail } from "./normalize";
+import { suppressionCandidates } from "@/lib/suppression/match";
 import { withService, withUser } from "@/lib/db/server";
 import type { SuppressionReason } from "@/lib/db/types";
 
@@ -24,7 +25,12 @@ export type Row = {
   company: string | null;
 };
 
-export type InvalidReason = "invalid" | "role" | "disposable" | "no_mx" | "duplicate_in_file";
+export type InvalidReason =
+  | "invalid"
+  | "role"
+  | "disposable"
+  | "no_mx"
+  | "duplicate_in_file";
 /** `unsubscribe`, `bounce` and the other suppression reasons. */
 export type SuppressedReason = SuppressionReason;
 
@@ -40,6 +46,8 @@ export type PreviewOptions = {
   resolver?: Resolver;
   addrResolver?: Resolver;
   mxTimeoutMs?: number;
+  /** Overall MX budget in ms (checkMx default 10 s). */
+  mxDeadlineMs?: number;
   now?: Date;
 };
 
@@ -66,7 +74,12 @@ export async function buildImportPreview(
   ownerId: string,
   opts: PreviewOptions = {},
 ): Promise<ImportPreview> {
-  const out: ImportPreview = { new: [], alreadyContacted: [], suppressed: [], invalid: [] };
+  const out: ImportPreview = {
+    new: [],
+    alreadyContacted: [],
+    suppressed: [],
+    invalid: [],
+  };
   const now = opts.now ?? new Date();
 
   // 1. Syntax, role, disposable and in-file duplicates need no I/O.
@@ -96,18 +109,32 @@ export async function buildImportPreview(
   if (candidates.length === 0) return sortByRow(out);
 
   const emails = candidates.map((c) => c.email);
-  const domains = [...new Set(emails.map((e) => e.split("@")[1]))];
+  const domains = [
+    ...new Set(emails.flatMap((e) => suppressionCandidates(e).domains)),
+  ];
 
   // 2. Suppressions (email or whole domain) and existing contacts. Both are team-wide reads.
   const suppressions = await withUser(ownerId, async (c) => {
-    const { rows } = await c.query<{ kind: string; value: string; reason: SuppressedReason }>(
+    const { rows } = await c.query<{
+      kind: string;
+      value: string;
+      reason: SuppressedReason;
+    }>(
       "select kind, value, reason from suppressions where (kind = 'email' and value = any($1)) or (kind = 'domain' and value = any($2))",
       [emails, domains],
     );
     return rows;
   });
-  const bySuppressedEmail = new Map(suppressions.filter((s) => s.kind === "email").map((s) => [s.value, s.reason]));
-  const bySuppressedDomain = new Map(suppressions.filter((s) => s.kind === "domain").map((s) => [s.value, s.reason]));
+  const bySuppressedEmail = new Map(
+    suppressions
+      .filter((s) => s.kind === "email")
+      .map((s) => [s.value, s.reason]),
+  );
+  const bySuppressedDomain = new Map(
+    suppressions
+      .filter((s) => s.kind === "domain")
+      .map((s) => [s.value, s.reason]),
+  );
 
   // Profiles are readable only by their owner under RLS, so rep names come from the service role.
   const contacts = await withService(async (c) => {
@@ -123,7 +150,11 @@ export async function buildImportPreview(
 
   const remaining: Row[] = [];
   for (const cand of candidates) {
-    const reason = bySuppressedEmail.get(cand.email) ?? bySuppressedDomain.get(cand.email.split("@")[1]);
+    const reason =
+      bySuppressedEmail.get(cand.email) ??
+      suppressionCandidates(cand.email)
+        .domains.map((d) => bySuppressedDomain.get(d))
+        .find(Boolean);
     if (reason) {
       out.suppressed.push({ ...cand, reason });
       continue;
@@ -131,7 +162,10 @@ export async function buildImportPreview(
     // Contacts that already unsubscribed or bounced stay out even if no suppression row exists.
     const existing = contacts.get(cand.email);
     if (existing?.status === "unsubscribed" || existing?.status === "bounced") {
-      out.suppressed.push({ ...cand, reason: existing.status === "bounced" ? "bounce" : "unsubscribe" });
+      out.suppressed.push({
+        ...cand,
+        reason: existing.status === "bounced" ? "bounce" : "unsubscribe",
+      });
       continue;
     }
     remaining.push(cand);
@@ -143,6 +177,7 @@ export async function buildImportPreview(
     opts.resolver,
     opts.addrResolver,
     opts.mxTimeoutMs,
+    opts.mxDeadlineMs,
   );
   const cutoff = now.getTime() - COOLDOWN_DAYS * 86_400_000;
   for (const cand of remaining) {
@@ -153,7 +188,10 @@ export async function buildImportPreview(
     const existing = contacts.get(cand.email);
     const last = existing?.last_contacted_at;
     if (existing && last && last.getTime() > cutoff) {
-      const by = existing.last_contacted_by === ownerId ? "You" : (existing.by_name ?? "A teammate");
+      const by =
+        existing.last_contacted_by === ownerId
+          ? "You"
+          : (existing.by_name ?? "A teammate");
       out.alreadyContacted.push({ ...cand, by, at: last.toISOString() });
       continue;
     }

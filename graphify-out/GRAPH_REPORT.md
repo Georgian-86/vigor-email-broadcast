@@ -1,22 +1,22 @@
-# Graph Report - vigor-email-broadcast  (2026-12-05)
+# Graph Report - vigor-email-broadcast  (2026-12-06)
 
 ## Corpus Check
-- 109 files · ~37,644 words
+- 112 files · ~38,640 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 9 file(s) not represented in the graph (top: .csv 4, (none) 2, .example 1)
 
 ## Summary
-- 700 nodes · 1471 edges · 43 communities (30 shown, 13 thin omitted)
+- 707 nodes · 1484 edges · 42 communities (31 shown, 11 thin omitted)
 - Extraction: 99% EXTRACTED · 1% INFERRED · 0% AMBIGUOUS · INFERRED: 20 edges (avg confidence: 0.89)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `844a1254`
+- Built from commit: `70161855`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
 ## Community Hubs (Navigation)
-- geist
+- import.test.ts
 - PRD — Vigor Outreach (internal cold-email tool)
 - require.ts
 - Vigor Outreach
@@ -29,45 +29,44 @@
 - parse.ts
 - eslint.config.mjs
 - scripts
-- react
+- inventory.tsx
 - postcss.config.mjs
 - types.ts
-- @radix-ui/react-toast
-- import-flow.tsx
+- package.json
+- actions.ts
 - render.ts
 - contrast.test.ts
 - visual.spec.ts
 - Vigor Outreach — Design System (DESIGN.md)
 - db.ts
 - toast.tsx
-- inventory.tsx
-- zod@^4.6.7
+- withService
+- mx.ts
 - sidebar.tsx
 - disposable-email-domains.d.ts
-- badge.tsx
-- dialog.tsx
-- @radix-ui/react-slot
-- utils.ts
+- preview.ts
+- copy.ts
+- preview.int.test.ts
+- date-fns@^4.4.0
 - import.spec.ts
 - make-fixtures.ts
 - tokens.test.ts
-- stepper.tsx
-- vitest
+- disposable-email-domains
+- tailwindcss@^4
 - ui/page.tsx
 - @radix-ui/react-dialog
-- @supabase/ssr
 
 ## God Nodes (most connected - your core abstractions)
 1. `cn()` - 55 edges
 2. `UiInventory()` - 47 edges
 3. `ImportFlow()` - 26 edges
 4. `react` - 25 edges
-5. `vitest` - 20 edges
+5. `vitest` - 22 edges
 6. `lucide-react` - 18 edges
 7. `compilerOptions` - 16 edges
-8. `Review Focus` - 16 edges
-9. `Button` - 16 edges
-10. `next` - 15 edges
+8. `Button` - 16 edges
+9. `Review Focus` - 16 edges
+10. `ICON` - 15 edges
 
 ## Surprising Connections (you probably didn't know these)
 - `Task 5.5: Design system tokens, UI primitives, app shell` --references--> `requireUser()`  [INFERRED]
@@ -84,7 +83,11 @@
 ## Import Cycles
 - None detected.
 
-## Communities (43 total, 13 thin omitted)
+## Communities (42 total, 11 thin omitted)
+
+### Community 0 - "import.test.ts"
+Cohesion: 0.17
+Nodes (12): exceljs@^4.4.0, jszip@^3.10.2, exceljs, jszip, classifyRow(), DISPOSABLE, ROLE_LOCAL_PARTS, ROLE_SET (+4 more)
 
 ### Community 1 - "PRD — Vigor Outreach (internal cold-email tool)"
 Cohesion: 0.07
@@ -92,19 +95,19 @@ Nodes (26): 1. Problem statement, 2. Goals, 3. Non-goals (v1), 4. Personas & use
 
 ### Community 2 - "require.ts"
 Cohesion: 0.07
-Nodes (41): Task 3: Auth — Google sign-in restricted to company domain, nextConfig, next, ImportContactsPage(), metadata, AppLayout(), GET(), AppShell() (+33 more)
+Nodes (37): Task 3: Auth — Google sign-in restricted to company domain, nextConfig, @supabase/ssr@^0.12.7, next, @supabase/ssr, ImportContactsPage(), maxDuration, metadata (+29 more)
 
 ### Community 3 - "Vigor Outreach"
 Cohesion: 0.40
 Nodes (4): graphify, Non-negotiable invariants, Vigor Outreach, Working model (Opus as advisor)
 
 ### Community 4 - "dependencies"
-Cohesion: 0.07
-Nodes (28): dependencies, clsx@^2.1.1, date-fns-tz@^3.2.0, disposable-email-domains@^1.0.62, googleapis@^191.0.0, lucide-react@^1.88.0, next@15.5.29, papaparse@^5.7.1 (+20 more)
+Cohesion: 0.08
+Nodes (24): dependencies, class-variance-authority@^0.7.1, clsx@^2.1.1, date-fns-tz@^3.2.0, googleapis@^191.0.0, lucide-react@^1.88.0, next@15.5.29, pg@^8.23.1 (+16 more)
 
 ### Community 5 - "devDependencies"
-Cohesion: 0.09
-Nodes (29): devDependencies, eslint@^9, eslint-config-next@15.5.29, tailwindcss@^4, @tailwindcss/postcss@^4, @types/node@^22.20.7, @types/nodemailer@^8.0.2, @types/papaparse@^5.5.2 (+21 more)
+Cohesion: 0.08
+Nodes (24): devDependencies, eslint@^9, eslint-config-next@15.5.29, @playwright/test@^1.65.2, @tailwindcss/postcss@^4, @types/node@^22.20.7, @types/nodemailer@^8.0.2, @types/papaparse@^5.5.2 (+16 more)
 
 ### Community 6 - "test"
 Cohesion: 0.07
@@ -119,8 +122,8 @@ Cohesion: 0.11
 Nodes (17): aliases, components, hooks, lib, ui, utils, iconLibrary, rsc (+9 more)
 
 ### Community 13 - "parse.ts"
-Cohesion: 0.07
-Nodes (38): RFC-5321, Task 5: Import — parse, normalise, classify, Task 6: Contacts import flow + suppression check (UI + server action), exceljs@^4.4.0, jszip@^3.10.2, exceljs, jszip, classifyRow() (+30 more)
+Cohesion: 0.18
+Nodes (15): papaparse@^5.7.1, papaparse, assertSafeZip(), cellText(), cellToString(), Field, ImportError, MAX_BYTES (+7 more)
 
 ### Community 14 - "eslint.config.mjs"
 Cohesion: 0.22
@@ -130,21 +133,21 @@ Nodes (6): compat, __dirname, eslintConfig, __filename, @eslint/eslintrc@^3, @es
 Cohesion: 0.22
 Nodes (9): scripts, build, dev, lint, start, test, test:e2e, test:int (+1 more)
 
-### Community 16 - "react"
-Cohesion: 0.12
-Nodes (23): class-variance-authority@^0.7.1, class-variance-authority, lucide-react, react, metadata, OverviewPage(), LoginButton(), ERRORS (+15 more)
+### Community 16 - "inventory.tsx"
+Cohesion: 0.06
+Nodes (92): class-variance-authority, lucide-react, react, FIELDS, ImportFlow(), Stage, Upload, day (+84 more)
 
 ### Community 18 - "types.ts"
 Cohesion: 0.08
-Nodes (24): BadgeTone, CAMPAIGN, MESSAGE, Spec, StatusBadgeProps, AppEvent, Attachment, Campaign (+16 more)
+Nodes (24): CAMPAIGN, MESSAGE, Spec, StatusBadgeProps, AppEvent, Attachment, Campaign, CampaignContact (+16 more)
 
-### Community 19 - "@radix-ui/react-toast"
-Cohesion: 0.14
-Nodes (8): date-fns@^4.4.0, nodemailer@^10.6.3, @radix-ui/react-toast@^1.3.2, engines, node, date-fns, nodemailer, @radix-ui/react-toast
+### Community 19 - "package.json"
+Cohesion: 0.12
+Nodes (15): nodemailer@^10.6.3, @radix-ui/react-select@^2.4.2, @supabase/supabase-js@^2.120.0, tailwind-merge@^3.7.3, @types/react@^19, engines, node, name (+7 more)
 
-### Community 20 - "import-flow.tsx"
-Cohesion: 0.09
-Nodes (45): BAD_MAPPING, confirmImport(), Failure, parse(), parseUpload(), previewImport(), previewOptions(), UploadInfo (+37 more)
+### Community 20 - "actions.ts"
+Cohesion: 0.15
+Nodes (18): Task 6: Contacts import flow + suppression check (UI + server action), BAD_MAPPING, confirmImport(), Failure, parse(), parseUpload(), previewImport(), previewOptions() (+10 more)
 
 ### Community 21 - "render.ts"
 Cohesion: 0.07
@@ -155,76 +158,76 @@ Cohesion: 0.21
 Nodes (10): contrast(), css, lum(), over(), REQUIRED, rgb(), SEMANTIC, TEXT_PAIRS (+2 more)
 
 ### Community 23 - "visual.spec.ts"
-Cohesion: 0.18
-Nodes (5): OUT, THEMES, VIEWPORTS, @playwright/test@^1.65.2, @playwright/test
+Cohesion: 0.22
+Nodes (3): OUT, THEMES, VIEWPORTS
 
 ### Community 24 - "Vigor Outreach — Design System (DESIGN.md)"
 Cohesion: 0.15
 Nodes (12): 1. Principles, 2.1 Color — dark (default) and light, 2.2 Typography, 2.3 Space, radius, elevation, motion, 2.4 Layout, 2. Tokens, 3. Components (Phase 1 inventory), 4. Patterns (+4 more)
 
 ### Community 25 - "db.ts"
-Cohesion: 0.09
-Nodes (29): pg@^8.23.1, pg, audit(), getPool(), inTransaction(), withService(), withUser(), CampaignAccessError (+21 more)
+Cohesion: 0.20
+Nodes (13): pg, D, assertTestDatabaseUrl(), CampaignWithMessage, closeDb(), createCampaignWithMessage(), createMailbox(), createUser() (+5 more)
 
 ### Community 26 - "toast.tsx"
-Cohesion: 0.13
-Nodes (16): metadata, RootLayout(), viewport, ToastContext, Toaster(), ToastInput, ToastItem, toastPanel (+8 more)
+Cohesion: 0.11
+Nodes (16): geist@^1.9.2, @radix-ui/react-toast@^1.3.2, geist, @radix-ui/react-toast, metadata, RootLayout(), viewport, ToastContext (+8 more)
 
-### Community 27 - "inventory.tsx"
-Cohesion: 0.16
-Nodes (25): CAMPAIGN_STATUSES, MAILBOXES, MESSAGE_STATUSES, Panel(), Row(), ROWS, Section(), UiInventory() (+17 more)
+### Community 27 - "withService"
+Cohesion: 0.23
+Nodes (11): audit(), auditWith(), getPool(), inTransaction(), withService(), withUser(), CampaignAccessError, commitImport() (+3 more)
+
+### Community 28 - "mx.ts"
+Cohesion: 0.23
+Nodes (10): RFC-5321, Task 5: Import — parse, normalise, classify, checkMx(), check(), worker(), defaultAddrResolver(), isNoRecords(), Resolver (+2 more)
 
 ### Community 29 - "sidebar.tsx"
-Cohesion: 0.20
-Nodes (14): ADMIN, initials(), isActive(), Logo(), LOGO_SIZE, MAIN, NavItem, NavLink() (+6 more)
+Cohesion: 0.11
+Nodes (29): AppLayout(), AppShell(), AppShellProps, Quota, QuotaCard(), ADMIN, initials(), isActive() (+21 more)
 
-### Community 31 - "badge.tsx"
-Cohesion: 0.26
-Nodes (9): QuotaCard(), Badge(), BadgeProps, badgeVariants, FILL, Meter(), MeterProps, meterTone() (+1 more)
+### Community 31 - "preview.ts"
+Cohesion: 0.31
+Nodes (6): buildImportPreview(), clean(), ContactRow, COOLDOWN_DAYS, sortByRow(), suppressionCandidates()
 
-### Community 32 - "dialog.tsx"
-Cohesion: 0.24
-Nodes (10): AlertDialog, AlertDialogContent(), ConfirmContentProps, buttonVariants, Dialog, DialogClose, DialogContent(), dialogPanel (+2 more)
+### Community 32 - "copy.ts"
+Cohesion: 0.25
+Nodes (7): GENERIC_IMPORT_ERROR, IMPORT_ERROR_COPY, INVALID_LABEL, SUPPRESSED_LABEL, ImportErrorCode, InvalidReason, SuppressedReason
 
-### Community 34 - "utils.ts"
-Cohesion: 0.23
-Nodes (7): EmptyStateProps, controlClasses, Input, Select(), SelectOption, SelectProps, Textarea
+### Community 33 - "preview.int.test.ts"
+Cohesion: 0.32
+Nodes (5): ColumnMapping, mapping, noAddr(), preview(), resolver()
 
 ### Community 35 - "import.spec.ts"
-Cohesion: 0.20
-Nodes (8): FIXTURE, OUT, pool, SAVED_EMAILS, SEEDED_CONTACTS, settle(), THEMES, toMapping()
+Cohesion: 0.18
+Nodes (9): FIXTURE, OUT, pool, SAVED_EMAILS, SEEDED_CONTACTS, settle(), THEMES, toMapping() (+1 more)
 
 ### Community 36 - "make-fixtures.ts"
 Cohesion: 0.20
 Nodes (7): dir, HEADERS, lead, merged, ROWS, ws1, ws2
 
 ### Community 37 - "tokens.test.ts"
-Cohesion: 0.33
-Nodes (4): files(), root, scanned, TOKEN_SOURCE
-
-### Community 38 - "stepper.tsx"
-Cohesion: 0.33
-Nodes (5): MARK, STATE_TEXT, Step, Stepper(), StepState
+Cohesion: 0.24
+Nodes (5): vitest, files(), root, scanned, TOKEN_SOURCE
 
 ## Knowledge Gaps
 - **1 isolated node(s):** `RFC-5321`
-  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 286 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
-- **13 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
+  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 288 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
+- **11 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
 
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `vitest` connect `vitest` to `require.ts`, `devDependencies`, `tokens.test.ts`, `ui/page.tsx`, `parse.ts`, `react`, `render.ts`, `contrast.test.ts`, `db.ts`?**
-  _High betweenness centrality (0.158) - this node is a cross-community bridge._
+- **Why does `vitest` connect `tokens.test.ts` to `import.test.ts`, `preview.int.test.ts`, `require.ts`, `devDependencies`, `ui/page.tsx`, `inventory.tsx`, `package.json`, `render.ts`, `contrast.test.ts`, `db.ts`, `mx.ts`, `preview.ts`?**
+  _High betweenness centrality (0.161) - this node is a cross-community bridge._
 - **What connects `RFC-5321` to the rest of the system?**
   _1 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `PRD — Vigor Outreach (internal cold-email tool)` be split into smaller, more focused modules?**
   _Cohesion score 0.07142857142857142 - nodes in this community are weakly interconnected._
-- **Why does `next` connect `require.ts` to `dependencies`, `devDependencies`, `ui/page.tsx`, `react`, `import-flow.tsx`, `toast.tsx`, `sidebar.tsx`?**
+- **Why does `next` connect `require.ts` to `dependencies`, `ui/page.tsx`, `inventory.tsx`, `package.json`, `toast.tsx`, `sidebar.tsx`?**
   _High betweenness centrality (0.068) - this node is a cross-community bridge._
 - **Should `require.ts` be split into smaller, more focused modules?**
-  _Cohesion score 0.06662770309760374 - nodes in this community are weakly interconnected._
-- **Why does `withUser()` connect `db.ts` to `PRD — Vigor Outreach (internal cold-email tool)`, `import-flow.tsx`?**
-  _High betweenness centrality (0.068) - this node is a cross-community bridge._
+  _Cohesion score 0.07184325108853411 - nodes in this community are weakly interconnected._
+- **Why does `withUser()` connect `withService` to `PRD — Vigor Outreach (internal cold-email tool)`, `db.ts`, `preview.ts`?**
+  _High betweenness centrality (0.067) - this node is a cross-community bridge._
 - **Should `dependencies` be split into smaller, more focused modules?**
-  _Cohesion score 0.07142857142857142 - nodes in this community are weakly interconnected._
+  _Cohesion score 0.08333333333333333 - nodes in this community are weakly interconnected._

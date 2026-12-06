@@ -34,12 +34,27 @@ async function draftCampaign(owner: string, status = "draft"): Promise<string> {
 
 describe("commitImport", () => {
   it("inserts new contacts with their domain", async () => {
-    const res = await commitImport([r("dana@fabrikam-labs.com"), r("lee@globex-media.com", 2)], me);
+    const res = await commitImport(
+      [r("dana@fabrikam-labs.com"), r("lee@globex-media.com", 2)],
+      me,
+    );
     expect(res).toMatchObject({ saved: 2, linked: 0 });
-    const { rows } = await pool.query("select email, first_name, domain, status from contacts order by email");
+    const { rows } = await pool.query(
+      "select email, first_name, domain, status from contacts order by email",
+    );
     expect(rows).toEqual([
-      { email: "dana@fabrikam-labs.com", first_name: "Dana", domain: "fabrikam-labs.com", status: "new" },
-      { email: "lee@globex-media.com", first_name: "Dana", domain: "globex-media.com", status: "new" },
+      {
+        email: "dana@fabrikam-labs.com",
+        first_name: "Dana",
+        domain: "fabrikam-labs.com",
+        status: "new",
+      },
+      {
+        email: "lee@globex-media.com",
+        first_name: "Dana",
+        domain: "globex-media.com",
+        status: "new",
+      },
     ]);
   });
 
@@ -61,39 +76,116 @@ describe("commitImport", () => {
   });
 
   it("keeps existing names rather than replacing them", async () => {
-    await pool.query("insert into contacts (email, first_name) values ('dana@fabrikam-labs.com', 'Danielle')");
+    await pool.query(
+      "insert into contacts (email, first_name) values ('dana@fabrikam-labs.com', 'Danielle')",
+    );
     await commitImport([r("dana@fabrikam-labs.com")], me);
-    const { rows } = await pool.query("select first_name, last_name from contacts");
+    const { rows } = await pool.query(
+      "select first_name, last_name from contacts",
+    );
     expect(rows[0]).toEqual({ first_name: "Danielle", last_name: "Reyes" });
   });
 
   it("adds contacts to the rep's own draft campaign, once", async () => {
     const campaignId = await draftCampaign(me);
-    const first = await commitImport([r("dana@fabrikam-labs.com")], me, campaignId);
+    const first = await commitImport(
+      [r("dana@fabrikam-labs.com")],
+      me,
+      campaignId,
+    );
     expect(first.linked).toBe(1);
-    const again = await commitImport([r("dana@fabrikam-labs.com")], me, campaignId);
+    const again = await commitImport(
+      [r("dana@fabrikam-labs.com")],
+      me,
+      campaignId,
+    );
     expect(again.linked).toBe(0);
-    const { rows } = await pool.query("select count(*)::int as n from campaign_contacts where campaign_id = $1", [campaignId]);
+    const { rows } = await pool.query(
+      "select count(*)::int as n from campaign_contacts where campaign_id = $1",
+      [campaignId],
+    );
     expect(rows[0].n).toBe(1);
   });
 
   it("refuses another rep's campaign and saves nothing", async () => {
     const campaignId = await draftCampaign(maya);
-    await expect(commitImport([r("dana@fabrikam-labs.com")], me, campaignId)).rejects.toThrow(/campaign/i);
+    await expect(
+      commitImport([r("dana@fabrikam-labs.com")], me, campaignId),
+    ).rejects.toThrow(/campaign/i);
     expect((await pool.query("select 1 from contacts")).rowCount).toBe(0);
   });
 
   it("refuses a campaign that is no longer a draft", async () => {
     const campaignId = await draftCampaign(me, "running");
-    await expect(commitImport([r("dana@fabrikam-labs.com")], me, campaignId)).rejects.toThrow(/draft/i);
+    await expect(
+      commitImport([r("dana@fabrikam-labs.com")], me, campaignId),
+    ).rejects.toThrow(/draft/i);
+  });
+
+  it("restricts even admins to their own draft campaigns", async () => {
+    const admin = await createUser("boss@vigor.example", "admin");
+    const campaignId = await draftCampaign(maya);
+    await expect(
+      commitImport([r("dana@fabrikam-labs.com")], admin, campaignId),
+    ).rejects.toThrow(/campaign/i);
+    expect((await pool.query("select 1 from contacts")).rowCount).toBe(0);
+  });
+
+  it("when the campaign was scheduled before the commit, links nothing and says nothing was saved", async () => {
+    const campaignId = await draftCampaign(me);
+    await pool.query(
+      "update campaigns set status = 'scheduled' where id = $1",
+      [campaignId],
+    );
+    await expect(
+      commitImport([r("dana@fabrikam-labs.com")], me, campaignId),
+    ).rejects.toThrow(
+      "This campaign is no longer a draft, so nothing was saved.",
+    );
+    for (const t of ["contacts", "campaign_contacts", "events"]) {
+      expect((await pool.query(`select 1 from ${t}`)).rowCount).toBe(0);
+    }
+  });
+
+  it("is all-or-nothing: a failing link rolls back contacts and writes no audit row", async () => {
+    const campaignId = await draftCampaign(me);
+    await pool.query(
+      `create function fail_link() returns trigger language plpgsql as $$ begin raise exception 'link failed'; end $$`,
+    );
+    await pool.query(
+      "create trigger fail_link before insert on campaign_contacts for each row execute function fail_link()",
+    );
+    await expect(
+      commitImport([r("dana@fabrikam-labs.com")], me, campaignId),
+    ).rejects.toThrow(/link failed/);
+    for (const t of ["contacts", "campaign_contacts", "events"]) {
+      expect((await pool.query(`select 1 from ${t}`)).rowCount).toBe(0);
+    }
   });
 
   it("writes contacts.imported with counts and no email addresses", async () => {
-    await commitImport([r("dana@fabrikam-labs.com")], me, undefined, { new: 1, alreadyContacted: 2, suppressed: 3, invalid: 4 });
-    const { rows } = await pool.query("select type, entity, actor_id, payload from events");
+    await commitImport([r("dana@fabrikam-labs.com")], me, undefined, {
+      new: 1,
+      alreadyContacted: 2,
+      suppressed: 3,
+      invalid: 4,
+    });
+    const { rows } = await pool.query(
+      "select type, entity, actor_id, payload from events",
+    );
     expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({ type: "contacts.imported", entity: "contacts", actor_id: me });
-    expect(rows[0].payload).toMatchObject({ saved: 1, new: 1, already_contacted: 2, suppressed: 3, invalid: 4 });
+    expect(rows[0]).toMatchObject({
+      type: "contacts.imported",
+      entity: "contacts",
+      actor_id: me,
+    });
+    expect(rows[0].payload).toMatchObject({
+      saved: 1,
+      new: 1,
+      already_contacted: 2,
+      suppressed: 3,
+      invalid: 4,
+    });
     expect(JSON.stringify(rows[0].payload)).not.toContain("@");
   });
 
