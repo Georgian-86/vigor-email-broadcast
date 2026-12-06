@@ -1,14 +1,11 @@
 import { Pool, type PoolClient } from "pg";
+import { buildPoolConfig } from "@/lib/db/pool-config";
 
 let pool: Pool | undefined;
 
-/** Lazy singleton pool built from DATABASE_URL. Server-side only. */
+/** Lazy singleton pool built from DATABASE_URL (TLS policy: see buildPoolConfig). Server-side only. */
 export function getPool(): Pool {
-  if (!pool) {
-    const connectionString = process.env.DATABASE_URL;
-    if (!connectionString) throw new Error("DATABASE_URL is not set");
-    pool = new Pool({ connectionString });
-  }
+  if (!pool) pool = new Pool(buildPoolConfig(process.env));
   return pool;
 }
 

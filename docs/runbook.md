@@ -96,6 +96,7 @@ If a check fails: SPF/DKIM/DMARC records not showing -> wrong host name or not y
      ```
      Expected: **no rows**. An error status is correct (e.g. `404`/`406` with "The schema must be one of the following" or a disabled-API message, or `401`/`403` permission denied). If you see `200` with a JSON array, stop: the Data API still exposes `public`.
 7. Database connection string (see section 4 for why): Dashboard -> Connect -> **Transaction pooler** (port **6543**). This is your `DATABASE_URL`.
+   **TLS:** Dashboard -> Database -> Settings -> **SSL Configuration**: switch on **Enforce SSL on incoming connections**, and click **Download certificate**. The PEM file's whole contents become `DATABASE_CA_CERT` on Vercel (Step 3). Production refuses to start without it (the app verifies the database server's certificate).
 8. Check the database role (see section 5): run the SQL there before going further.
 
 ### Step 3. Vercel project
@@ -108,7 +109,8 @@ If a check fails: SPF/DKIM/DMARC records not showing -> wrong host name or not y
    | `NEXT_PUBLIC_SUPABASE_URL` | Supabase project URL (Dashboard -> Project Settings -> API) |
    | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | the anon (public) key from the same page |
    | `SUPABASE_SERVICE_ROLE_KEY` | the service-role key (server-only; never expose it) |
-   | `DATABASE_URL` | the transaction-pooler URL from Step 2.7 |
+   | `DATABASE_URL` | the transaction-pooler URL from Step 2.7 (any `sslmode` parameter in it is ignored; TLS is set by the app) |
+   | `DATABASE_CA_CERT` | the full text of the Supabase CA certificate from Step 2.7, including the `-----BEGIN CERTIFICATE-----` lines (newlines may be pasted as `\n`). **Required in Production** |
    | `GOOGLE_SA_KEY_B64` | base64 of the whole service-account JSON, on one line: `base64 -w0 key.json` (Linux) or `base64 -i key.json \| tr -d '\n'` (macOS) |
    | `ALLOWED_DOMAIN` | bare domain, e.g. `example.com` (no `@`) |
    | `CRON_SECRET` | same value as the Vault `cron_secret` |
@@ -222,6 +224,8 @@ Any 200 response also lists counts (`sent`, `deferred`, `unknown`, `failed`, `sk
 Use the Supabase **transaction pooler** (port **6543**, user `postgres.<project-ref>`). A session-mode pooler (port 5432) or a direct connection also works. Direct connections to Supabase are IPv6 only, which Vercel does not use unless you buy the IPv4 add-on, so the transaction pooler is the practical choice.
 
 Why the engine's lock is safe on the transaction pooler: the engine takes `pg_advisory_xact_lock(hashtext('domain_cap'))` (and a `select ... for update skip locked` row lock on the mailbox) **inside a single transaction** and releases it automatically on commit/rollback. A transaction pooler keeps you on the same database connection for the whole transaction, so the lock lives exactly as long as it should. What would be unsafe on a transaction pooler is a *session-level* lock (`pg_advisory_lock`) or session-level `set`: the engine uses neither. The user-role switch also uses transaction-scoped settings (`set local role`, `set_config(..., true)`), and the code uses no named prepared statements.
+
+TLS: the app always uses TLS for a non-local database host. With `DATABASE_CA_CERT` set it verifies the server certificate; in Production it refuses to start without it (`DATABASE_CA_CERT is not set` in the logs). In Preview/Development without the certificate the connection is encrypted but the certificate is not checked.
 
 If someone later changes the code to use session-level locks, `SET` without `local`, or named prepared statements, switch `DATABASE_URL` to session mode (port 5432 on the pooler host) first.
 
