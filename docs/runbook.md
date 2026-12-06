@@ -59,11 +59,11 @@ If a check fails: SPF/DKIM/DMARC records not showing -> wrong host name or not y
    npx supabase link --project-ref <project-ref>
    npx supabase db push
    ```
-   Expected: migrations `0001_core` to `0007_hardening` are applied (`0007_hardening` adds the sign-up domain guard, the `app_settings` table and the profile-row requirement on every row-level-security policy). Verify in the SQL editor:
+   Expected: migrations `0001_core` to `0008_gmail_oauth` are applied (`0007_hardening` adds the sign-up domain guard, the `app_settings` table and the profile-row requirement on every row-level-security policy; `0008_gmail_oauth` adds the `auth_mode` / `oauth_*` columns on `mailboxes` and the private `private.mailbox_oauth_tokens` table). Verify in the SQL editor:
    ```sql
    select version from supabase_migrations.schema_migrations order by version;
    ```
-   Expect 7 rows.
+   Expect 8 rows.
    Then tell the database which Workspace domain may sign up (the same value as `ALLOWED_DOMAIN` on Vercel, lower case, no `@`):
    ```sql
    insert into app_settings (allowed_domain) values ('example.com');
@@ -137,7 +137,7 @@ Set `APP` to your production URL and `SECRET` to the CRON_SECRET value.
    ```
    curl -i -X POST -H "Authorization: Bearer $SECRET" $APP/api/engine/tick
    ```
-   Expected: `HTTP 200` and JSON containing `"aborted":"config"`. That is correct and safe: production refuses to run while sending is off. While `SENDING_ENABLED` is unset or `false` in production, Vercel logs an `engine.config_error` (`dry_run_in_production`) every minute; this is expected until sending is switched on. (`500 tick_failed` -> look at Vercel runtime logs for `engine.tick_failed`; usually a bad `DATABASE_URL`, `ALLOWED_DOMAIN`, `APP_BASE_URL` not https, or missing `COMPANY_POSTAL_ADDRESS` / `UNSUBSCRIBE_SECRET`.)
+   Expected: `HTTP 200` and JSON containing `"aborted":"config"`. That is correct and safe: production refuses to run while sending is off. While `SENDING_ENABLED` is unset or `false` in production, Vercel logs an `engine.config_error` (`dry_run_in_production`) every minute; this is expected until sending is switched on. (`500 tick_failed` -> look at Vercel runtime logs for `engine.tick_failed`; usually a bad `DATABASE_URL`, `ALLOWED_DOMAIN`, `APP_BASE_URL` not https, missing `COMPANY_POSTAL_ADDRESS` / `UNSUBSCRIBE_SECRET`, or migration `0008` not applied to this database: the code reads the new `mailboxes` columns.)
 3. Wait 2-3 minutes, then check the scheduler. See section 3: **both** queries must look good.
 
 ### Step 5. Pilot (one rep, five test inboxes)
@@ -412,17 +412,23 @@ Connecting never creates a mailbox; the address must already be added by an admi
 
 **Disconnect.** The owner (or an admin, from the mailbox row) clicks Disconnect. This revokes the grant at Google and deletes the stored token. The person may be asked to approve again at their next sign-in.
 
+**Only OAuth mailboxes can be connected.** Connect Gmail works only for a mailbox whose Auth mode is *Connect Gmail*; for a domain-wide-delegation mailbox it answers "no mailbox" and stores nothing. To move a mailbox from OAuth to domain-wide delegation: the owner (or an admin) clicks **Disconnect** first (this revokes the grant at Google and deletes the stored token), then an admin changes the mailbox's Auth mode to domain-wide delegation.
+
 **Rotating `GMAIL_TOKEN_ENC_KEY`** (or if it leaked). Do section 8 step 4 first if a leak is suspected. Generate a new key and put it into Vercel Production, then redeploy. All stored tokens stop working: every OAuth mailbox shows Needs reconnect and each owner clicks Reconnect Gmail. There is no other migration. Generate the key without displaying it: `openssl rand -base64 32` straight into the Vercel prompt, never into chat or a ticket.
 
 **Go-live for testing (first real send from the production app)**
-1. Merge the branch to `main`; Production deploys with `SENDING_ENABLED=false`.
-2. Google Cloud console -> the existing Web OAuth client -> Authorised redirect URIs: add `https://vigor-outreach.vercel.app/api/gmail/callback` and keep the Supabase `.../auth/v1/callback`. Confirm the Gmail API is enabled, the consent screen is *Internal*, and `gmail.send` is in its scope list.
-3. Vercel -> Production env (Sensitive): `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`. Not in Preview.
-4. Vercel Production: `APP_BASE_URL=https://vigor-outreach.vercel.app`; confirm `SENDING_ENABLED=false`, `ALLOWED_DOMAIN`, `UNSUBSCRIBE_SECRET`, `COMPANY_POSTAL_ADDRESS`, `DATABASE_URL`, `DATABASE_CA_CERT` exist.
-5. Create `CRON_SECRET` and `GMAIL_TOKEN_ENC_KEY` without showing them: generate into a private file (`umask 077; openssl rand -hex 32 > cron_secret; openssl rand -base64 32 > token_key`), pipe each into `vercel env add NAME production --sensitive < file`, load `cron_secret` into the Supabase Vault as `cron_secret` with the value passed as a psql variable read from the file (never typed inline), then `shred -u` both files. Verify by name only.
-6. Supabase: apply pending migrations `0001` to `0008` in order. Before 0004 create the Vault secret `app_base_url` = `https://vigor-outreach.vercel.app`. Ensure `app_settings.allowed_domain` is the company domain, the `engine-tick` cron job is active, and the Data API does not expose `public` or `private` (Step 2).
+
+Order matters: the code reads the `0008` columns, so the database migration must be applied **before** the code is merged or deployed. Preview deployments share the same database, so a preview built from the branch also needs `0008` first.
+
+1. Supabase: apply pending migrations `0001` to `0008` in order (Step 2). Before 0004 create the Vault secret `app_base_url` = `https://vigor-outreach.vercel.app`. Ensure `app_settings.allowed_domain` is the company domain, the `engine-tick` cron job is active, and the Data API does not expose `public` or `private`. Verify 8 rows in `supabase_migrations.schema_migrations`.
+2. Merge the branch to `main`; Production deploys with `SENDING_ENABLED=false`.
+3. Google Cloud console -> the existing Web OAuth client -> Authorised redirect URIs: add `https://vigor-outreach.vercel.app/api/gmail/callback` and keep the Supabase `.../auth/v1/callback`. Confirm the Gmail API is enabled, the consent screen is *Internal*, and `gmail.send` is in its scope list.
+4. Vercel -> Production env (Sensitive): `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`. Not in Preview. A Google OAuth client secret may be viewable only once: if the existing Web client's secret is no longer viewable, add a **second** secret to that client in Google Cloud and use it for `GOOGLE_OAUTH_CLIENT_SECRET`, leaving the one Supabase Auth uses alone.
+5. Vercel Production: `APP_BASE_URL=https://vigor-outreach.vercel.app`; confirm `SENDING_ENABLED=false`, `ALLOWED_DOMAIN`, `UNSUBSCRIBE_SECRET`, `COMPANY_POSTAL_ADDRESS`, `DATABASE_URL`, `DATABASE_CA_CERT` exist.
+6. Create `CRON_SECRET` and `GMAIL_TOKEN_ENC_KEY` without showing them: generate into a private file (`umask 077; openssl rand -hex 32 > cron_secret; openssl rand -base64 32 > token_key`), pipe each into `vercel env add NAME production --sensitive < file`, load `cron_secret` into the Supabase Vault as `cron_secret` with the value passed as a psql variable read from the file (never typed inline), then `shred -u` both files. Verify by name only.
+   **Without a CLI:** in your own terminal run `openssl rand -base64 32` (once for each secret), paste each value into the Vercel dashboard -> Settings -> Environment Variables as `CRON_SECRET` / `GMAIL_TOKEN_ENC_KEY` (Production, Sensitive), and for the cron secret paste the same value into the Supabase SQL editor: `select vault.create_secret('<value>', 'cron_secret');`. Never paste a secret into chat or a ticket.
 7. Supabase Auth -> URL Configuration: Site URL `https://vigor-outreach.vercel.app`; Redirect URLs include `https://vigor-outreach.vercel.app/auth/callback`; remove stale preview URLs.
-8. Redeploy Production. Check: `POST /api/engine/tick` without auth returns 401, and `net._http_response` shows 200 with `"aborted":"config"` each minute until the secrets are in. Make sure Vercel Deployment Protection does not cover the production domain, or the scheduler gets 401.
+8. Redeploy Production. Check `POST /api/engine/tick` without auth returns 401. Before `CRON_SECRET` is set the tick returns `500 not_configured`; once it is set, with `SENDING_ENABLED=false`, it returns `200` with `"aborted":"config"` (`net._http_response` shows this each minute). Make sure Vercel Deployment Protection does not cover the production domain, or the scheduler gets 401.
 9. Sign in on the production domain, confirm your role is admin, add your own mailbox (Warming up, Connect Gmail), then Connect Gmail on Overview. Check `oauth_status='connected'`, `warmup_started_on` is today and there is exactly one token row (never select the token column). Make sure no other mailboxes or scheduled campaigns exist.
 10. Test connection with sending off: "dry run". Set `SENDING_ENABLED=true` (Production), redeploy, Test connection again: a real "connection test" mail arrives in your inbox.
 11. Safe first test: import 2 or 3 contacts that are your own addresses (a personal Gmail, an Outlook address, a mail-tester.com address), a template with signature, campaign mode **Send automatically**, inside the window. Day 1 cap is 20; three messages take about 5 to 15 minutes. Check inbox placement, Show original shows SPF, DKIM and DMARC PASS, the List-Unsubscribe header is shown, the plain-text part and postal address are present, one-click unsubscribe adds a suppression, and the campaign ends with 0 failed and 0 unknown. Do this only after the DNS checks in Step 1 pass.
