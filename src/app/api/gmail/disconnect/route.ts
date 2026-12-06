@@ -19,7 +19,8 @@ export async function POST(request: NextRequest) {
   let result: ConnectResult = "forbidden";
   if (typeof id === "string" && isUuid(id)) {
     try {
-      result = (await disconnectMailbox(user, id)) ? "disconnected" : "no_mailbox";
+      const r = await disconnectMailbox(user, id);
+      result = r === "not_found" ? "no_mailbox" : r;
     } catch (err) {
       if (!(err instanceof ForbiddenError)) {
         console.error("gmail.disconnect_failed", { name: err instanceof Error ? err.name : "error" });

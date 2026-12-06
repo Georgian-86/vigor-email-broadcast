@@ -53,7 +53,8 @@ export async function loadAuths(
 }
 
 /**
- * Stores a verified connection for `mailboxId` in the caller's transaction. Encrypts the refresh
+ * Stores a verified connection for `mailboxId` in the caller's transaction. Returns false (nothing
+ * stored) when the mailbox is no longer owned by `actorId` or its email changed since the caller's check. Encrypts the refresh
  * token bound to this mailbox, upserts the token row, switches the mailbox to OAuth/connected,
  * and (first connect only) starts the warm-up clock. The mailbox row is locked, so a concurrent
  * tick on it skips this turn. The audit row carries ids only: no address, no token.
@@ -67,18 +68,18 @@ export async function saveConnection(
   scopes: string[],
   actorId: string,
   env: Env = process.env,
-): Promise<void> {
+): Promise<boolean> {
   const { rows } = await c.query<{ email: string; first_connect: boolean }>(
     `select m.email,
             not exists (select 1 from private.mailbox_oauth_tokens t where t.mailbox_id = m.id)
               and m.status = 'warming'
               and not exists (select 1 from messages g where g.mailbox_id = m.id
                                and g.status in ('sent', 'drafted', 'sending', 'unknown')) as first_connect
-       from mailboxes m where m.id = $1 for update`,
-    [mailboxId],
+       from mailboxes m where m.id = $1 and m.owner_id = $2 for update`,
+    [mailboxId, actorId],
   );
   const mb = rows[0];
-  if (!mb || mb.email !== email.trim().toLowerCase()) throw new Error("mailbox_mismatch");
+  if (!mb || mb.email !== email.trim().toLowerCase()) return false;
 
   const enc = encryptToken(refreshToken, tokenAad(mailboxId, mb.email), env);
   await c.query(
@@ -98,6 +99,7 @@ export async function saveConnection(
     [mailboxId, mb.first_connect],
   );
   await auditWith(c, "mailbox.gmail_connected", "mailbox", mailboxId, { warmup_reset: mb.first_connect }, actorId);
+  return true;
 }
 
 export interface DisconnectDeps {
@@ -109,25 +111,27 @@ export interface DisconnectDeps {
 /**
  * Owner or admin only. In one transaction: best-effort revoke at Google, delete the token row and
  * clear the mailbox's OAuth status. The delete happens even if the revoke or the decrypt fails.
- * Returns false when the mailbox does not exist; throws ForbiddenError for anyone else.
+ * Returns 'not_found', or 'not_connected' (nothing stored, nothing audited) for a mailbox with no OAuth
+ * connection; throws ForbiddenError for anyone else.
  */
 export async function disconnectMailbox(
   actor: AuthUser,
   mailboxId: string,
   deps: DisconnectDeps = {},
-): Promise<boolean> {
+): Promise<"disconnected" | "not_found" | "not_connected"> {
   const env = deps.env ?? process.env;
   const revoke = deps.revoke ?? ((t: string) => revokeToken(t));
   return withService(async (c) => {
-    const { rows } = await c.query<{ email: string; owner_id: string; refresh_token_enc: string | null }>(
-      `select m.email, m.owner_id, t.refresh_token_enc
+    const { rows } = await c.query<{ email: string; owner_id: string; auth_mode: string; refresh_token_enc: string | null }>(
+      `select m.email, m.owner_id, m.auth_mode, t.refresh_token_enc
          from mailboxes m left join private.mailbox_oauth_tokens t on t.mailbox_id = m.id
         where m.id = $1 for update of m`,
       [mailboxId],
     );
     const mb = rows[0];
-    if (!mb) return false;
+    if (!mb) return "not_found";
     if (mb.owner_id !== actor.id && actor.role !== "admin") throw new ForbiddenError();
+    if (mb.auth_mode !== "oauth" && !mb.refresh_token_enc) return "not_connected";
 
     if (mb.refresh_token_enc) {
       let token: string | undefined;
@@ -145,6 +149,6 @@ export async function disconnectMailbox(
       [mailboxId],
     );
     await auditWith(c, "mailbox.gmail_disconnected", "mailbox", mailboxId, {}, actor.id);
-    return true;
+    return "disconnected";
   });
 }

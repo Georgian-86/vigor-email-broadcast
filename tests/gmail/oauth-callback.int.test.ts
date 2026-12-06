@@ -2,9 +2,9 @@ import type { Pool } from "pg";
 import { randomBytes } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AuthUser } from "@/lib/auth/require";
-import { GmailConfigError } from "@/lib/gmail/client";
+import { GmailAuthError, GmailConfigError } from "@/lib/gmail/client";
 import { COOKIE_NAME, COOKIE_MAX_AGE_S, completeConnect, encodeCookie, sameOriginPost, type ConnectDeps } from "@/lib/gmail/connect";
-import { disconnectMailbox, loadAuths } from "@/lib/gmail/oauth-store";
+import { disconnectMailbox, loadAuths, saveConnection } from "@/lib/gmail/oauth-store";
 import { decryptToken, tokenAad } from "@/lib/gmail/token-crypto";
 import { closeDb, createCampaignWithMessage, createMailbox, createUser, resetDb } from "../helpers/db";
 
@@ -161,6 +161,32 @@ describe("completeConnect", () => {
     expect((await mailbox()).auth_mode).toBe("dwd");
   });
 
+  it("only an invalid_grant exchange failure is 'denied'; other OAuth errors are 'config'", async () => {
+    for (const [code, want] of [["invalid_grant", "denied"], ["invalid_client", "config"], ["redirect_uri_mismatch", "config"], ["token_endpoint", "config"]] as const) {
+      const d = deps();
+      d.exchange.mockRejectedValue(new GmailAuthError(code));
+      const err = vi.spyOn(console, "error").mockImplementation(() => {});
+      try {
+        expect(await completeConnect(rep, params(), d)).toBe(want);
+        const logged = JSON.stringify(err.mock.calls);
+        expect(logged).not.toContain(CODE);
+        if (want === "config") expect(err.mock.calls[0][1]).toEqual({ name: "GmailAuthError", code });
+      } finally {
+        err.mockRestore();
+      }
+    }
+    expect(await tokenRows()).toHaveLength(0);
+  });
+
+  it("owner changed between the check and the save → nothing stored", async () => {
+    await pool.query("update mailboxes set owner_id = $2 where id = $1", [mailboxId, otherRep.id]);
+    const saved = await withSvc((c) => saveConnection(c, mailboxId, rep.email, REFRESH, "g", ["openid", SEND], rep.id, ENV));
+    expect(saved).toBe(false);
+    expect(await tokenRows()).toHaveLength(0);
+    expect((await mailbox()).auth_mode).toBe("dwd");
+    expect(await q("select 1 from events where type = 'mailbox.gmail_connected'")).toHaveLength(0);
+  });
+
   it("success stores ciphertext ≠ plaintext and decrypts with aad", async () => {
     expect(await completeConnect(rep, params(), deps())).toBe("connected");
     const [row] = await q<{ refresh_token_enc: string; google_sub: string; scopes: string[]; connected_by: string }>(
@@ -203,6 +229,24 @@ describe("completeConnect", () => {
     expect((await mailbox()).w).toBe("2020-01-01");
   });
 
+  it("reconnect (token row exists) with no sends does not reset warm-up", async () => {
+    await completeConnect(rep, params(), deps());
+    await pool.query("update mailboxes set warmup_started_on = '2020-01-01' where id = $1", [mailboxId]);
+    expect(await q("select 1 from messages")).toHaveLength(0);
+    await completeConnect(rep, params(), deps());
+    expect((await mailbox()).w).toBe("2020-01-01");
+  });
+
+  it("connect after a disconnect, when the mailbox has sends, does not reset warm-up", async () => {
+    await completeConnect(rep, params(), deps());
+    const s = await createCampaignWithMessage({ ownerId: repId, mailboxId });
+    await pool.query("update messages set status = 'sent', sent_at = now() where id = $1", [s.messageId]);
+    await disconnectMailbox(rep, mailboxId, { env: ENV, revoke: async () => undefined });
+    await pool.query("update mailboxes set warmup_started_on = '2020-01-01' where id = $1", [mailboxId]);
+    await completeConnect(rep, params(), deps());
+    expect((await mailbox()).w).toBe("2020-01-01");
+  });
+
   it("reconnect clears needs_reconnect", async () => {
     await completeConnect(rep, params(), deps());
     await pool.query("update mailboxes set oauth_status = 'needs_reconnect', oauth_error = 'invalid_grant' where id = $1", [mailboxId]);
@@ -217,6 +261,11 @@ describe("completeConnect", () => {
   });
 });
 
+async function withSvc<T>(fn: (c: import("pg").PoolClient) => Promise<T>) {
+  const { withService } = await import("@/lib/db/server");
+  return withService(fn);
+}
+
 async function loadAuthsViaService() {
   const { withService } = await import("@/lib/db/server");
   return withService((c) => loadAuths(c));
@@ -230,7 +279,7 @@ describe("disconnectMailbox", () => {
   it("deletes token, oauth_status null, revoke called with the plaintext token", async () => {
     await connect();
     const revoke = vi.fn(async () => undefined);
-    expect(await disconnectMailbox(rep, mailboxId, { env: ENV, revoke })).toBe(true);
+    expect(await disconnectMailbox(rep, mailboxId, { env: ENV, revoke })).toBe("disconnected");
     expect(revoke).toHaveBeenCalledWith(REFRESH);
     expect(await tokenRows()).toHaveLength(0);
     expect(await mailbox()).toMatchObject({ oauth_status: null, oauth_error: null, oauth_connected_at: null });
@@ -239,7 +288,7 @@ describe("disconnectMailbox", () => {
   it("revoke failure still deletes", async () => {
     await connect();
     const revoke = vi.fn(async () => { throw new Error("network"); });
-    expect(await disconnectMailbox(rep, mailboxId, { env: ENV, revoke })).toBe(true);
+    expect(await disconnectMailbox(rep, mailboxId, { env: ENV, revoke })).toBe("disconnected");
     expect(await tokenRows()).toHaveLength(0);
     expect((await mailbox()).oauth_status).toBeNull();
   });
@@ -258,12 +307,17 @@ describe("disconnectMailbox", () => {
     await expect(disconnectMailbox(otherRep, mailboxId, { env: ENV, revoke })).rejects.toMatchObject({ name: "ForbiddenError" });
     expect(await tokenRows()).toHaveLength(1);
     expect(revoke).not.toHaveBeenCalled();
-    expect(await disconnectMailbox(admin, mailboxId, { env: ENV, revoke })).toBe(true);
+    expect(await disconnectMailbox(admin, mailboxId, { env: ENV, revoke })).toBe("disconnected");
     expect(await tokenRows()).toHaveLength(0);
   });
 
-  it("unknown mailbox → false", async () => {
-    expect(await disconnectMailbox(rep, "00000000-0000-4000-8000-000000000000", { env: ENV })).toBe(false);
+  it("a mailbox that was never connected: 'not_connected', no audit, nothing changed", async () => {
+    expect(await disconnectMailbox(rep, mailboxId, { env: ENV, revoke: vi.fn() })).toBe("not_connected");
+    expect(await q("select 1 from events where type = 'mailbox.gmail_disconnected'")).toHaveLength(0);
+  });
+
+  it("unknown mailbox → not_found", async () => {
+    expect(await disconnectMailbox(rep, "00000000-0000-4000-8000-000000000000", { env: ENV })).toBe("not_found");
   });
 });
 

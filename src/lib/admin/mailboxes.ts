@@ -193,7 +193,7 @@ export async function testMailbox(
       await withService(async (c) => {
         const parked = await c.query(
           `update mailboxes set oauth_status = 'needs_reconnect', oauth_error = $2
-            where id = $1 and auth_mode = 'oauth' and oauth_connected_at is not distinct from $3`,
+            where id = $1 and auth_mode = 'oauth' and date_trunc('milliseconds', oauth_connected_at) is not distinct from $3`,
           [id, err.oauthError, connectedAt],
         );
         // A reconnect since the grant was loaded is newer than this failure: leave it connected.

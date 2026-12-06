@@ -1063,6 +1063,14 @@ describe("per-user OAuth mailboxes", () => {
     expect(await events("mailbox.needs_reconnect")).toHaveLength(0);
   });
 
+  it("control: the same setup without the reconnect does park the mailbox", async () => {
+    await oauthMailbox(mailboxId);
+    await pool.query("update mailboxes set oauth_connected_at = now() - interval '1 hour' where id = $1", [mailboxId]);
+    await seed();
+    await runTick(deps(() => failingSender()));
+    expect((await status()).oauth_status).toBe("needs_reconnect");
+  });
+
   it("reconnect after the route loaded auths (authFor) is also not overwritten", async () => {
     await oauthMailbox(mailboxId);
     const loadedAt = new Date(Date.now() - 3_600_000);
@@ -1077,6 +1085,61 @@ describe("per-user OAuth mailboxes", () => {
     );
     expect(r.requeued).toBe(1);
     expect((await q<{ oauth_status: string }>("select oauth_status from mailboxes where id = $1", [mailboxId]))[0].oauth_status).toBe("connected");
+  });
+
+  /** Connects the mailbox through the real saveConnection: oauth_connected_at = now() with microseconds. */
+  const realConnect = async () => {
+    const { withService } = await import("@/lib/db/server");
+    const { saveConnection } = await import("@/lib/gmail/oauth-store");
+    const { randomBytes } = await import("node:crypto");
+    await withService((c) =>
+      saveConnection(c, mailboxId, mailboxEmail, "1//RT", "sub-1", ["openid"], ownerId, {
+        GMAIL_TOKEN_ENC_KEY: randomBytes(32).toString("base64"),
+      }),
+    );
+  };
+  const status = async () =>
+    (await q<{ oauth_status: string; oauth_error: string | null }>(
+      "select oauth_status, oauth_error from mailboxes where id = $1",
+      [mailboxId],
+    ))[0];
+
+  it.each([
+    ["prepare's own read", false],
+    ["the route's loadAuths", true],
+  ])("a mailbox connected via saveConnection is parked needs_reconnect on invalid_grant (%s)", async (_n, viaLoad) => {
+    await realConnect();
+    await seed();
+    const { withService } = await import("@/lib/db/server");
+    const { loadAuths } = await import("@/lib/gmail/oauth-store");
+    const auths = await withService((c) => loadAuths(c));
+    const r = await runTick(
+      deps(() => failingSender(), viaLoad ? { authFor: (e) => auths.get(e) } : {}),
+    );
+    expect(r.requeued).toBe(1);
+    expect(await status()).toEqual({ oauth_status: "needs_reconnect", oauth_error: "invalid_grant" });
+    expect(await events("mailbox.needs_reconnect")).toHaveLength(1);
+  });
+
+  it("control: with a microsecond connect time, a reconnect during the send keeps it connected; without one it parks", async () => {
+    await realConnect();
+    await seed();
+    const reconnect = () => realConnect();
+    await runTick(deps(() => failingSender(reconnect)));
+    expect((await status()).oauth_status).toBe("connected");
+  });
+
+  it("control: authFor with the current connect time parks the mailbox", async () => {
+    await oauthMailbox(mailboxId);
+    const loadedAt = new Date(Date.now() - 3_600_000);
+    await pool.query("update mailboxes set oauth_connected_at = $2 where id = $1", [mailboxId, loadedAt]);
+    await seed();
+    await runTick(
+      deps(() => failingSender(), {
+        authFor: () => ({ mode: "oauth", mailboxId, status: "connected", refreshTokenEnc: "v1.x.y.z", connectedAt: loadedAt }),
+      }),
+    );
+    expect((await status()).oauth_status).toBe("needs_reconnect");
   });
 
   it("a cancelled draft campaign on an oauth mailbox ends 'cancelled', not draft_unsupported_oauth", async () => {

@@ -1,7 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import type { AuthUser } from "@/lib/auth/require";
 import { withService } from "@/lib/db/server";
-import { GmailConfigError } from "./client";
+import { GmailAuthError, GmailConfigError } from "./client";
 import { exchangeCode, verifyGoogleIdToken, type CodeExchange, type IdClaims } from "./oauth";
 import { saveConnection } from "./oauth-store";
 
@@ -22,7 +22,7 @@ export type ConnectError =
   | "config";
 
 /** Fixed vocabulary of `/?gmail=<result>`; nothing else ever reaches the URL. */
-export type ConnectResult = "connected" | ConnectError | "disconnected" | "forbidden";
+export type ConnectResult = "connected" | ConnectError | "disconnected" | "not_connected" | "forbidden";
 
 export interface ConnectCookie {
   state: string;
@@ -101,7 +101,14 @@ export async function completeConnect(
     tokens = await deps.exchange(params.code, cookie.code_verifier);
     claims = await deps.verifyIdToken(tokens.idToken);
   } catch (err) {
-    return err instanceof GmailConfigError ? "config" : "denied";
+    if (err instanceof GmailConfigError) return "config";
+    // Only a rejected code (invalid_grant) is the user's doing; every other OAuth error (bad client,
+    // redirect_uri_mismatch, token endpoint down) is our configuration or Google's side.
+    if (err instanceof GmailAuthError && err.oauthError !== "invalid_grant") {
+      console.error("gmail.connect_exchange_failed", { name: err.name, code: err.oauthError });
+      return "config";
+    }
+    return "denied";
   }
 
   const domain = (env.ALLOWED_DOMAIN ?? "").trim().toLowerCase();
@@ -124,9 +131,10 @@ export async function completeConnect(
   const refreshToken = tokens.refreshToken;
 
   try {
-    await withService((c) =>
+    const saved = await withService((c) =>
       saveConnection(c, mailbox.id, email, refreshToken, claims.sub, tokens.scopes, session.id, env),
     );
+    if (!saved) return "no_mailbox";
   } catch (err) {
     if (err instanceof GmailConfigError) return "config";
     throw err;
