@@ -1,12 +1,10 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { currentUser, ForbiddenError } from "@/lib/auth/require";
-import { sameOriginPost, type ConnectResult } from "@/lib/gmail/connect";
+import { isUuid, sameOriginPost, type ConnectResult } from "@/lib/gmail/connect";
 import { disconnectMailbox } from "@/lib/gmail/oauth-store";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** POST form field `mailboxId`. Owner or admin; revoke is best-effort, the stored token is always deleted. */
 export async function POST(request: NextRequest) {
@@ -19,7 +17,7 @@ export async function POST(request: NextRequest) {
   const form = await request.formData().catch(() => null);
   const id = form?.get("mailboxId");
   let result: ConnectResult = "forbidden";
-  if (typeof id === "string" && UUID.test(id)) {
+  if (typeof id === "string" && isUuid(id)) {
     try {
       result = (await disconnectMailbox(user, id)) ? "disconnected" : "no_mailbox";
     } catch (err) {

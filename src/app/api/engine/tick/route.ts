@@ -38,6 +38,7 @@ export async function POST(req: Request): Promise<Response> {
     });
     const result = await runTick({
       senderFor: (email) => senderFromEnv(email, allowed, process.env, auths.get(email)),
+      authFor: (email) => auths.get(email),
       now: () => new Date(),
       rng: Math.random,
     });

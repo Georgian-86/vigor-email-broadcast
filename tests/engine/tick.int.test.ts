@@ -1032,6 +1032,121 @@ describe("per-user OAuth mailboxes", () => {
     expect(await msg(s.messageId)).toMatchObject({ status: "cancelled", error: "suppressed:email" });
   });
 
+  const failingSender = (onSend?: () => Promise<void>): Sender => ({
+    dryRun: false,
+    send: async () => {
+      await onSend?.();
+      throw new GmailAuthError("invalid_grant", true);
+    },
+    createDraft: async () => {
+      throw new Error("unused");
+    },
+  });
+
+  it("reconnect between load and record keeps the mailbox connected (guard on oauth_connected_at)", async () => {
+    await oauthMailbox(mailboxId);
+    await pool.query("update mailboxes set oauth_connected_at = now() - interval '1 hour' where id = $1", [mailboxId]);
+    const s = await seed();
+    const reconnect = () =>
+      pool
+        .query("update mailboxes set oauth_status = 'connected', oauth_connected_at = now() where id = $1", [mailboxId])
+        .then(() => undefined);
+    const r = await runTick(deps(() => failingSender(reconnect)));
+    expect(r.aborted).toBeUndefined();
+    expect(r.requeued).toBe(1);
+    expect((await msg(s.messageId)).status).toBe("queued");
+    const [mb] = await q<{ oauth_status: string; oauth_error: string | null }>(
+      "select oauth_status, oauth_error from mailboxes where id = $1",
+      [mailboxId],
+    );
+    expect(mb).toEqual({ oauth_status: "connected", oauth_error: null });
+    expect(await events("mailbox.needs_reconnect")).toHaveLength(0);
+  });
+
+  it("reconnect after the route loaded auths (authFor) is also not overwritten", async () => {
+    await oauthMailbox(mailboxId);
+    const loadedAt = new Date(Date.now() - 3_600_000);
+    await pool.query("update mailboxes set oauth_connected_at = $2 where id = $1", [mailboxId, loadedAt]);
+    await seed();
+    // The route loaded the grant at loadedAt; the owner reconnected before prepare ran.
+    await pool.query("update mailboxes set oauth_connected_at = now() where id = $1", [mailboxId]);
+    const r = await runTick(
+      deps(() => failingSender(), {
+        authFor: () => ({ mode: "oauth", mailboxId, status: "connected", refreshTokenEnc: "v1.x.y.z", connectedAt: loadedAt }),
+      }),
+    );
+    expect(r.requeued).toBe(1);
+    expect((await q<{ oauth_status: string }>("select oauth_status from mailboxes where id = $1", [mailboxId]))[0].oauth_status).toBe("connected");
+  });
+
+  it("a cancelled draft campaign on an oauth mailbox ends 'cancelled', not draft_unsupported_oauth", async () => {
+    await oauthMailbox(mailboxId);
+    const s = await seed({ mode: "draft" });
+    // claim_next_message only takes live campaigns, so cancel it the instant the claim lands: the
+    // race (cancelled by another session between claim and context read) as a trigger.
+    await pool.query(
+      `create function test_cancel_on_claim() returns trigger language plpgsql as $$
+       begin
+         update campaigns set status = 'cancelled' where id = (
+           select campaign_id from campaign_contacts where id = new.campaign_contact_id);
+         return new;
+       end $$;
+       create trigger test_cancel_on_claim after update of status on messages
+         for each row when (new.status = 'sending') execute function test_cancel_on_claim();`,
+    );
+    try {
+      const f = fakeSender();
+      const r = await runTick(deps(f.senderFor));
+      expect(r.cancelled).toBe(1);
+      expect(r.failed).toBe(0);
+      expect(f.calls).toHaveLength(0);
+      expect(await msg(s.messageId)).toMatchObject({ status: "cancelled", error: "campaign_status:cancelled" });
+    } finally {
+      await pool.query("drop trigger test_cancel_on_claim on messages; drop function test_cancel_on_claim()");
+    }
+  });
+
+  it("not_connected is decided before senderFor and the domain-cap lock", async () => {
+    await oauthMailbox(mailboxId, { status: "needs_reconnect" });
+    await seed();
+    const senderFor = vi.fn(() => {
+      throw new Error("senderFor must not be reached");
+    });
+    // Another session holds the domain-cap advisory lock: reaching it would block this tick.
+    const holder = await pool.connect();
+    try {
+      await holder.query("begin");
+      await holder.query("select pg_advisory_xact_lock(hashtext('domain_cap'))");
+      const r = await runTick(deps(senderFor));
+      expect(r.skipped.not_connected).toBe(1);
+      expect(r.errored).toBe(0);
+    } finally {
+      await holder.query("rollback");
+      holder.release();
+    }
+    expect(senderFor).not.toHaveBeenCalled();
+  });
+
+  it("auth mode changed since the route loaded the sender -> skipped not_connected, no claim", async () => {
+    await oauthMailbox(mailboxId);
+    const s = await seed();
+    const f = fakeSender();
+    const r = await runTick(deps(f.senderFor, { authFor: () => ({ mode: "dwd" }) }));
+    expect(r.skipped.not_connected).toBe(1);
+    expect(r.processed).toBe(0);
+    expect(f.calls).toHaveLength(0);
+    expect(await msg(s.messageId)).toMatchObject({ status: "queued", attempt: 0, claimed_at: null });
+    // And the other direction: a DWD row loaded as OAuth.
+    await pool.query("update mailboxes set auth_mode = 'dwd', oauth_status = null where id = $1", [mailboxId]);
+    const r2 = await runTick(
+      deps(f.senderFor, {
+        authFor: () => ({ mode: "oauth", mailboxId, status: "connected", refreshTokenEnc: "v1.x.y.z" }),
+      }),
+    );
+    expect(r2.skipped.not_connected).toBe(1);
+    expect(f.calls).toHaveLength(0);
+  });
+
   it("route loads auths: an unconnected oauth mailbox is skipped in production, never sent via DWD", async () => {
     await oauthMailbox(mailboxId, { token: false });
     const s = await seed();

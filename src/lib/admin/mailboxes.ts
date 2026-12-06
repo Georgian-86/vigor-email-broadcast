@@ -134,6 +134,8 @@ export async function testMailbox(
 ): Promise<TestMailboxResult> {
   assertAdmin(actor);
   const env = deps.env ?? process.env;
+  // oauth_connected_at the grant was loaded under: a newer reconnect must not be parked as broken.
+  let connectedAt: Date | null = null;
   try {
     const loaded = UUID.test(String(id))
       ? await withService(async (c) => {
@@ -142,12 +144,13 @@ export async function testMailbox(
                join profiles p on p.id = m.owner_id where m.id = $1`,
             [id],
           );
-          return rows[0] ? { row: rows[0], auth: (await loadAuths(c)).get(rows[0].email) } : undefined;
+          return rows[0] ? { row: rows[0], auth: (await loadAuths(c, { mailboxId: id })).get(rows[0].email) } : undefined;
         })
       : undefined;
     if (!loaded) return { ok: false, error: "That mailbox no longer exists." };
     const { row } = loaded;
     const auth: MailboxAuth = loaded.auth ?? { mode: "dwd" };
+    connectedAt = auth.mode === "oauth" ? (auth.connectedAt ?? null) : null;
 
     const need = (key: string) => {
       const v = env[key]?.trim();
@@ -188,11 +191,15 @@ export async function testMailbox(
     if (err instanceof GmailAuthError && err.mailboxScoped) {
       // The stored grant is unusable: surface it to the owner exactly like a failed engine send.
       await withService(async (c) => {
-        await c.query(
-          "update mailboxes set oauth_status = 'needs_reconnect', oauth_error = $2 where id = $1 and auth_mode = 'oauth'",
-          [id, err.oauthError],
+        const parked = await c.query(
+          `update mailboxes set oauth_status = 'needs_reconnect', oauth_error = $2
+            where id = $1 and auth_mode = 'oauth' and oauth_connected_at is not distinct from $3`,
+          [id, err.oauthError, connectedAt],
         );
-        await auditWith(c, "mailbox.needs_reconnect", "mailbox", id, { oauth_error: err.oauthError });
+        // A reconnect since the grant was loaded is newer than this failure: leave it connected.
+        if (parked.rowCount) {
+          await auditWith(c, "mailbox.needs_reconnect", "mailbox", id, { oauth_error: err.oauthError });
+        }
       }).catch(() => undefined);
     }
     await audit("mailbox.tested", "mailbox", id, { ok: false, error: err instanceof Error ? err.name : "unknown" }, actor.id).catch(

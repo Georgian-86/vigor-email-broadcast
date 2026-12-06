@@ -20,6 +20,7 @@ import {
   MailboxNotConnected,
   NotAllowedMailbox,
   SendingDisabled,
+  type MailboxAuth,
   type Sender,
 } from "@/lib/gmail/client";
 import { buildMime, MimeError } from "@/lib/gmail/mime";
@@ -73,6 +74,12 @@ export interface TickResult {
 
 export interface TickDeps {
   senderFor: (mailboxEmail: string) => Sender;
+  /**
+   * The connection state the caller loaded for `senderFor` (the route's loadAuths). When given, a
+   * mailbox whose auth_mode has since changed is skipped (the sender would be the wrong kind), and
+   * its oauth_connected_at guards a late needs_reconnect write against a newer connect.
+   */
+  authFor?: (mailboxEmail: string) => MailboxAuth | undefined;
   now: () => Date;
   rng: () => number;
   env?: Env;
@@ -153,6 +160,7 @@ interface MailboxRow extends MailboxPacingInput {
   next_send_at: Date | null;
   auth_mode: "dwd" | "oauth";
   oauth_status: string | null;
+  oauth_connected_at: Date | null;
   has_token: boolean;
 }
 
@@ -195,6 +203,8 @@ interface SendJob {
   attempt: number;
   raw: string;
   sender: Sender;
+  /** oauth_connected_at the sender's grant was loaded under; a newer connect must not be overwritten. */
+  oauthConnectedAt: Date | null;
 }
 
 type Phase1 =
@@ -300,7 +310,7 @@ async function prepare(
   const { rows: mbRows } = await c.query<MailboxRow>(
     `select m.id, m.email, m.status, m.max_daily, m.warmup_started_on::text as warmup_started_on,
             m.min_gap_s, m.max_gap_s, m.next_send_at, p.full_name as owner_full_name,
-            m.auth_mode, m.oauth_status,
+            m.auth_mode, m.oauth_status, m.oauth_connected_at,
             exists (select 1 from private.mailbox_oauth_tokens t where t.mailbox_id = m.id) as has_token
        from mailboxes m join profiles p on p.id = m.owner_id
       where m.id = $1
@@ -310,6 +320,17 @@ async function prepare(
   const mb = mbRows[0];
   if (!mb) return { kind: "skip", reason: "locked" };
   if (mb.status === "paused") return { kind: "skip", reason: "paused" };
+
+  // Checked in every environment (senderFromEnv only throws this in production), before the
+  // domain-cap lock and any sender work. The message stays queued, nothing is claimed.
+  if (mb.auth_mode === "oauth" && (!mb.has_token || mb.oauth_status !== "connected")) {
+    return { kind: "skip", reason: "not_connected" };
+  }
+  // The caller loaded this mailbox's sender under another auth mode (changed since): wrong kind of
+  // sender, so wait for the next tick rather than send through it.
+  const loaded = deps.authFor?.(mb.email);
+  if (deps.authFor && (loaded?.mode ?? "dwd") !== mb.auth_mode) return { kind: "skip", reason: "not_connected" };
+  const oauthConnectedAt = loaded?.mode === "oauth" ? (loaded.connectedAt ?? null) : mb.oauth_connected_at;
 
   // Transaction-scoped, so it is safe behind the pooler. Serialises the domain-cap check.
   await c.query("select pg_advisory_xact_lock(hashtext($1))", [DOMAIN_CAP_LOCK]);
@@ -325,11 +346,6 @@ async function prepare(
     if (err instanceof MailboxNotConnected) return { kind: "skip", reason: "not_connected" };
     if (err instanceof SendingDisabled) return { kind: "abort", reason: "config" };
     throw err;
-  }
-  // Ruling: checked in every environment (senderFromEnv only throws this in production). The
-  // message stays queued, nothing is claimed.
-  if (mb.auth_mode === "oauth" && (!mb.has_token || mb.oauth_status !== "connected")) {
-    return { kind: "skip", reason: "not_connected" };
   }
 
   const now = deps.now();
@@ -399,8 +415,6 @@ async function prepare(
   if (!ctx) return fail("context_missing");
   // Phase 1 sends first touches only (design C2): follow-ups need Phase 2 reply detection.
   if (claimed.step_no > 0) return fail("step_unsupported_phase1");
-  // OAuth mailboxes are send-only (no gmail.compose): fail closed before any Gmail call.
-  if (mb.auth_mode === "oauth" && ctx.mode === "draft") return fail("draft_unsupported_oauth");
 
   if (ctx.campaign_status === "cancelled" || ctx.campaign_status === "completed") {
     return cancel(`campaign_status:${ctx.campaign_status}`);
@@ -411,6 +425,8 @@ async function prepare(
   // R23: attachments are Phase 2; never send a campaign without the files it promises.
   const att = await c.query("select 1 from attachments where campaign_id = $1 limit 1", [ctx.campaign_id]);
   if (att.rowCount) return fail("attachments_unsupported_phase1");
+  // OAuth mailboxes are send-only (no gmail.compose): fail closed before any Gmail call.
+  if (mb.auth_mode === "oauth" && ctx.mode === "draft") return fail("draft_unsupported_oauth");
 
   // Send-time suppression re-check (R14: the address and every parent domain).
   const cand = suppressionCandidates(ctx.email);
@@ -531,6 +547,7 @@ async function prepare(
       attempt: claimed.attempt,
       raw,
       sender,
+      oauthConnectedAt,
     },
   };
 }
@@ -700,11 +717,15 @@ async function record(
       result.requeued++;
       if (outcome.mailboxScoped) {
         // Only this mailbox's grant is broken: park it for reconnect and let the tick carry on.
-        await c.query(
-          "update mailboxes set oauth_status = 'needs_reconnect', oauth_error = $2 where id = $1 and auth_mode = 'oauth'",
-          [job.mailboxId, outcome.oauthError],
+        const parked = await c.query(
+          `update mailboxes set oauth_status = 'needs_reconnect', oauth_error = $2
+            where id = $1 and auth_mode = 'oauth' and oauth_connected_at is not distinct from $3`,
+          [job.mailboxId, outcome.oauthError, job.oauthConnectedAt],
         );
-        await auditWith(c, "mailbox.needs_reconnect", "mailbox", job.mailboxId, { oauth_error: outcome.oauthError });
+        // A reconnect since the grant was loaded is newer than this failure: leave it connected.
+        if (parked.rowCount) {
+          await auditWith(c, "mailbox.needs_reconnect", "mailbox", job.mailboxId, { oauth_error: outcome.oauthError });
+        }
         return undefined;
       }
       await auditWith(c, "engine.auth_error", "message", id, {
