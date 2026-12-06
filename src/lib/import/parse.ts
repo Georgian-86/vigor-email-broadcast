@@ -37,7 +37,16 @@ function parseCsv(buf: Buffer): string[][] {
 const MAX_UNCOMPRESSED_BYTES = 50 * 1024 * 1024;
 const MAX_COLUMNS = 200;
 
-/** Reject zip bombs: sum declared uncompressed sizes from the central directory before inflating. */
+const TOO_BIG = "File expands to more than 50 MB";
+
+/**
+ * Reject zip bombs before exceljs inflates anything (final review I3). Fails closed:
+ * 1. every entry must declare a finite, non-negative uncompressed size, and the declared total
+ *    must be within MAX_UNCOMPRESSED_BYTES;
+ * 2. declared sizes can lie, so every entry is then actually inflated (streamed, discarded)
+ *    against a running byte budget, stopping as soon as the budget is exceeded.
+ * exceljs reads the same bytes with the same library afterwards, so it inflates no more than this.
+ */
 async function assertSafeZip(buf: Buffer): Promise<void> {
   let zip: JSZip;
   try {
@@ -45,12 +54,60 @@ async function assertSafeZip(buf: Buffer): Promise<void> {
   } catch {
     throw new ImportError("unsupported_type", "Could not read the file. Save the file as .xlsx or .csv");
   }
-  let total = 0;
+  const entries: JSZip.JSZipObject[] = [];
+  let declared = 0;
   zip.forEach((_path, entry) => {
+    if (entry.dir) return; // folders (often synthesised by JSZip) carry no data exceljs reads
     // JSZip has no public API for the declared uncompressed size.
-    total += (entry as unknown as { _data?: { uncompressedSize?: number } })._data?.uncompressedSize ?? 0;
+    const size = (entry as unknown as { _data?: { uncompressedSize?: unknown } })._data?.uncompressedSize;
+    if (typeof size !== "number" || !Number.isFinite(size) || size < 0) {
+      throw new ImportError("too_large", "File has an entry without a valid size");
+    }
+    declared += size;
+    entries.push(entry);
   });
-  if (total > MAX_UNCOMPRESSED_BYTES) throw new ImportError("too_large", "File expands to more than 50 MB");
+  if (declared > MAX_UNCOMPRESSED_BYTES) throw new ImportError("too_large", TOO_BIG);
+
+  const budget = { left: MAX_UNCOMPRESSED_BYTES };
+  for (const entry of entries) await inflateWithinBudget(entry, budget);
+}
+
+// Runtime API of JSZipObject that its typings omit (jszip lib/zipObject.js).
+type InternalStream = {
+  on(event: "data", cb: (chunk: Uint8Array) => void): InternalStream;
+  on(event: "error", cb: (e: unknown) => void): InternalStream;
+  on(event: "end", cb: () => void): InternalStream;
+  pause(): InternalStream;
+  resume(): InternalStream;
+};
+
+function inflateWithinBudget(entry: JSZip.JSZipObject, budget: { left: number }): Promise<void> {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const finish = (err?: Error) => {
+      if (settled) return;
+      settled = true;
+      if (err) reject(err);
+      else resolve();
+    };
+    const stream = (entry as unknown as { internalStream(t: "uint8array"): InternalStream }).internalStream(
+      "uint8array",
+    );
+    stream
+      .on("data", (chunk: Uint8Array) => {
+        if (settled) return;
+        budget.left -= chunk.length;
+        if (budget.left < 0) {
+          stream.pause(); // stop inflating; the paused stream is dropped
+          finish(new ImportError("too_large", TOO_BIG));
+        }
+      })
+      .on("error", () =>
+        finish(new ImportError("unsupported_type", "Could not read the file. Save the file as .xlsx or .csv")),
+      )
+      .on("end", () => finish())
+      .resume();
+  });
 }
 
 async function parseXlsx(buf: Buffer): Promise<string[][]> {
