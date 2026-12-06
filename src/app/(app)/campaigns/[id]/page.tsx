@@ -49,10 +49,10 @@ export default async function CampaignPage({ params }: { params: Promise<{ id: s
           Only production delivers.
         </Callout>
       )}
-      {camp.mode === "draft" && done > 0 && (
-        <Callout tone="info" title="Drafts wait in your Gmail">
-          Send them from your Gmail Drafts folder. If a prospect unsubscribes before you send, delete their draft by
-          hand.
+      {camp.mode === "draft" && (
+        <Callout tone="warning" title="Drafts live in your Gmail, and stay there">
+          Send them from your Gmail Drafts folder. If a contact unsubscribes after their draft was created, the draft
+          is not removed: delete it by hand before you send, or they will be emailed after opting out.
         </Callout>
       )}
 

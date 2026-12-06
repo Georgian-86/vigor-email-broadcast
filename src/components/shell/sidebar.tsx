@@ -5,7 +5,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import * as RadixDialog from "@radix-ui/react-dialog";
-import { FileText, Inbox, LayoutGrid, Menu, Send, ShieldBan, Users, X, type LucideIcon } from "lucide-react";
+import { FileText, Inbox, LayoutGrid, LogOut, Menu, Send, ShieldBan, Users, X, type LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { overlayClasses } from "@/components/ui/dialog";
 import { ICON } from "@/components/ui/icon";
@@ -136,6 +136,13 @@ function SidebarBody({ user, quota, theme, onNavigate }: SidebarProps & { onNavi
             <span className="text-xs font-normal text-faint">{user.role === "admin" ? "Admin" : "Rep"}</span>
           </div>
           <ThemeToggle initial={theme} />
+          <form action="/auth/signout" method="post">
+            <Tooltip content="Sign out">
+              <Button type="submit" variant="ghost" size="icon-sm" aria-label="Sign out">
+                <LogOut {...ICON} />
+              </Button>
+            </Tooltip>
+          </form>
         </div>
       </div>
     </div>

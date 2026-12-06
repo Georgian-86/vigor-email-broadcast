@@ -1,0 +1,182 @@
+import { auditWith, audit } from "@/lib/audit";
+import { assertAdmin, type AuthUser } from "@/lib/auth/require";
+import { withService } from "@/lib/db/server";
+import type { MailboxStatus } from "@/lib/db/types";
+import {
+  GmailAuthError,
+  GmailConfigError,
+  GmailSendError,
+  NotAllowedMailbox,
+  SendingDisabled,
+  dryRunSender,
+  gmailSenderFor,
+  type Sender,
+} from "@/lib/gmail/client";
+import { MimeError, buildMime } from "@/lib/gmail/mime";
+import { MAILBOX_HARD_CAP } from "@/lib/engine/pacing";
+import { UnsubscribeConfigError, makeUnsubToken, unsubscribeSecret } from "@/lib/unsubscribe/token";
+import { AdminValidationError } from "./errors";
+
+export { AdminValidationError } from "./errors";
+
+type Env = Record<string, string | undefined>;
+
+export interface AddMailboxInput {
+  email: string;
+  ownerId: string;
+  status: MailboxStatus;
+  /** ISO date (YYYY-MM-DD); warming mailboxes default to today. */
+  warmupStartedOn?: string | null;
+  maxDaily: number;
+}
+
+const STATUSES: MailboxStatus[] = ["warming", "active", "paused"];
+const EMAIL = /^[^\s@<>,;:"]+@[^\s@<>,;:"]+\.[^\s@<>,;:"]+$/;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+function validDate(s: string): boolean {
+  const d = new Date(`${s}T00:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s;
+}
+
+/** Adds a mailbox the engine may send from. Admin only; audited without the address. */
+export async function addMailbox(
+  actor: AuthUser,
+  input: AddMailboxInput,
+  env: Env = process.env,
+): Promise<{ id: string }> {
+  assertAdmin(actor);
+  const errors: Record<string, string> = {};
+  const email = String(input.email ?? "").trim().toLowerCase();
+  const domain = (env.ALLOWED_DOMAIN ?? "").trim().toLowerCase();
+  if (!EMAIL.test(email)) errors.email = "Enter a full email address, like maya@yourdomain.com.";
+  else if (!domain) errors.email = "ALLOWED_DOMAIN is not configured, so no mailbox can be added.";
+  else if (!email.endsWith(`@${domain}`)) errors.email = `The mailbox must be on @${domain}.`;
+
+  const ownerId = String(input.ownerId ?? "");
+  if (!UUID.test(ownerId)) errors.ownerId = "Choose who owns this mailbox.";
+  if (!STATUSES.includes(input.status)) errors.status = "Choose warming, active or paused.";
+
+  const maxDaily = input.maxDaily;
+  if (!Number.isInteger(maxDaily) || maxDaily < 1 || maxDaily > MAILBOX_HARD_CAP)
+    errors.maxDaily = `Daily limit must be a whole number from 1 to ${MAILBOX_HARD_CAP}.`;
+
+  let warmup: string | null = input.warmupStartedOn ? String(input.warmupStartedOn) : null;
+  if (warmup && !(ISO_DATE.test(warmup) && validDate(warmup))) errors.warmupStartedOn = "Use a valid date.";
+  if (!warmup && input.status === "warming") warmup = new Date().toISOString().slice(0, 10);
+
+  if (Object.keys(errors).length) throw new AdminValidationError(errors);
+
+  return withService(async (c) => {
+    const owner = await c.query("select 1 from profiles where id = $1", [ownerId]);
+    if (!owner.rowCount) throw new AdminValidationError({ ownerId: "That person has not signed in yet." });
+    const { rows } = await c.query<{ id: string }>(
+      `insert into mailboxes (email, owner_id, status, warmup_started_on, max_daily)
+       values ($1, $2, $3, $4, $5) on conflict (email) do nothing returning id`,
+      [email, ownerId, input.status, warmup, maxDaily],
+    );
+    if (!rows[0]) throw new AdminValidationError({ email: "This mailbox is already added." });
+    await auditWith(
+      c,
+      "mailbox.added",
+      "mailbox",
+      rows[0].id,
+      { status: input.status, max_daily: maxDaily },
+      actor.id,
+    );
+    return { id: rows[0].id };
+  });
+}
+
+export interface TestMailboxDeps {
+  env?: Env;
+  /** Override for tests; defaults to the real Gmail sender (SENDING_ENABLED=true) or dry-run (R7). */
+  senderFor?: (email: string) => Sender;
+}
+
+export interface TestMailboxResult {
+  ok: boolean;
+  error?: string;
+  /** True when nothing reached Gmail because sending is off in this environment. */
+  dryRun?: boolean;
+}
+
+function readable(err: unknown): string {
+  if (err instanceof GmailConfigError)
+    return "Gmail credentials are not configured correctly. Check GOOGLE_SA_KEY_B64 in this environment.";
+  if (err instanceof GmailAuthError)
+    return `Google refused to let the app act as this mailbox (${err.oauthError}). Check domain-wide delegation for the Gmail scopes and that the mailbox exists and is active.`;
+  if (err instanceof NotAllowedMailbox) return "This mailbox is not on the allowed domain.";
+  if (err instanceof SendingDisabled) return "Sending is turned off in this environment.";
+  if (err instanceof UnsubscribeConfigError) return "UNSUBSCRIBE_SECRET is not configured in this environment.";
+  if (err instanceof MimeError) return `The test message could not be built: ${err.message}.`;
+  if (err instanceof GmailSendError)
+    return `Gmail rejected the test message${err.status ? ` (HTTP ${err.status})` : ""}. Check the mailbox is a real, active user.`;
+  return "The connection test failed. Check the server logs.";
+}
+
+/**
+ * Sends "Vigor Outreach connection test" to the mailbox owner only. Real Gmail only when
+ * SENDING_ENABLED === 'true' (R7); otherwise the dry-run sender. Never throws provider errors:
+ * returns a readable message instead.
+ */
+export async function testMailbox(
+  actor: AuthUser,
+  id: string,
+  deps: TestMailboxDeps = {},
+): Promise<TestMailboxResult> {
+  assertAdmin(actor);
+  const env = deps.env ?? process.env;
+  try {
+    const row = UUID.test(String(id))
+      ? (
+          await withService((c) =>
+            c.query<{ email: string; owner_email: string }>(
+              `select m.email, p.email as owner_email from mailboxes m
+                 join profiles p on p.id = m.owner_id where m.id = $1`,
+              [id],
+            ),
+          )
+        ).rows[0]
+      : undefined;
+    if (!row) return { ok: false, error: "That mailbox no longer exists." };
+
+    const need = (key: string) => {
+      const v = env[key]?.trim();
+      if (!v) throw new MimeError(`${key} is not set`);
+      return v;
+    };
+    const postalAddress = need("COMPANY_POSTAL_ADDRESS");
+    const base = need("APP_BASE_URL").replace(/\/+$/, "");
+    const domain = (env.ALLOWED_DOMAIN ?? "").trim().toLowerCase();
+    if (!domain) throw new MimeError("ALLOWED_DOMAIN is not set");
+
+    const live = env.SENDING_ENABLED === "true";
+    const sender = deps.senderFor
+      ? deps.senderFor(row.email)
+      : live
+        ? gmailSenderFor(row.email, new Set([row.email]), env)
+        : dryRunSender((e) => console.info(e));
+
+    const raw = await buildMime({
+      from: { name: "Vigor Outreach", email: row.email },
+      to: row.owner_email,
+      subject: "Vigor Outreach connection test",
+      text: "This is a connection test from Vigor Outreach. If you can read this, the mailbox is connected. No action is needed.",
+      unsubscribeUrl: `${base}/u/${makeUnsubToken(row.owner_email, unsubscribeSecret(env))}`,
+      unsubscribeMailto: `mailto:${row.email}?subject=unsubscribe`,
+      postalAddress,
+      messageId: `<test-${Date.now().toString(36)}@${domain}>`,
+    });
+    await sender.send(raw);
+    await audit("mailbox.tested", "mailbox", id, { ok: true, dry_run: sender.dryRun }, actor.id);
+    return { ok: true, dryRun: sender.dryRun };
+  } catch (err) {
+    console.error("mailbox test failed", err instanceof Error ? err.name : "unknown");
+    await audit("mailbox.tested", "mailbox", id, { ok: false, error: err instanceof Error ? err.name : "unknown" }, actor.id).catch(
+      () => undefined,
+    );
+    return { ok: false, error: readable(err) };
+  }
+}

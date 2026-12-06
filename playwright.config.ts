@@ -4,6 +4,8 @@ import { defineConfig } from "@playwright/test";
 // and sending disabled. The bypass user lives in DATABASE_URL (default: local vigor_dev).
 export default defineConfig({
   testDir: "e2e",
+  // Specs share one dev database and the one dev-bypass user (sidebar quota sums that user's mailboxes).
+  workers: 1,
   snapshotPathTemplate: "e2e/__screenshots__/{arg}{ext}",
   use: {
     baseURL: "http://localhost:3000",
@@ -23,6 +25,8 @@ export default defineConfig({
       AUTH_DEV_USER_EMAIL: process.env.AUTH_DEV_USER_EMAIL ?? "maya.chen@vigorlaunchpad.example",
       AUTH_DEV_USER_ROLE: process.env.AUTH_DEV_USER_ROLE ?? "admin",
       SENDING_ENABLED: "false",
+      // Mailbox onboarding only accepts addresses on this domain.
+      ALLOWED_DOMAIN: "vigorlaunchpad.example",
       // Import preview skips real DNS so screenshots are deterministic.
       IMPORT_SKIP_MX: "true",
       // Test-only secret; e2e/unsubscribe.spec.ts signs tokens with the same value.
