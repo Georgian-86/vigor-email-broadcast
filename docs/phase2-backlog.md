@@ -49,3 +49,8 @@ Minor findings that Phase 1 reviewers raised and deliberately deferred. Items fi
 - Task 12 review: CHANGES REQUESTED. Important: #1 suppression email normalisation (ZWSP etc.) inconsistent with normalizeEmail; #2 testMailbox allowlist bypasses ALLOWED_DOMAIN; #3 bulk upload row-by-row inserts. Fix round 1 dispatched (resume implementer) incl. minors 4,6,8. Deferred minors: test-send throttle (5), removal reason required for unsubscribe/complaint rows (7, PRD R4), active/backdated onboarding confirm (9), action-level 403 test (10); ⚠️ real signOut cookie clearing + live Gmail test -> Task 13 manual checks.
 - OAuth Gmail: a non-auth 4xx from Gmail currently aborts the whole tick; consider mailbox-scoped handling.
 - OAuth Gmail: admin action to change a mailbox's auth mode. Only Add mailbox sets `auth_mode` today; changing it means disconnect, then delete and re-add the mailbox or a manual SQL update (runbook section 11).
+
+## From Task 8 review (Draft mode for OAuth)
+- Docs: a mailbox connected before gmail.compose keeps sending only until its first draft-mode message parks it as needs_reconnect; after that all its sending waits for Reconnect. Fix wording in runbook §11 and the plan amendment.
+- Overview card: show a specific line for `oauth_error = 'insufficient_scope'` ("Reconnect and tick both permissions").
+- tests/gmail/oauth-callback.int.test.ts scope_missing cases: also assert no row in private.mailbox_oauth_tokens.
