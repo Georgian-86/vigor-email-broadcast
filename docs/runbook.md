@@ -312,11 +312,11 @@ select status, count(*) from messages
 where created_at > now() - interval '2 days' group by status order by status;
 
 select created_at, type, payload from events
-where type in ('engine.auth_error','engine.config_error','engine.record_failed','mailbox.config_error','message.unknown')
+where type in ('engine.auth_error','engine.config_error','engine.record_failed','mailbox.config_error','mailbox.engine_error','message.unknown')
   and created_at > now() - interval '2 days'
 order by created_at desc limit 20;
 ```
-Anything under `unknown`, `failed`, or those event types needs attention. The campaign page also flags failed/unknown messages.
+Anything under `unknown`, `failed`, or those event types needs attention. `mailbox.engine_error` means one mailbox's turn hit an unexpected error (payload: `stage` and error name only); the tick carried on with the other mailboxes. If it repeats every minute for the same mailbox, pause that mailbox and check Vercel logs for `engine.mailbox_error`. The campaign page also flags failed/unknown messages.
 
 ### `unknown` messages: never auto-retried
 A message becomes `unknown` when the engine cannot be sure whether Gmail accepted it (crash, timeout, a 5xx, a failed record step; or a message stuck in `sending` for over 10 minutes). Sending it again could email the same prospect twice, so the engine never retries it. It still counts toward the daily caps. You decide by hand:

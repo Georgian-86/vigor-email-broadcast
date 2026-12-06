@@ -61,6 +61,8 @@ export interface TickResult {
   unknown: number;
   requeued: number;
   staleMarkedUnknown: number;
+  /** Mailboxes whose turn threw unexpectedly (recorded as mailbox.engine_error; the tick went on). */
+  errored: number;
   skipped: Record<SkipReason, number>;
   aborted?: AbortReason;
 }
@@ -133,6 +135,7 @@ function emptyResult(): TickResult {
     unknown: 0,
     requeued: 0,
     staleMarkedUnknown: 0,
+    errored: 0,
     skipped: { paused: 0, locked: 0, not_allowed: 0, cap: 0, domain_cap: 0, gap: 0, empty: 0, deadline: 0 },
   };
 }
@@ -231,24 +234,48 @@ export async function runTick(deps: TickDeps): Promise<TickResult> {
       result.skipped.deadline++;
       continue;
     }
-    const phase1 = await withService((c) => prepare(c, mb.id, deps, cfg, result));
-    if (phase1.kind === "skip") {
-      result.skipped[phase1.reason]++;
-      continue;
-    }
-    if (phase1.kind === "abort") {
-      result.aborted = phase1.reason;
-      break;
-    }
-    if (phase1.kind === "done") continue;
+    // Minor 2: one mailbox's unexpected error must not stall the others. A throw in T1 rolls its
+    // transaction back (the claim included, before any Gmail call); a throw after the Gmail call
+    // leaves the row `sending`, which the sweeper turns into `unknown`. Neither is retried here.
+    let stage: "prepare" | "deliver" = "prepare";
+    try {
+      const phase1 = await withService((c) => prepare(c, mb.id, deps, cfg, result));
+      if (phase1.kind === "skip") {
+        result.skipped[phase1.reason]++;
+        continue;
+      }
+      if (phase1.kind === "abort") {
+        result.aborted = phase1.reason;
+        break;
+      }
+      if (phase1.kind === "done") continue;
 
-    const aborted = await deliver(phase1.job, deps, cfg, result);
-    if (aborted) {
-      result.aborted = aborted;
-      break;
+      stage = "deliver";
+      const aborted = await deliver(phase1.job, deps, cfg, result);
+      if (aborted) {
+        result.aborted = aborted;
+        break;
+      }
+    } catch (err) {
+      result.errored++;
+      await recordMailboxError(mb.id, stage, err);
     }
   }
   return result;
+}
+
+/** Fresh transaction; error name only (messages can embed addresses or row values). */
+async function recordMailboxError(mailboxId: string, stage: "prepare" | "deliver", err: unknown): Promise<void> {
+  const error = err instanceof Error ? err.name : "error";
+  console.error("engine.mailbox_error", { mailbox_id: mailboxId, stage, error });
+  try {
+    await withService((c) => auditWith(c, "mailbox.engine_error", "mailbox", mailboxId, { stage, error }));
+  } catch (auditErr) {
+    console.error("engine.mailbox_error_audit_failed", {
+      mailbox_id: mailboxId,
+      error: auditErr instanceof Error ? auditErr.name : "error",
+    });
+  }
 }
 
 /**

@@ -838,3 +838,61 @@ describe("fix round 1", () => {
     expect(r.aborted).toBeUndefined();
   });
 });
+
+describe("final review: one mailbox cannot stall the engine (Minor 2)", () => {
+  it("an unexpected throw after claim rolls that mailbox back, records mailbox.engine_error and continues", async () => {
+    const mb2 = await createMailbox(ownerId, { email: "rita2@vigor.test" });
+    const a = await seed();
+    const b = await seed({ mailbox: mb2 });
+    const f = fakeSender();
+    let calls = 0;
+    // rng runs inside T1 after the claim (gap reservation): poison whichever mailbox goes first.
+    const rng = () => {
+      if (calls++ === 0) throw new TypeError("boom for lead@acme.example");
+      return 0.5;
+    };
+    const err = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    let r;
+    try {
+      r = await runTick(deps(f.senderFor, { rng }));
+    } finally {
+      err.mockRestore();
+    }
+    expect(r).toMatchObject({ sent: 1, errored: 1 });
+    expect(r.aborted).toBeUndefined();
+    expect(f.calls).toHaveLength(1);
+    const statuses = [(await msg(a.messageId)).status, (await msg(b.messageId)).status].sort();
+    expect(statuses).toEqual(["queued", "sent"]); // the poisoned claim was rolled back, never sent
+    const ev = await events("mailbox.engine_error");
+    expect(ev).toHaveLength(1);
+    expect([mailboxId, mb2]).toContain(ev[0].entity_id);
+    expect(ev[0].payload).toEqual({ stage: "prepare", error: "TypeError" }); // name only, no PII
+    expect(JSON.stringify(err.mock.calls)).not.toContain("acme.example");
+  });
+
+  it("a throw after the Gmail call leaves the message sending (at-most-once) and continues", async () => {
+    const mb2 = await createMailbox(ownerId, { email: "rita2@vigor.test" });
+    const a = await seed();
+    const b = await seed({ mailbox: mb2 });
+    const f = fakeSender();
+    let nowCalls = 0;
+    // now() is called once in T1 and once after the Gmail call: poison the first post-Gmail call.
+    const now = () => {
+      if (++nowCalls === 2) throw new RangeError("clock");
+      return new Date();
+    };
+    const err = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    let r;
+    try {
+      r = await runTick(deps(f.senderFor, { now }));
+    } finally {
+      err.mockRestore();
+    }
+    expect(f.calls).toHaveLength(2);
+    expect(r).toMatchObject({ sent: 1, errored: 1 });
+    const statuses = [(await msg(a.messageId)).status, (await msg(b.messageId)).status].sort();
+    expect(statuses).toEqual(["sending", "sent"]); // never requeued: the sweeper makes it unknown
+    const ev = await events("mailbox.engine_error");
+    expect(ev.map((e) => e.payload)).toEqual([{ stage: "deliver", error: "RangeError" }]);
+  });
+});
