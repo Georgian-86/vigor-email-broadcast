@@ -1,0 +1,116 @@
+import MailComposer from "nodemailer/lib/mail-composer";
+
+export type OutgoingMail = {
+  from: { name: string; email: string };
+  to: string;
+  subject: string;
+  text: string;
+  html?: string;
+  unsubscribeUrl: string;
+  unsubscribeMailto: string;
+  /** Company postal address; rendered in the compliance footer (CAN-SPAM). */
+  postalAddress: string;
+  inReplyTo?: string;
+  references?: string;
+  messageId: string;
+  attachments?: { filename: string; contentType: string; content: Buffer }[];
+};
+
+export class MimeError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "MimeError";
+  }
+}
+
+const hasLineBreak = (s: string) => /[\r\n]/.test(s);
+
+function assertNoLineBreak(field: string, value: string | undefined): void {
+  if (value !== undefined && hasLineBreak(value)) {
+    throw new MimeError(`${field} must not contain CR or LF`);
+  }
+}
+
+function assertHttps(url: string): void {
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    throw new MimeError("unsubscribeUrl must be a valid https URL");
+  }
+  if (u.protocol !== "https:" || /[\s<>]/.test(url)) {
+    throw new MimeError("unsubscribeUrl must be a valid https URL");
+  }
+}
+
+const escapeHtml = (s: string) =>
+  s
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+
+const normaliseMessageId = (id: string) => `<${id.trim().replace(/^<+|>+$/g, "")}>`;
+
+/**
+ * Builds the RFC 5322 message and returns it base64url-encoded (Gmail `raw`).
+ * Owns the compliance footer (opt-out line + postal address) so no caller can omit it.
+ */
+export async function buildMime(m: OutgoingMail): Promise<string> {
+  for (const [field, value] of [
+    ["to", m.to],
+    ["subject", m.subject],
+    ["from name", m.from.name],
+    ["from email", m.from.email],
+    ["messageId", m.messageId],
+    ["inReplyTo", m.inReplyTo],
+    ["references", m.references],
+    ["unsubscribeUrl", m.unsubscribeUrl],
+    ["unsubscribeMailto", m.unsubscribeMailto],
+  ] as const) {
+    assertNoLineBreak(field, value);
+  }
+  if (!m.text || !m.text.trim()) throw new MimeError("text must not be empty");
+  if (!m.postalAddress || !m.postalAddress.trim()) {
+    throw new MimeError("postalAddress must not be empty");
+  }
+  assertHttps(m.unsubscribeUrl);
+  if (!/^mailto:[^\s<>,]+$/i.test(m.unsubscribeMailto)) {
+    throw new MimeError("unsubscribeMailto must be a mailto: URI");
+  }
+
+  const address = m.postalAddress.trim();
+  const optOut = `If you'd rather not hear from me, unsubscribe here: ${m.unsubscribeUrl}`;
+  const text = `${m.text.replace(/\s+$/, "")}\n\n${optOut}\n${address}\n`;
+  const html =
+    m.html === undefined
+      ? undefined
+      : `${m.html}\n<p>If you'd rather not hear from me, ` +
+        `<a href="${escapeHtml(m.unsubscribeUrl)}">unsubscribe here</a>.</p>\n` +
+        `<p>${escapeHtml(address).replace(/\r?\n/g, "<br>")}</p>\n`;
+
+  const composer = new MailComposer({
+    from: { name: m.from.name, address: m.from.email },
+    to: m.to,
+    subject: m.subject,
+    text,
+    ...(html !== undefined ? { html } : {}),
+    messageId: normaliseMessageId(m.messageId),
+    ...(m.inReplyTo ? { inReplyTo: m.inReplyTo } : {}),
+    ...(m.references ? { references: m.references } : {}),
+    headers: {
+      // prepared: keep mailto-first ordering verbatim, no re-encoding.
+      "List-Unsubscribe": { prepared: true, value: `<${m.unsubscribeMailto}>, <${m.unsubscribeUrl}>` },
+      "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+    },
+    attachments: m.attachments?.map((a) => ({
+      filename: a.filename,
+      contentType: a.contentType,
+      content: a.content,
+    })),
+  });
+
+  const buf = await composer.compile().build();
+  return buf.toString("base64url");
+}

@@ -1,0 +1,164 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+
+const send = vi.fn();
+const draftsCreate = vi.fn();
+const JWT = vi.fn();
+const gmailFactory = vi.fn(() => ({
+  users: { messages: { send }, drafts: { create: draftsCreate } },
+}));
+
+vi.mock("googleapis", () => ({
+  google: {
+    auth: { JWT: function (this: unknown, ...a: unknown[]) { JWT(...a); } },
+    gmail: (...a: unknown[]) => gmailFactory(...(a as [])),
+  },
+}));
+
+import {
+  gmailSenderFor,
+  dryRunSender,
+  senderFromEnv,
+  NotAllowedMailbox,
+  GmailSendError,
+} from "@/lib/gmail/client";
+
+const KEY = { client_email: "sa@proj.iam.gserviceaccount.com", private_key: "-----BEGIN PRIVATE KEY-----\nXX\n-----END PRIVATE KEY-----\n" };
+const KEY_B64 = Buffer.from(JSON.stringify(KEY)).toString("base64");
+const allowed = new Set(["a@vigor.com"]);
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  process.env.GOOGLE_SA_KEY_B64 = KEY_B64;
+});
+afterEach(() => {
+  delete process.env.GOOGLE_SA_KEY_B64;
+  delete process.env.SENDING_ENABLED;
+});
+
+describe("gmailSenderFor", () => {
+  it("throws NotAllowedMailbox before decoding credentials or touching the network", () => {
+    process.env.GOOGLE_SA_KEY_B64 = "%%%not-base64-json%%%";
+    expect(() => gmailSenderFor("x@evil.com", allowed)).toThrow(NotAllowedMailbox);
+    expect(JWT).not.toHaveBeenCalled();
+    expect(gmailFactory).not.toHaveBeenCalled();
+  });
+
+  it("lowercases the email before checking allowed, and impersonates it", async () => {
+    send.mockResolvedValue({ data: { id: "m1", threadId: "t1" } });
+    const s = gmailSenderFor("A@Vigor.COM", allowed);
+    await s.send("RAW");
+    expect(JWT).toHaveBeenCalledWith({
+      email: KEY.client_email,
+      key: KEY.private_key,
+      scopes: [
+        "https://www.googleapis.com/auth/gmail.compose",
+        "https://www.googleapis.com/auth/gmail.readonly",
+      ],
+      subject: "a@vigor.com",
+    });
+  });
+
+  it("does not decode the key at construction time", () => {
+    process.env.GOOGLE_SA_KEY_B64 = "";
+    expect(() => gmailSenderFor("a@vigor.com", allowed)).not.toThrow();
+  });
+
+  it("send calls users.messages.send with raw + threadId and retry disabled", async () => {
+    send.mockResolvedValue({ data: { id: "m1", threadId: "t1" } });
+    const out = await gmailSenderFor("a@vigor.com", allowed).send("RAW", "thr");
+    expect(send).toHaveBeenCalledTimes(1);
+    const [params, opts] = send.mock.calls[0];
+    expect(params).toEqual({ userId: "me", requestBody: { raw: "RAW", threadId: "thr" } });
+    expect(opts).toMatchObject({ retry: false });
+    expect(out).toEqual({ id: "m1", threadId: "t1" });
+  });
+
+  it("omits threadId when undefined", async () => {
+    send.mockResolvedValue({ data: { id: "m1", threadId: "t1" } });
+    await gmailSenderFor("a@vigor.com", allowed).send("RAW");
+    const [params] = send.mock.calls[0];
+    expect(params.requestBody).toEqual({ raw: "RAW" });
+    expect("threadId" in params.requestBody).toBe(false);
+  });
+
+  it("createDraft returns ids and omits undefined threadId", async () => {
+    draftsCreate.mockResolvedValue({ data: { id: "d1", message: { id: "m9", threadId: "t9" } } });
+    const out = await gmailSenderFor("a@vigor.com", allowed).createDraft("RAW");
+    expect(draftsCreate.mock.calls[0][0]).toEqual({
+      userId: "me",
+      requestBody: { message: { raw: "RAW" } },
+    });
+    expect(out).toEqual({ id: "d1", messageId: "m9", threadId: "t9" });
+    await gmailSenderFor("a@vigor.com", allowed).createDraft("RAW", "thr");
+    expect(draftsCreate.mock.calls[1][0].requestBody).toEqual({ message: { raw: "RAW", threadId: "thr" } });
+  });
+
+  it("wraps send failures in GmailSendError preserving status, without retrying", async () => {
+    const err = Object.assign(new Error("Rate Limit Exceeded"), { code: 429, status: 429 });
+    send.mockRejectedValue(err);
+    const p = gmailSenderFor("a@vigor.com", allowed).send("RAW");
+    await expect(p).rejects.toBeInstanceOf(GmailSendError);
+    await expect(
+      gmailSenderFor("a@vigor.com", allowed).send("RAW"),
+    ).rejects.toMatchObject({ status: 429, message: "Rate Limit Exceeded", cause: err });
+    expect(send).toHaveBeenCalledTimes(2); // one call per send, no internal retry
+  });
+
+  it("reads the status from numeric err.code when err.status is absent", async () => {
+    send.mockRejectedValue(Object.assign(new Error("nope"), { code: 403 }));
+    await expect(gmailSenderFor("a@vigor.com", allowed).send("R")).rejects.toMatchObject({ status: 403 });
+  });
+
+  it("leaves status undefined for network errors (code is a string)", async () => {
+    send.mockRejectedValue(Object.assign(new Error("reset"), { code: "ECONNRESET" }));
+    await expect(gmailSenderFor("a@vigor.com", allowed).send("R")).rejects.toMatchObject({ status: undefined });
+  });
+});
+
+describe("dryRunSender", () => {
+  it("logs kind/bytes/threadId only, never body or recipients, and returns dry_ ids", async () => {
+    const log = vi.fn();
+    const s = dryRunSender(log);
+    const raw = Buffer.from("To: secret@example.com\r\n\r\nhello").toString("base64url");
+    const a = await s.send(raw, "thr");
+    const b = await s.createDraft(raw);
+    expect(a.id).toMatch(/^dry_/);
+    expect(a.threadId).toBe("thr");
+    expect(b.id).toMatch(/^dry_/);
+    expect(b.messageId).toMatch(/^dry_/);
+    expect(b.threadId).toMatch(/^dry_/);
+    expect(log).toHaveBeenNthCalledWith(1, { kind: "send", bytes: Buffer.from(raw, "base64url").length, threadId: "thr" });
+    expect(log).toHaveBeenNthCalledWith(2, { kind: "draft", bytes: Buffer.from(raw, "base64url").length, threadId: undefined });
+    const logged = JSON.stringify(log.mock.calls);
+    expect(logged).not.toContain("secret@example.com");
+    expect(logged).not.toContain(raw);
+  });
+});
+
+describe("senderFromEnv", () => {
+  it("is a dry-run sender unless SENDING_ENABLED === 'true'", async () => {
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
+    for (const v of [undefined, "false", "TRUE", "1", ""]) {
+      if (v === undefined) delete process.env.SENDING_ENABLED;
+      else process.env.SENDING_ENABLED = v;
+      const out = await senderFromEnv("a@vigor.com", allowed).send("UkFX");
+      expect(out.id).toMatch(/^dry_/);
+    }
+    expect(send).not.toHaveBeenCalled();
+    expect(info).toHaveBeenCalled();
+    info.mockRestore();
+  });
+
+  it("is the Gmail sender when SENDING_ENABLED === 'true'", async () => {
+    process.env.SENDING_ENABLED = "true";
+    send.mockResolvedValue({ data: { id: "m1", threadId: "t1" } });
+    const out = await senderFromEnv("a@vigor.com", allowed).send("RAW");
+    expect(out).toEqual({ id: "m1", threadId: "t1" });
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it("still enforces the allowlist when sending is enabled", () => {
+    process.env.SENDING_ENABLED = "true";
+    expect(() => senderFromEnv("x@evil.com", allowed)).toThrow(NotAllowedMailbox);
+  });
+});
