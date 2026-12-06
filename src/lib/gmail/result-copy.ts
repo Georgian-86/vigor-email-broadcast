@@ -53,8 +53,8 @@ export function gmailNotice(value: unknown, mailbox?: string | null): GmailNotic
     case "scope_missing":
       return {
         tone: "danger",
-        title: "Permission to send was not ticked",
-        body: "Connect again and tick \"Send email on your behalf\" on Google's screen.",
+        title: "A Gmail permission was not ticked",
+        body: "Connect again and tick both \"Send email on your behalf\" and \"Manage drafts and send emails\" on Google's screen.",
       };
     case "no_refresh_token":
       return {

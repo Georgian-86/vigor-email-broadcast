@@ -136,13 +136,11 @@ describe("campaign drafts", () => {
     });
   });
 
-  it("setCampaignMode draft on an oauth mailbox is a validation error; send still works", async () => {
+  it("setCampaignMode accepts draft and send on an oauth mailbox", async () => {
     await q("update mailboxes set auth_mode = 'oauth' where id = $1", [mailbox]);
     const id = await createDraftCampaign(rep, { name: "x", mailboxId: mailbox });
-    await expect(setCampaignMode(rep, id, "draft")).rejects.toMatchObject({
-      code: "draft_unsupported_oauth",
-      message: expect.stringContaining("Draft mode needs domain-wide delegation; this mailbox is connected with send-only access."),
-    });
+    await setCampaignMode(rep, id, "draft");
+    expect((await q<{ mode: string }>("select mode from campaigns where id = $1", [id]))[0].mode).toBe("draft");
     await setCampaignMode(rep, id, "send");
     expect((await q<{ mode: string }>("select mode from campaigns where id = $1", [id]))[0].mode).toBe("send");
   });

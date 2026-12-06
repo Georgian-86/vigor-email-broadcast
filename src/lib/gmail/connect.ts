@@ -2,14 +2,13 @@ import { timingSafeEqual } from "node:crypto";
 import type { AuthUser } from "@/lib/auth/require";
 import { withService } from "@/lib/db/server";
 import { GmailAuthError, GmailConfigError } from "./client";
-import { exchangeCode, verifyGoogleIdToken, type CodeExchange, type IdClaims } from "./oauth";
+import { COMPOSE_SCOPE, SEND_SCOPE, exchangeCode, verifyGoogleIdToken, type CodeExchange, type IdClaims } from "./oauth";
 import { saveConnection } from "./oauth-store";
 
 type Env = Record<string, string | undefined>;
 
 export const COOKIE_NAME = "__Host-gmail_oauth";
 export const COOKIE_MAX_AGE_S = 600;
-const SEND_SCOPE = "https://www.googleapis.com/auth/gmail.send";
 
 export type ConnectError =
   | "state"
@@ -126,7 +125,8 @@ export async function completeConnect(
   });
   if (!mailbox) return "no_mailbox";
 
-  if (!tokens.scopes.includes(SEND_SCOPE)) return "scope_missing";
+  // Granular consent lets the user untick either Gmail permission: both are required.
+  if (!tokens.scopes.includes(SEND_SCOPE) || !tokens.scopes.includes(COMPOSE_SCOPE)) return "scope_missing";
   if (!tokens.refreshToken) return "no_refresh_token";
   const refreshToken = tokens.refreshToken;
 

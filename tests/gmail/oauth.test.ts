@@ -4,6 +4,7 @@ import { buildAuthUrl, exchangeCode, pkcePair, refreshAccessToken, revokeToken }
 
 const env = { GOOGLE_OAUTH_CLIENT_ID: "cid", GOOGLE_OAUTH_CLIENT_SECRET: "csecret" };
 const SEND = "https://www.googleapis.com/auth/gmail.send";
+const COMPOSE = "https://www.googleapis.com/auth/gmail.compose";
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
@@ -117,7 +118,8 @@ describe("buildAuthUrl", () => {
     expect(p.get("state")).toBe("ST");
     expect(p.get("login_hint")).toBe("maya@vigor.test");
     expect(p.get("hd")).toBe("vigor.test");
-    expect(p.get("scope")).toBe(`openid email ${SEND}`);
+    expect(p.get("scope")).toBe(`openid email ${SEND} ${COMPOSE}`);
+    expect(p.get("scope")).toBe("openid email https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/gmail.compose");
     expect(p.get("redirect_uri")).toBe("https://vigor-outreach.example/api/gmail/callback");
     expect(p.get("include_granted_scopes")).toBeNull();
   });

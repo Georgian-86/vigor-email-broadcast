@@ -104,7 +104,7 @@ export default async function NewCampaignPage({
       />
     );
   } else if (current === "mode") {
-    body = <ModeStep campaignId={camp.id} mode={camp.mode} sendOnly={camp.mailbox.auth_mode === "oauth"} />;
+    body = <ModeStep campaignId={camp.id} mode={camp.mode} />;
   } else if (current === "schedule") {
     const fresh = camp.start_at === null;
     const start = camp.start_at ?? new Date();

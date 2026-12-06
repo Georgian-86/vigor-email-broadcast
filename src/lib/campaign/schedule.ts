@@ -21,8 +21,7 @@ export type CampaignErrorCode =
   | "invalid_window"
   | "template_invalid"
   | "template_not_owned"
-  | "attachments_unsupported"
-  | "draft_unsupported_oauth";
+  | "attachments_unsupported";
 
 /** Says what happened and what to do (design §5). */
 const COPY: Record<CampaignErrorCode, string> = {
@@ -39,7 +38,6 @@ const COPY: Record<CampaignErrorCode, string> = {
   template_invalid: "The template cannot be sent as it is. Open it in Templates and fix the problems shown there.",
   template_not_owned: "A campaign can only use its owner's templates. Pick one of theirs, or duplicate this one into their account.",
   attachments_unsupported: "Attachments are not supported yet. Remove them, then schedule again.",
-  draft_unsupported_oauth: "Draft mode needs domain-wide delegation; this mailbox is connected with send-only access.",
 };
 
 export class CampaignError extends Error {
@@ -108,7 +106,6 @@ type CampaignRow = WindowConfig & {
   owner_id: string;
   mailbox_id: string;
   status: string;
-  mode: string;
   start_at: Date | null;
 };
 
@@ -116,7 +113,7 @@ async function lockCampaign(c: PoolClient, campaignId: string): Promise<Campaign
   // RLS: a rep only sees their own campaigns; admins see all. Invisible = not found.
   const { rows } = await c.query<CampaignRow>(
     `select id, owner_id, mailbox_id, status, timezone, window_start::text as window_start,
-            window_end::text as window_end, send_days, start_at, mode
+            window_end::text as window_end, send_days, start_at
        from campaigns where id = $1 for update`,
     [campaignId],
   );
@@ -152,13 +149,8 @@ export async function scheduleCampaign(
     await c.query("update campaigns set status = 'scheduled' where id = $1", [camp.id]);
 
     // Admins pass RLS on any mailbox; a campaign still only sends from its owner's mailbox.
-    const mb = await c.query<{ owner_id: string; auth_mode: string }>(
-      "select owner_id, auth_mode from mailboxes where id = $1",
-      [camp.mailbox_id],
-    );
+    const mb = await c.query<{ owner_id: string }>("select owner_id from mailboxes where id = $1", [camp.mailbox_id]);
     if (mb.rows[0]?.owner_id !== camp.owner_id) throw new CampaignError("mailbox_not_owned");
-    // Ruling 3: OAuth mailboxes are send-only. campaigns.mode defaults to 'draft', so re-check here.
-    if (camp.mode === "draft" && mb.rows[0]?.auth_mode === "oauth") throw new CampaignError("draft_unsupported_oauth");
 
     const attachments = await c.query("select 1 from attachments where campaign_id = $1 limit 1", [camp.id]);
     if (attachments.rowCount) throw new CampaignError("attachments_unsupported");

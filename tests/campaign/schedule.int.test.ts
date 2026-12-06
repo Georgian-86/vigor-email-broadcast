@@ -138,13 +138,13 @@ beforeEach(async () => {
 });
 
 describe("scheduleCampaign", () => {
-  it("refuses mode draft on an oauth mailbox (mode step bypassed) and leaves the campaign a draft", async () => {
+  it("schedules a draft-mode campaign on an oauth mailbox", async () => {
     await q("update mailboxes set auth_mode = 'oauth' where id = $1", [mailbox]);
     const c = await draft();
     await q("update campaigns set mode = 'draft' where id = $1", [c.id]);
-    await expect(scheduleCampaign(c.id, rep)).rejects.toMatchObject({ code: "draft_unsupported_oauth" });
-    expect(await status(c.id)).toBe("draft");
-    expect(await messages(c.id)).toEqual([]);
+    await scheduleCampaign(c.id, rep);
+    expect(await status(c.id)).toBe("scheduled");
+    expect(await messages(c.id)).toHaveLength(c.emails.length);
   });
 
   it("a campaign created on an oauth mailbox defaults to mode send; dwd stays draft", async () => {

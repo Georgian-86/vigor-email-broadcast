@@ -27,8 +27,9 @@ export async function loadAuths(
     oauth_status: "connected" | "needs_reconnect" | null;
     oauth_connected_at: Date | null;
     refresh_token_enc: string | null;
+    scopes: string[] | null;
   }>(
-    `select m.id, m.email, m.auth_mode, m.oauth_status, m.oauth_connected_at, t.refresh_token_enc
+    `select m.id, m.email, m.auth_mode, m.oauth_status, m.oauth_connected_at, t.refresh_token_enc, t.scopes
        from mailboxes m
        left join private.mailbox_oauth_tokens t on t.mailbox_id = m.id
        ${where}`,
@@ -45,6 +46,7 @@ export async function loadAuths(
             status: r.oauth_status,
             refreshTokenEnc: r.refresh_token_enc,
             connectedAt: r.oauth_connected_at,
+            scopes: r.scopes,
           }
         : { mode: "dwd" },
     );

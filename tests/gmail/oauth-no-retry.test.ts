@@ -21,7 +21,7 @@ afterEach(() => {
 });
 
 // Stub gaxios' fetch implementation (the HTTP layer under googleapis) and count Gmail requests.
-async function run(respond: () => Promise<Response>) {
+async function run(respond: () => Promise<Response>, op: "send" | "createDraft" = "send") {
   let hits = 0;
   // The real client is built inside oauthSenderFor; global options apply to it.
   google.options({ retry: true, retryConfig: { retry: 3, httpMethodsToRetry: ["POST"], retryDelay: 1 },
@@ -32,7 +32,7 @@ async function run(respond: () => Promise<Response>) {
     }) as unknown as typeof fetch,
   } as never);
   const fetchImpl = (async () =>
-    new Response(JSON.stringify({ access_token: "AT", expires_in: 3600, scope: "https://www.googleapis.com/auth/gmail.send", token_type: "Bearer" }), {
+    new Response(JSON.stringify({ access_token: "AT", expires_in: 3600, scope: "openid email https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/gmail.compose", token_type: "Bearer" }), {
       status: 200,
       headers: { "content-type": "application/json" },
     })) as unknown as typeof fetch;
@@ -44,11 +44,12 @@ async function run(respond: () => Promise<Response>) {
       status: "connected",
       mailboxId: MAILBOX_ID,
       refreshTokenEnc: encryptToken("RT", tokenAad(MAILBOX_ID, EMAIL), ENV),
+      scopes: ["openid", "email", "https://www.googleapis.com/auth/gmail.send", "https://www.googleapis.com/auth/gmail.compose"],
     } as never,
     ENV,
     fetchImpl,
   );
-  const err = await sender.send("eA", undefined).then(
+  const err = await (op === "send" ? sender.send("eA", undefined) : sender.createDraft("eA", undefined)).then(
     () => undefined,
     (e) => e,
   );
@@ -71,6 +72,25 @@ describe("oauthSenderFor with the real googleapis/gaxios stack", () => {
     const { hits, err } = await run(async () => {
       throw new TypeError("fetch failed");
     });
+    expect(hits).toBe(1);
+    expect(err).toBeInstanceOf(GmailSendError);
+  });
+  it("drafts.create makes exactly one request on a 503", async () => {
+    const { hits, err } = await run(
+      async () =>
+        new Response(JSON.stringify({ error: { code: 503, message: "x" } }), {
+          status: 503,
+          headers: { "content-type": "application/json" },
+        }),
+      "createDraft",
+    );
+    expect(hits).toBe(1);
+    expect(err).toBeInstanceOf(GmailSendError);
+  });
+  it("drafts.create makes exactly one request on a dropped connection", async () => {
+    const { hits, err } = await run(async () => {
+      throw new TypeError("fetch failed");
+    }, "createDraft");
     expect(hits).toBe(1);
     expect(err).toBeInstanceOf(GmailSendError);
   });

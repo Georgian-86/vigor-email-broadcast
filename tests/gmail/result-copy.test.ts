@@ -22,6 +22,7 @@ describe("gmailNotice", () => {
     expect(gmailNotice("email_mismatch")?.body).toContain("same account you use here");
     expect(gmailNotice("no_mailbox")?.body).toContain("Ask an admin to add your mailbox first");
     expect(gmailNotice("scope_missing")?.body).toContain("Send email on your behalf");
+    expect(gmailNotice("scope_missing")?.body).toContain("Manage drafts and send emails");
     expect(gmailNotice("state")?.title).toContain("expired");
     expect(gmailNotice("config")?.title).toContain("is not set up yet");
   });

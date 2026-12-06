@@ -24,6 +24,7 @@ import {
   type Sender,
 } from "@/lib/gmail/client";
 import { buildMime, MimeError } from "@/lib/gmail/mime";
+import { COMPOSE_SCOPE } from "@/lib/gmail/oauth";
 import { suppressionCandidates } from "@/lib/suppression/match";
 import { renderTemplate } from "@/lib/template/render";
 import { templateVars } from "@/lib/template/vars";
@@ -162,6 +163,8 @@ interface MailboxRow extends MailboxPacingInput {
   oauth_status: string | null;
   oauth_connected_at: Date | null;
   has_token: boolean;
+  /** Scopes granted at the stored OAuth connect (null without a token row). */
+  oauth_scopes: string[] | null;
 }
 
 interface ClaimedRow {
@@ -311,7 +314,8 @@ async function prepare(
     `select m.id, m.email, m.status, m.max_daily, m.warmup_started_on::text as warmup_started_on,
             m.min_gap_s, m.max_gap_s, m.next_send_at, p.full_name as owner_full_name,
             m.auth_mode, m.oauth_status, m.oauth_connected_at,
-            exists (select 1 from private.mailbox_oauth_tokens t where t.mailbox_id = m.id) as has_token
+            exists (select 1 from private.mailbox_oauth_tokens t where t.mailbox_id = m.id) as has_token,
+            (select t.scopes from private.mailbox_oauth_tokens t where t.mailbox_id = m.id) as oauth_scopes
        from mailboxes m join profiles p on p.id = m.owner_id
       where m.id = $1
         for update of m skip locked`,
@@ -425,8 +429,14 @@ async function prepare(
   // R23: attachments are Phase 2; never send a campaign without the files it promises.
   const att = await c.query("select 1 from attachments where campaign_id = $1 limit 1", [ctx.campaign_id]);
   if (att.rowCount) return fail("attachments_unsupported_phase1");
-  // OAuth mailboxes are send-only (no gmail.compose): fail closed before any Gmail call.
-  if (mb.auth_mode === "oauth" && ctx.mode === "draft") return fail("draft_unsupported_oauth");
+  // Drafts need gmail.compose. A connection made before it was requested cannot draft: park the
+  // mailbox for reconnect and release the message (nothing reached Gmail); send mode is unaffected.
+  if (mb.auth_mode === "oauth" && ctx.mode === "draft" && !mb.oauth_scopes?.includes(COMPOSE_SCOPE)) {
+    await release(null);
+    result.requeued++;
+    await parkForReconnect(c, mb.id, "insufficient_scope", oauthConnectedAt);
+    return { kind: "done" } as const;
+  }
 
   // Send-time suppression re-check (R14: the address and every parent domain).
   const cand = suppressionCandidates(ctx.email);
@@ -550,6 +560,26 @@ async function prepare(
       oauthConnectedAt,
     },
   };
+}
+
+/**
+ * Marks an OAuth mailbox needs_reconnect (OAuth error code only). Guarded on the connect time the
+ * grant was loaded under: a reconnect since then is newer than this failure, so it stays connected.
+ */
+async function parkForReconnect(
+  c: PoolClient,
+  mailboxId: string,
+  oauthError: string,
+  connectedAt: Date | null,
+): Promise<void> {
+  const parked = await c.query(
+    `update mailboxes set oauth_status = 'needs_reconnect', oauth_error = $2
+      where id = $1 and auth_mode = 'oauth' and date_trunc('milliseconds', oauth_connected_at) is not distinct from $3`,
+    [mailboxId, oauthError, connectedAt],
+  );
+  if (parked.rowCount) {
+    await auditWith(c, "mailbox.needs_reconnect", "mailbox", mailboxId, { oauth_error: oauthError });
+  }
 }
 
 type Outcome =
@@ -717,15 +747,7 @@ async function record(
       result.requeued++;
       if (outcome.mailboxScoped) {
         // Only this mailbox's grant is broken: park it for reconnect and let the tick carry on.
-        const parked = await c.query(
-          `update mailboxes set oauth_status = 'needs_reconnect', oauth_error = $2
-            where id = $1 and auth_mode = 'oauth' and date_trunc('milliseconds', oauth_connected_at) is not distinct from $3`,
-          [job.mailboxId, outcome.oauthError, job.oauthConnectedAt],
-        );
-        // A reconnect since the grant was loaded is newer than this failure: leave it connected.
-        if (parked.rowCount) {
-          await auditWith(c, "mailbox.needs_reconnect", "mailbox", job.mailboxId, { oauth_error: outcome.oauthError });
-        }
+        await parkForReconnect(c, job.mailboxId, outcome.oauthError, job.oauthConnectedAt);
         return undefined;
       }
       await auditWith(c, "engine.auth_error", "message", id, {

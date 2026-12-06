@@ -484,13 +484,91 @@ describe("oauthSenderFor", () => {
     expect(() => oauthSenderFor("a@vigor.com", allowed, oauthAuth({ status }), env)).toThrow(MailboxNotConnected);
   });
 
-  it("createDraft is refused with GmailConfigError and touches nothing", async () => {
-    const f = okFetch();
-    const err = await oauthSenderFor("a@vigor.com", allowed, oauthAuth(), env, asFetch(f)).createDraft("RAW").catch((e) => e);
-    expect(err).toBeInstanceOf(GmailConfigError);
-    expect(err.message).toBe("draft_unsupported_oauth");
-    expect(f).not.toHaveBeenCalled();
-    expect(draftsCreate).not.toHaveBeenCalled();
+  describe("createDraft (gmail.compose)", () => {
+    const COMPOSE_SCOPE = "https://www.googleapis.com/auth/gmail.compose";
+    const composeAuth = (over: Partial<Extract<MailboxAuth, { mode: "oauth" }>> = {}) =>
+      oauthAuth({ scopes: ["openid", "email", SEND_SCOPE, COMPOSE_SCOPE], ...over });
+    const composeFetch = () =>
+      vi.fn(async () => jsonRes(200, { access_token: "AT-SECRET", scope: `openid email ${SEND_SCOPE} ${COMPOSE_SCOPE}` }));
+
+    it("refreshes, then calls drafts.create once with an access-token-only client and NO_RETRY", async () => {
+      draftsCreate.mockResolvedValue({ data: { id: "d1", message: { id: "m9", threadId: "t9" } } });
+      const f = composeFetch();
+      const s = oauthSenderFor("a@vigor.com", allowed, composeAuth(), env, asFetch(f));
+      await expect(s.createDraft("RAW", "T")).resolves.toEqual({ id: "d1", messageId: "m9", threadId: "t9" });
+      expect(f).toHaveBeenCalledTimes(1);
+      expect(setCredentials).toHaveBeenCalledWith({ access_token: "AT-SECRET" });
+      expect(draftsCreate).toHaveBeenCalledTimes(1);
+      expect(draftsCreate).toHaveBeenCalledWith(
+        { userId: "me", requestBody: { message: { raw: "RAW", threadId: "T" } } },
+        NO_RETRY,
+      );
+      expect(send).not.toHaveBeenCalled();
+      expect(JWT).not.toHaveBeenCalled();
+    });
+
+    it("stored scopes without gmail.compose -> insufficient_scope, mailbox-scoped, before any decrypt or fetch", async () => {
+      const f = composeFetch();
+      const auth = oauthAuth({ scopes: ["openid", "email", SEND_SCOPE] });
+      const err = await oauthSenderFor("a@vigor.com", allowed, auth, env, asFetch(f)).createDraft("RAW").catch((e) => e);
+      expect(err).toMatchObject({ name: "GmailAuthError", oauthError: "insufficient_scope", mailboxScoped: true });
+      expect(f).not.toHaveBeenCalled();
+      expect(draftsCreate).not.toHaveBeenCalled();
+    });
+
+    it("refreshed grant without gmail.compose -> insufficient_scope, mailbox-scoped, drafts.create never called", async () => {
+      const err = await oauthSenderFor("a@vigor.com", allowed, composeAuth(), env, asFetch(okFetch())).createDraft("RAW").catch((e) => e);
+      expect(err).toMatchObject({ name: "GmailAuthError", oauthError: "insufficient_scope", mailboxScoped: true });
+      expect(draftsCreate).not.toHaveBeenCalled();
+    });
+
+    it("send-mode messages keep working on a mailbox connected without gmail.compose", async () => {
+      send.mockResolvedValue({ data: { id: "m1", threadId: "t1" } });
+      const auth = oauthAuth({ scopes: ["openid", "email", SEND_SCOPE] });
+      await expect(oauthSenderFor("a@vigor.com", allowed, auth, env, asFetch(okFetch())).send("RAW")).resolves.toEqual({ id: "m1", threadId: "t1" });
+    });
+
+    it.each([
+      ["invalid_grant", 400, true],
+      ["invalid_client", 401, false],
+    ])("refresh %s -> GmailAuthError mailboxScoped=%s and drafts.create never called", async (code, status, scoped) => {
+      const f = vi.fn(async () => jsonRes(status, { error: code }));
+      const err = await oauthSenderFor("a@vigor.com", allowed, composeAuth(), env, asFetch(f)).createDraft("RAW").catch((e) => e);
+      expect(err).toMatchObject({ name: "GmailAuthError", oauthError: code, mailboxScoped: scoped });
+      expect(draftsCreate).not.toHaveBeenCalled();
+    });
+
+    it("undecryptable token -> token_undecryptable, mailbox-scoped, no fetch", async () => {
+      const f = composeFetch();
+      const bad = composeAuth({ refreshTokenEnc: encryptToken("RT", "other-mb:a@vigor.com", env) });
+      const err = await oauthSenderFor("a@vigor.com", allowed, bad, env, asFetch(f)).createDraft("RAW").catch((e) => e);
+      expect(err).toMatchObject({ name: "GmailAuthError", oauthError: "token_undecryptable", mailboxScoped: true });
+      expect(f).not.toHaveBeenCalled();
+    });
+
+    it("drafts.create 500 -> GmailSendError (ambiguous path), one attempt", async () => {
+      draftsCreate.mockRejectedValue(Object.assign(new Error("backend"), { code: 500, response: { status: 500 } }));
+      const err = await oauthSenderFor("a@vigor.com", allowed, composeAuth(), env, asFetch(composeFetch())).createDraft("RAW").catch((e) => e);
+      expect(err).toBeInstanceOf(GmailSendError);
+      expect(err.status).toBe(500);
+      expect(draftsCreate).toHaveBeenCalledTimes(1);
+    });
+
+    it("an OAuth-shaped error thrown by drafts.create is a GmailSendError, never an auth error", async () => {
+      draftsCreate.mockRejectedValue(Object.assign(new Error("boom"), { response: { data: { error: "invalid_grant" } } }));
+      const err = await oauthSenderFor("a@vigor.com", allowed, composeAuth(), env, asFetch(composeFetch())).createDraft("RAW").catch((e) => e);
+      expect(err).toBeInstanceOf(GmailSendError);
+      expect(err).not.toBeInstanceOf(GmailAuthError);
+      expect(draftsCreate).toHaveBeenCalledTimes(1);
+    });
+
+    it("access token and refresh token never appear in draft errors", async () => {
+      draftsCreate.mockRejectedValue(Object.assign(new Error("backend"), { code: 500, config: { headers: { Authorization: "Bearer AT-SECRET" } } }));
+      const err = await oauthSenderFor("a@vigor.com", allowed, composeAuth(), env, asFetch(composeFetch())).createDraft("RAW").catch((e) => e);
+      const dump = JSON.stringify([err.message, err.cause, err.stack]);
+      expect(dump).not.toContain("AT-SECRET");
+      expect(dump).not.toContain("RT-SECRET");
+    });
   });
 });
 

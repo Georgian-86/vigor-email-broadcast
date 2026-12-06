@@ -1,5 +1,5 @@
 import { google } from "googleapis";
-import { refreshAccessToken } from "./oauth";
+import { COMPOSE_SCOPE, refreshAccessToken } from "./oauth";
 import { TokenDecryptError, decryptToken, tokenAad } from "./token-crypto";
 
 export interface Sender {
@@ -84,6 +84,8 @@ export type MailboxAuth =
       refreshTokenEnc: string | null;
       /** oauth_connected_at when loaded: guards a late needs_reconnect write against a newer connect. */
       connectedAt?: Date | null;
+      /** Scopes granted at connect (private.mailbox_oauth_tokens.scopes). Drafts need gmail.compose. */
+      scopes?: string[] | null;
     };
 
 const TOKEN_ENDPOINT = "https://oauth2.googleapis.com/token";
@@ -228,10 +230,11 @@ export function gmailSenderFor(
 }
 
 /**
- * Gmail sender for a mailbox that connected its own account (per-user OAuth, send-only).
- * Allowlist and kill switch first, then connection state, all before any decrypt or network call.
- * Each send refreshes explicitly; the access token lives only in that call. The Gmail client
- * holds an access token and NO refresh token, so googleapis cannot refresh-and-retry a send.
+ * Gmail sender for a mailbox that connected its own account (per-user OAuth: gmail.send and
+ * gmail.compose). Allowlist and kill switch first, then connection state, all before any decrypt
+ * or network call. Each send or draft refreshes explicitly; the access token lives only in that
+ * call. The Gmail client holds an access token and NO refresh token, so googleapis cannot
+ * refresh-and-retry a send or a drafts.create (both are at-most-once).
  */
 export function oauthSenderFor(
   mailboxEmail: string,
@@ -247,22 +250,28 @@ export function oauthSenderFor(
   if (!auth.refreshTokenEnc || auth.status !== "connected") throw new MailboxNotConnected();
   const enc = auth.refreshTokenEnc;
 
+  /** Refresh phase: every failure here is GmailAuthError/GmailConfigError, pre-Gmail (never ambiguous). */
+  async function gmailFor(needScope?: string) {
+    let refreshToken: string;
+    try {
+      refreshToken = decryptToken(enc, tokenAad(auth.mailboxId, mailbox), env);
+    } catch (err) {
+      if (err instanceof TokenDecryptError) throw new GmailAuthError("token_undecryptable", true);
+      throw err;
+    }
+    const { accessToken, scopes } = await refreshAccessToken(refreshToken, env, fetchImpl);
+    // Google's answer is authoritative even when the stored scopes said otherwise.
+    if (needScope && !scopes.includes(needScope)) throw new GmailAuthError("insufficient_scope", true);
+
+    const oauth = new google.auth.OAuth2();
+    oauth.setCredentials({ access_token: accessToken });
+    return google.gmail({ version: "v1", auth: oauth });
+  }
+
   return {
     dryRun: false,
     async send(raw, threadId) {
-      // Refresh phase: every failure here is GmailAuthError/GmailConfigError, pre-send (never ambiguous).
-      let refreshToken: string;
-      try {
-        refreshToken = decryptToken(enc, tokenAad(auth.mailboxId, mailbox), env);
-      } catch (err) {
-        if (err instanceof TokenDecryptError) throw new GmailAuthError("token_undecryptable", true);
-        throw err;
-      }
-      const { accessToken } = await refreshAccessToken(refreshToken, env, fetchImpl);
-
-      const oauth = new google.auth.OAuth2();
-      oauth.setCredentials({ access_token: accessToken });
-      const api = google.gmail({ version: "v1", auth: oauth });
+      const api = await gmailFor();
       try {
         const res = await api.users.messages.send(
           { userId: "me", requestBody: { raw, ...(threadId !== undefined ? { threadId } : {}) } },
@@ -270,13 +279,31 @@ export function oauthSenderFor(
         );
         return { id: res.data.id as string, threadId: res.data.threadId as string };
       } catch (err) {
-        // Send-only wrapper: past the refresh, an error can never be reclassified as a (non-ambiguous) auth error.
+        // Past the refresh, an error can never be reclassified as a (non-ambiguous) auth error.
         throw sendErrorOf(err);
       }
     },
-    async createDraft() {
-      // Defence in depth: the engine refuses draft mode for OAuth mailboxes before getting here.
-      throw new GmailConfigError("draft_unsupported_oauth");
+    async createDraft(raw, threadId) {
+      // Connected before gmail.compose was requested: park for reconnect before any decrypt or fetch.
+      if (auth.scopes && !auth.scopes.includes(COMPOSE_SCOPE)) throw new GmailAuthError("insufficient_scope", true);
+      const api = await gmailFor(COMPOSE_SCOPE);
+      try {
+        const res = await api.users.drafts.create(
+          {
+            userId: "me",
+            requestBody: { message: { raw, ...(threadId !== undefined ? { threadId } : {}) } },
+          },
+          NO_RETRY,
+        );
+        return {
+          id: res.data.id as string,
+          messageId: res.data.message?.id as string,
+          threadId: res.data.message?.threadId as string,
+        };
+      } catch (err) {
+        // Same at-most-once rule as send: a failed drafts.create is never an auth error, never retried.
+        throw sendErrorOf(err);
+      }
     },
   };
 }

@@ -20,7 +20,7 @@ describe("readable(GmailConfigError)", () => {
     expect(msg).not.toContain("GOOGLE_SA_KEY_B64");
   });
   it("falls back to a generic hint for other config errors", () => {
-    const msg = readable(new GmailConfigError("draft_unsupported_oauth"));
+    const msg = readable(new GmailConfigError("some_other_config_problem"));
     expect(msg).toMatch(/not configured correctly/);
     expect(msg).not.toContain("GOOGLE_SA_KEY_B64");
   });

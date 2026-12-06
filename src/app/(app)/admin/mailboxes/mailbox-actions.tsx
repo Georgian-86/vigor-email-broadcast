@@ -154,7 +154,7 @@ export function AddMailboxDialog({
             label="Auth"
             hint={
               authMode === "oauth"
-                ? "The owner connects their own Gmail with send-only access. Draft mode is not available."
+                ? "The owner connects their own Gmail. Campaigns can send or create Gmail drafts; the app cannot read the inbox."
                 : "Uses the workspace's domain-wide delegation. No action needed from the owner."
             }
             error={errors.authMode}

@@ -45,10 +45,10 @@ export function MyGmailCard({ mailboxes }: { mailboxes: MyGmailMailbox[] }) {
               </div>
               <p className="max-w-prose text-sm text-muted">
                 {state === "connected"
-                  ? `Connected since ${m.oauth_connected_at ? dateFmt.format(m.oauth_connected_at) : "today"}. Campaigns send from this mailbox with send-only access; Vigor Outreach cannot read your mail.`
+                  ? `Connected since ${m.oauth_connected_at ? dateFmt.format(m.oauth_connected_at) : "today"}. Campaigns send or create Gmail drafts from this mailbox; Vigor Outreach cannot read your inbox.`
                   : state === "needs_reconnect"
                     ? "Google stopped accepting the connection to this mailbox, so sending from it is on hold. Nothing is lost: queued emails wait until you reconnect."
-                    : "Connect this mailbox to Google so campaigns can send from it. You will be asked to allow sending only."}
+                    : "Connect this mailbox to Google so campaigns can send or create drafts from it. You will be asked to allow sending and managing drafts only."}
               </p>
             </div>
             <div className="flex shrink-0 items-center gap-2">

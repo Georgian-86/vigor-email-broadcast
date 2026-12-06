@@ -898,9 +898,11 @@ describe("final review: one mailbox cannot stall the engine (Minor 2)", () => {
 });
 
 describe("per-user OAuth mailboxes", () => {
+  const SEND_SCOPE = "https://www.googleapis.com/auth/gmail.send";
+  const COMPOSE_SCOPE = "https://www.googleapis.com/auth/gmail.compose";
   const oauthMailbox = async (
     id: string,
-    over: { status?: "connected" | "needs_reconnect" | null; token?: boolean } = {},
+    over: { status?: "connected" | "needs_reconnect" | null; token?: boolean; scopes?: string[] } = {},
   ) => {
     await pool.query("update mailboxes set auth_mode = 'oauth', oauth_status = $2 where id = $1", [
       id,
@@ -909,8 +911,8 @@ describe("per-user OAuth mailboxes", () => {
     if (over.token !== false) {
       await pool.query(
         `insert into private.mailbox_oauth_tokens (mailbox_id, google_sub, refresh_token_enc, scopes, connected_by)
-         values ($1, 'sub-1', 'v1.x.y.z', array['openid'], $2)`,
-        [id, ownerId],
+         values ($1, 'sub-1', 'v1.x.y.z', $3, $2)`,
+        [id, ownerId, over.scopes ?? ["openid", "email", SEND_SCOPE, COMPOSE_SCOPE]],
       );
     }
   };
@@ -994,14 +996,86 @@ describe("per-user OAuth mailboxes", () => {
     expect((await msg(s.messageId)).status).toBe("queued");
   });
 
-  it("draft campaign on oauth mailbox -> failed draft_unsupported_oauth, sender never called", async () => {
+  it("draft campaign on a connected oauth mailbox -> createDraft once, message drafted", async () => {
     await oauthMailbox(mailboxId);
     const s = await seed({ mode: "draft" });
     const f = fakeSender();
     const r = await runTick(deps(f.senderFor));
-    expect(r.failed).toBe(1);
+    expect(r).toMatchObject({ drafted: 1, sent: 0, failed: 0 });
+    expect(f.calls.map((c) => c.kind)).toEqual(["draft"]);
+    expect(await msg(s.messageId)).toMatchObject({ status: "drafted", gmail_message_id: "gm_1", error: null });
+    expect((await status()).oauth_status).toBe("connected");
+  });
+
+  it("oauth mailbox connected without gmail.compose: draft -> needs_reconnect, message released, sender never called; send campaigns unaffected", async () => {
+    const mb2 = await createMailbox(ownerId, { email: "rita2@vigor.test" });
+    await oauthMailbox(mailboxId, { scopes: ["openid", "email", SEND_SCOPE] });
+    await pool.query("update mailboxes set oauth_connected_at = now() - interval '1 hour' where id = $1", [mailboxId]);
+    await oauthMailbox(mb2, { scopes: ["openid", "email", SEND_SCOPE] });
+    await pool.query("update mailboxes set next_send_at = now() - interval '1 hour' where id = $1", [mailboxId]);
+    await pool.query("update mailboxes set next_send_at = now() - interval '1 minute' where id = $1", [mb2]);
+    const a = await seed({ mode: "draft" });
+    const b = await seed({ mailbox: mb2 }); // send mode on a pre-compose connection
+    const f = fakeSender();
+    const r = await runTick(deps(f.senderFor));
+    expect(r.aborted).toBeUndefined();
+    expect(r).toMatchObject({ sent: 1, drafted: 0, requeued: 1, failed: 0 });
+    expect(f.calls.map((c) => c.kind)).toEqual(["send"]);
+    expect(await msg(a.messageId)).toMatchObject({ status: "queued", attempt: 0, claimed_at: null, error: null });
+    expect((await msg(b.messageId)).status).toBe("sent");
+    expect(await status()).toEqual({ oauth_status: "needs_reconnect", oauth_error: "insufficient_scope" });
+    const [mb2Row] = await q<{ oauth_status: string }>("select oauth_status from mailboxes where id = $1", [mb2]);
+    expect(mb2Row.oauth_status).toBe("connected");
+    const ev = await events("mailbox.needs_reconnect");
+    expect(ev).toHaveLength(1);
+    expect(ev[0].entity_id).toBe(mailboxId);
+    expect(ev[0].payload).toEqual({ oauth_error: "insufficient_scope" });
+    // Next tick: parked, so skipped before claim.
+    const r2 = await runTick(deps(f.senderFor));
+    expect(r2.skipped.not_connected).toBeGreaterThanOrEqual(1);
+    expect((await msg(a.messageId)).status).toBe("queued");
+  });
+
+  it("pre-compose oauth mailbox: a reconnect after the route loaded auths is not overwritten", async () => {
+    await oauthMailbox(mailboxId, { scopes: ["openid", "email", SEND_SCOPE] });
+    const loadedAt = new Date(Date.now() - 3_600_000);
+    await pool.query("update mailboxes set oauth_connected_at = now() where id = $1", [mailboxId]);
+    const s = await seed({ mode: "draft" });
+    const f = fakeSender();
+    const r = await runTick(
+      deps(f.senderFor, {
+        authFor: () => ({ mode: "oauth", mailboxId, status: "connected", refreshTokenEnc: "v1.x.y.z", connectedAt: loadedAt }),
+      }),
+    );
+    expect(r.requeued).toBe(1);
     expect(f.calls).toHaveLength(0);
-    expect(await msg(s.messageId)).toMatchObject({ status: "failed", error: "draft_unsupported_oauth" });
+    expect((await msg(s.messageId)).status).toBe("queued");
+    expect((await status()).oauth_status).toBe("connected");
+    expect(await events("mailbox.needs_reconnect")).toHaveLength(0);
+  });
+
+  it("mailbox-scoped auth error from createDraft releases the message and parks the mailbox", async () => {
+    await oauthMailbox(mailboxId);
+    const s = await seed({ mode: "draft" });
+    const f = fakeSender();
+    f.state.fail = () => new GmailAuthError("insufficient_scope", true);
+    const r = await runTick(deps(f.senderFor));
+    expect(r.aborted).toBeUndefined();
+    expect(r.requeued).toBe(1);
+    expect(f.calls.map((c) => c.kind)).toEqual(["draft"]);
+    expect(await msg(s.messageId)).toMatchObject({ status: "queued", attempt: 0 });
+    expect(await status()).toEqual({ oauth_status: "needs_reconnect", oauth_error: "insufficient_scope" });
+  });
+
+  it("createDraft 503 on an oauth mailbox -> unknown, never retried", async () => {
+    await oauthMailbox(mailboxId);
+    const s = await seed({ mode: "draft" });
+    const f = fakeSender();
+    f.state.fail = () => new GmailSendError("unavailable", 503, undefined, undefined);
+    const r = await runTick(deps(f.senderFor));
+    expect(r).toMatchObject({ unknown: 1, aborted: "gmail_unavailable" });
+    expect(f.calls).toHaveLength(1);
+    expect((await msg(s.messageId)).status).toBe("unknown");
   });
 
   it("oauth send still counts toward sent_today/domain cap and sets next_send_at gap", async () => {
@@ -1143,7 +1217,7 @@ describe("per-user OAuth mailboxes", () => {
     expect((await status()).oauth_status).toBe("needs_reconnect");
   });
 
-  it("a cancelled draft campaign on an oauth mailbox ends 'cancelled', not draft_unsupported_oauth", async () => {
+  it("a cancelled draft campaign on an oauth mailbox ends 'cancelled', not drafted", async () => {
     await oauthMailbox(mailboxId);
     const s = await seed({ mode: "draft" });
     // claim_next_message only takes live campaigns, so cancel it the instant the claim lands: the
