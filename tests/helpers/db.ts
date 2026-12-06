@@ -37,7 +37,7 @@ export function assertTestDatabaseUrl(url: string): void {
   }
 }
 
-/** Drops and recreates schemas public + auth, then applies the shim and all migrations. */
+/** Drops and recreates schemas public + auth + private, then applies the shim and all migrations. */
 export async function resetDb(): Promise<Pool> {
   const url = process.env.TEST_DATABASE_URL ?? DEFAULT_TEST_URL;
   assertTestDatabaseUrl(url);
@@ -47,6 +47,7 @@ export async function resetDb(): Promise<Pool> {
   pool = new Pool({ connectionString: url });
   await pool.query("drop schema if exists public cascade");
   await pool.query("drop schema if exists auth cascade");
+  await pool.query("drop schema if exists private cascade");
   await pool.query("create schema public");
   await pool.query(readFileSync(path.join(root, "supabase/tests/shim.sql"), "utf8"));
   const dir = path.join(root, "supabase/migrations");

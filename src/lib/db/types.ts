@@ -2,6 +2,8 @@
 
 export type UserRole = "rep" | "admin";
 export type MailboxStatus = "warming" | "active" | "paused";
+export type MailboxAuthMode = "dwd" | "oauth";
+export type MailboxOauthStatus = "connected" | "needs_reconnect";
 export type ContactStatus = "new" | "contacted" | "replied" | "bounced" | "unsubscribed";
 export type SuppressionKind = "email" | "domain";
 export type SuppressionReason =
@@ -56,6 +58,11 @@ export interface Mailbox {
   max_gap_s: number;
   next_send_at: Date | null;
   paused_reason: string | null;
+  auth_mode: MailboxAuthMode;
+  oauth_status: MailboxOauthStatus | null;
+  /** OAuth error code only (never a token or message body). */
+  oauth_error: string | null;
+  oauth_connected_at: Date | null;
 }
 
 export interface Contact {
