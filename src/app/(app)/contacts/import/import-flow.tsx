@@ -13,6 +13,7 @@ import { Select } from "@/components/ui/select";
 import { Stepper, type Step } from "@/components/ui/stepper";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useToast } from "@/components/ui/toast";
+import { MAX_IMPORT_BYTES } from "@/lib/import/limits";
 import type { ColumnMapping, ImportPreview } from "@/lib/import/preview";
 import { confirmImport, parseUpload, previewImport, type UploadInfo } from "./actions";
 import { PreviewTabs } from "./preview-tabs";
@@ -130,7 +131,14 @@ export function ImportFlow({ campaignId }: { campaignId?: string }) {
       )}
 
       {stage === "upload" && (
-        <Dropzone state={drop} onFile={onFile} accept=".csv,.xlsx" acceptLabel="CSV or XLSX" className="max-w-xl" />
+        <Dropzone
+          state={drop}
+          onFile={onFile}
+          accept=".csv,.xlsx"
+          acceptLabel="CSV or XLSX"
+          maxBytes={MAX_IMPORT_BYTES}
+          className="max-w-xl"
+        />
       )}
 
       {stage === "map" && upload && (

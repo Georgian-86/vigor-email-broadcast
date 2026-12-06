@@ -2,6 +2,7 @@
 
 import { requireUser } from "@/lib/auth/require";
 import { CampaignAccessError, commitImport } from "@/lib/import/commit";
+import { MAX_IMPORT_BASE64_CHARS } from "@/lib/import/limits";
 import { ImportError, parseSheet, suggestMapping, type ParsedSheet } from "@/lib/import/parse";
 import { buildImportPreview, type ColumnMapping, type ImportPreview, type PreviewOptions } from "@/lib/import/preview";
 import { GENERIC_IMPORT_ERROR, IMPORT_ERROR_COPY } from "./copy";
@@ -11,8 +12,6 @@ const UUID = /^[\da-f]{8}(?:\x2d[\da-f]{4}){3}\x2d[\da-f]{12}$/i;
 // Overall MX budgets: confirm re-runs the check, so it gets less time.
 const PREVIEW_MX_MS = 10_000;
 const CONFIRM_MX_MS = 5_000;
-// base64 inflates by 4/3; anything past this cannot be a file under parseSheet's 5 MB cap.
-const MAX_BASE64_CHARS = Math.ceil((5 * 1024 * 1024 * 4) / 3) + 16;
 
 export type UploadInfo = {
   ok: true;
@@ -31,7 +30,7 @@ function previewOptions(mxDeadlineMs: number): PreviewOptions {
 }
 
 async function parse(fileBase64: string, filename: string): Promise<ParsedSheet | Failure> {
-  if (typeof fileBase64 !== "string" || fileBase64.length > MAX_BASE64_CHARS) {
+  if (typeof fileBase64 !== "string" || fileBase64.length > MAX_IMPORT_BASE64_CHARS) {
     return { ok: false, error: IMPORT_ERROR_COPY.too_large };
   }
   try {

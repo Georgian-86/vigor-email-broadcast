@@ -33,8 +33,8 @@ describe("parseSheet", () => {
     const csv = "email\n" + Array.from({ length: 5000 }, (_, i) => `a${i}@x.com`).join("\n");
     expect((await parseSheet(Buffer.from(csv), "ok.csv")).rows).toHaveLength(5000);
   });
-  it("rejects files over 5 MB", async () => {
-    await expect(parseSheet(Buffer.alloc(5 * 1024 * 1024 + 1), "a.csv")).rejects.toMatchObject({ code: "too_large" });
+  it("rejects files over 3 MB", async () => {
+    await expect(parseSheet(Buffer.alloc(3 * 1024 * 1024 + 1), "a.csv")).rejects.toMatchObject({ code: "too_large" });
   });
   it("rejects .pdf and .xls as unsupported_type", async () => {
     await expect(parseSheet(Buffer.from("x"), "a.pdf")).rejects.toBeInstanceOf(ImportError);
@@ -140,7 +140,7 @@ describe("xlsx resource guards", () => {
     const zip = new JSZip();
     zip.file("xl/big.xml", Buffer.alloc(60 * 1024 * 1024));
     const buf = Buffer.from(await zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE" }));
-    expect(buf.length).toBeLessThan(5 * 1024 * 1024);
+    expect(buf.length).toBeLessThan(3 * 1024 * 1024);
     await expect(parseSheet(buf, "s.xlsx")).rejects.toMatchObject({ code: "too_large" });
   });
 });

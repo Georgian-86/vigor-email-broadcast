@@ -104,7 +104,7 @@ Built on Radix primitives (`@radix-ui/react-*`) plus `class-variance-authority` 
 | `Dialog`, `AlertDialog` (Radix) | md, lg | — | Destructive confirms use AlertDialog with explicit verb ("Cancel campaign") |
 | `Toast` | neutral, success, danger | auto-dismiss 5s; pause on hover | Transient results only, never form errors |
 | `Tooltip` (Radix) | — | delay 400ms | For icon-only buttons (required) |
-| `Dropzone` | idle, drag-over, uploading (progress), error, done | — | CSV/XLSX import and attachments; states accepted types and the 5 MB limit |
+| `Dropzone` | idle, drag-over, uploading (progress), error, done | — | CSV/XLSX import and attachments; states accepted types and the size limit (3 MB for contact import) |
 | `EmptyState` | — | — | Icon, one-sentence explanation, primary action. Never a blank table |
 | `Skeleton` | text, row, stat | — | Same shape as the final content |
 | `Callout` | info, warning, danger | — | Template lint results, deliverability warnings |

@@ -3,7 +3,7 @@ import type { InvalidReason, SuppressedReason } from "@/lib/import/preview";
 
 /** Says what happened and what to do (design §5). Keyed by the codes parseSheet throws. */
 export const IMPORT_ERROR_COPY: Record<ImportErrorCode, string> = {
-  too_large: "That file is over 5 MB. Remove unused columns or split it into two files, then upload again.",
+  too_large: "That file is over 3 MB. Remove unused columns or split it into two files, then upload again.",
   too_many_rows: "That sheet has more than 5,000 rows. Split it into smaller files and import them one at a time.",
   unsupported_type: "We can only read .csv and .xlsx files. Save the sheet as .xlsx or .csv, then upload it again.",
   no_header:

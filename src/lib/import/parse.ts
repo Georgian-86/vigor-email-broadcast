@@ -1,6 +1,7 @@
 import Papa from "papaparse";
 import ExcelJS from "exceljs";
 import JSZip from "jszip";
+import { MAX_IMPORT_BYTES } from "@/lib/import/limits";
 
 export type ImportErrorCode = "too_large" | "too_many_rows" | "unsupported_type" | "no_header";
 
@@ -11,7 +12,7 @@ export class ImportError extends Error {
   }
 }
 
-export const MAX_BYTES = 5 * 1024 * 1024;
+export const MAX_BYTES = MAX_IMPORT_BYTES;
 export const MAX_ROWS = 5000;
 
 export type ParsedSheet = { headers: string[]; rows: Record<string, string>[] };
@@ -22,7 +23,7 @@ export async function parseSheet(buf: Buffer, filename: string): Promise<ParsedS
   if (ext !== "csv" && ext !== "xlsx") {
     throw new ImportError("unsupported_type", "Unsupported file type. Save the file as .xlsx or .csv");
   }
-  if (buf.length > MAX_BYTES) throw new ImportError("too_large", "File is larger than 5 MB");
+  if (buf.length > MAX_BYTES) throw new ImportError("too_large", "File is larger than 3 MB");
   const matrix = ext === "csv" ? parseCsv(buf) : await parseXlsx(buf);
   return toSheet(matrix);
 }

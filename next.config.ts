@@ -14,8 +14,9 @@ const nextConfig: NextConfig = {
     }
     return config;
   },
-  // Import sends the file as base64 (about 4/3 of the 5 MB cap) in a server action.
-  experimental: { serverActions: { bodySizeLimit: "8mb" } },
+  // Import sends the file as base64 (about 4/3 of the 3 MB cap) in a server action. Vercel rejects
+  // function request bodies over 4.5 MB, so a higher limit here would never be reached.
+  experimental: { serverActions: { bodySizeLimit: "4.5mb" } },
 };
 
 export default nextConfig;
