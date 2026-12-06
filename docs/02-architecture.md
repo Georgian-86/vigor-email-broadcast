@@ -60,26 +60,47 @@ All tables have `id uuid pk default gen_random_uuid()`, `created_at timestamptz 
 | `events` | `type`, `actor_id null`, `entity`, `entity_id`, `payload jsonb` | Audit log (R14) + metrics source. Insert-only. |
 
 **Key SQL functions (security definer, service role only):**
-- `claim_next_message(p_mailbox uuid) returns messages` — `UPDATE messages SET status='sending', claimed_at=now() WHERE id = (SELECT id FROM messages WHERE mailbox_id=p_mailbox AND status='queued' AND due_at<=now() ORDER BY due_at LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING *`.
-- `sent_today(p_mailbox uuid, p_tz text) returns int`, `domain_sent_today(p_tz text) returns int`.
+- `claim_next_message(p_mailbox uuid) returns messages` — `UPDATE messages SET status='sending', claimed_at=now() WHERE id = (SELECT id FROM messages WHERE mailbox_id=p_mailbox AND status='queued' AND due_at<=now() AND <campaign status IN ('scheduled','running')> ORDER BY due_at LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING *`. Only messages of `scheduled`/`running` campaigns are claimable, so pausing or cancelling a campaign stops sending (R4). Returns an all-null row when nothing is claimable (callers check `id`).
+- `sent_today(p_mailbox uuid, p_tz text) returns int`, `domain_sent_today(p_tz text) returns int` — count every message that may have reached Gmail: `sent`/`drafted` by `sent_at`, plus `sending`/`unknown` by `claimed_at` (migration 0005). The engine passes `'UTC'`: caps use UTC days.
+- `mark_stale_sending_unknown(p_minutes int default 10) returns int` — crash recovery (see §4).
 
 **RLS:** reps read/write their own `templates`, `campaigns`, children; read-only on `contacts` (needed for dedupe display) and own `mailboxes`; admins everything. Engine routes use the service role and never run in the browser.
 
 ## 4. Sending engine
 
 ### Tick (every minute)
-For each mailbox with `status != 'paused'`:
-1. Skip if `now < next_send_at`.
-2. Skip if outside the campaign window/day (checked per claimed message's campaign; if outside, release it back to `queued` with `due_at` = next window start).
-3. Skip if `sent_today ≥ dailyCap(mailbox, today)` or `domain_sent_today ≥ DOMAIN_DAILY_CAP (500)`.
-4. `claim_next_message` → **re-check suppression** → render → build MIME → Gmail `messages.send` (mode `send`) or `drafts.create` (mode `draft`).
-5. Persist `sent`/`drafted` + Gmail ids, write `events`, set `contacts.last_contacted_*`, set `mailboxes.next_send_at = now + uniform(min_gap_s, max_gap_s)`; enqueue the next step's message with `due_at = sent_at + delay_days`.
+`pg_cron` job `engine-tick` (migration 0004, guarded so it only runs where `pg_cron`, `pg_net` and Vault exist) POSTs to `/api/engine/tick` with `Authorization: Bearer <cron_secret>`; the route compares SHA-256 digests in constant time (missing `CRON_SECRET` → 500, wrong bearer → 401) and returns a PII-free `TickResult`. `cron.job_run_details` only shows the request was queued; `net._http_response` has the HTTP status.
 
-At most **one message per mailbox per tick**, so pacing is bounded by both the gap and the 1-minute tick.
+Config (`ALLOWED_DOMAIN`, https `APP_BASE_URL`, `COMPANY_POSTAL_ADDRESS`, `UNSUBSCRIBE_SECRET`) is validated before anything is claimed. Then:
 
-**Delivery semantics: at-most-once.** A row left in `sending` for > 10 min (crash mid-send) is moved to `unknown` and surfaced to the admin — never auto-retried, because a duplicate cold email is worse than a missed one. Transient Gmail errors *before* the API call is made (render, suppression) → `failed` with reason; HTTP 429/5xx from Gmail → back to `queued`, `due_at += 5 min`, max 3 attempts.
+0. **T0:** `mark_stale_sending_unknown(10)` in its own transaction.
+1. For each mailbox (`next_send_at` nulls first; paused ones skipped; no new mailbox started after 40 s), **T1, one transaction:**
+   1. `SELECT … FROM mailboxes … FOR UPDATE SKIP LOCKED` — the row lock serialises overlapping ticks on a mailbox (a locked row is skipped). `claim_next_message` alone only stops one *message* being claimed twice.
+   2. `pg_advisory_xact_lock(hashtext('domain_cap'))` — serialises the domain-cap check across mailboxes and ticks (transaction-scoped, so safe behind the pooler).
+   3. Resolve the sender (`NotAllowedMailbox` → skip the mailbox; `SendingDisabled` → abort the tick).
+   4. `canSend`: `sent_today ≥ dailyCap(mailbox)`, `domain_sent_today ≥ DOMAIN_DAILY_CAP (≤ 500)`, or `now < next_send_at` → skip without touching any message.
+   5. `claim_next_message` → checks on the claimed message: `step_no > 0` → `failed 'step_unsupported_phase1'`; campaign cancelled/completed → `cancelled`; campaign paused/draft → release; **suppression re-check** (`suppressionCandidates`: the address and every parent domain) or contact `unsubscribed`/`bounced`/`replied` or campaign_contact not `active` → `cancelled`; outside the window/day → release with `due_at` = next window start; blank owner `full_name` → release + `mailbox.config_error`.
+   6. Render subject/text/html (spintax seed = message id; any missing/invalid placeholder → `failed`) and build the MIME (`Message-ID: <message id@ALLOWED_DOMAIN>`; `buildMime` adds List-Unsubscribe, the opt-out line and the postal address). A `MimeError` → `failed`.
+   7. Reserve the gap — `mailboxes.next_send_at = now + uniform(max(min_gap_s, 90), max_gap_s)` — store `rfc822_message_id`, `subject`, `claimed_at`, and **commit `sending`**.
+2. Gmail `messages.send` (mode `send`) or `drafts.create` (mode `draft`) **with no transaction open**.
+3. **T2:** record the outcome (updates guarded by `status IN ('sending','unknown')`, so a late success still wins over the sweeper). On success: `sent`/`drafted` + `sent_at` + Gmail ids, `campaign_contacts.gmail_thread_id`, `contacts.status 'new'→'contacted'` and `last_contacted_*` (drafts too), campaign `scheduled → running`, `events` row (`dry_run: true` when `SENDING_ENABLED ≠ 'true'`).
 
-### Sync (every 10 minutes)
+At most **one message per mailbox per tick**, so pacing is bounded by both the gap and the 1-minute tick. Drafts follow the same path and consume cap and gap.
+
+**Delivery semantics: at-most-once.** A row left in `sending` for > 10 min (crash before or after the Gmail call, or a failed T2) is moved to `unknown`, keeps counting toward caps, and is surfaced to the admin — never auto-retried, because a duplicate cold email is worse than a missed one. Checks before the Gmail call (render, suppression, MIME) → `failed`/`cancelled` with a reason. Gmail errors (R16):
+
+| Gmail result | Message | Tick |
+|---|---|---|
+| 429, or 403 `rateLimitExceeded`/`userRateLimitExceeded`/`dailyLimitExceeded` (rejected before acceptance) | `attempt+1`; back to `queued` with `due_at = now + 5 min`, or `failed 'gmail_rate_limited'` on the 3rd attempt; `next_send_at ≥ now + 5 min` | continues |
+| 5xx, no status, socket error/timeout, any unexpected error (may have been accepted) | `unknown`, `error 'gmail_ambiguous:<code>'`, never retried | **aborts** |
+| other 4xx | `failed`, `error 'gmail_<status>:<reason>'` | aborts on 401 and non-rate 403 |
+| `GmailConfigError` (thrown before any network call) | released to `queued`, `attempt` unchanged, `engine.config_error` | **aborts** |
+
+**Phase 1 does not enqueue follow-ups.** Follow-up steps need reply/bounce detection (Phase 2 sync) or they would chase people who already answered. The tick records the threading data Phase 2 needs (`rfc822_message_id`, Gmail message/thread ids, `campaign_contacts.gmail_thread_id`) and fails any claimed `step_no > 0` message closed. Phase 2 enqueues the next step with `due_at = sent_at + delay_days`, threaded via `In-Reply-To`/`threadId`.
+
+**Circuit breaker:** Phase 2 (needs bounce sync). Phase 1 has only the stateless aborts above. Unsubscribe requests sent to the `mailto:` in List-Unsubscribe land in the rep's inbox and are honoured by hand until Phase 2 sync; Gmail drafts of a contact who later unsubscribes are not deleted until Phase 2.
+
+### Sync (every 10 minutes) — Phase 2
 Per mailbox:
 - **Replies:** `messages.list q="in:inbox -from:me newer_than:2d"` → for each threadId that matches an active `campaign_contacts.gmail_thread_id`, fetch metadata; if not auto-generated (`Auto-Submitted` ≠ `no`, `X-Autoreply`, `Precedence: auto_reply|bulk`, subject "Out of Office"/"Automatic reply") → mark `replied`, cancel queued steps, `contacts.status='replied'`.
 - **Bounces:** `q="from:mailer-daemon newer_than:2d"` → read `X-Failed-Recipients` (fallback: parse body) → mark `bounced`, add suppression `bounce`, cancel queued steps, feed circuit breaker.
