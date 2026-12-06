@@ -36,15 +36,15 @@
     "semantic_hash": ""
   },
   "docs/01-PRD.md": {
-    "mtime": 1796595373.9998674,
-    "seen": 1796595414.6416917,
-    "ast_hash": "83ed1c495d80825db710392d44254192",
+    "mtime": 1796597825.6767144,
+    "seen": 1796597842.0647728,
+    "ast_hash": "5561c4476ab8a34a6c71f2bbbfd1159f",
     "semantic_hash": ""
   },
   "docs/02-architecture.md": {
-    "mtime": 1796595379.885863,
-    "seen": 1796595414.6416943,
-    "ast_hash": "8a3eaff400a2046092d04f9a3b1854fb",
+    "mtime": 1796597825.6761053,
+    "seen": 1796597842.0647755,
+    "ast_hash": "7bbbd90769b453f778f63188d3761704",
     "semantic_hash": ""
   },
   "docs/superpowers/plans/2026-12-05-phase1-mvp-send.md": {
@@ -1608,9 +1608,9 @@
     "semantic_hash": ""
   },
   "docs/runbook.md": {
-    "mtime": 1796597040.2460778,
-    "seen": 1796597138.3556752,
-    "ast_hash": "8dc7960b3c92d12caa8923075f8e67bd",
+    "mtime": 1796597809.8300169,
+    "seen": 1796597842.0648015,
+    "ast_hash": "5918b04e6efb39ba1cf1b6064817bee6",
     "semantic_hash": ""
   },
   "src/lib/db/pool-config.ts": {
@@ -1668,15 +1668,15 @@
     "semantic_hash": ""
   },
   "docs/phase2-backlog.md": {
-    "mtime": 1796597040.2477334,
-    "seen": 1796597138.3556728,
-    "ast_hash": "3b23d6647f851c758e03c0bcf6ffb3f3",
+    "mtime": 1796597814.0516744,
+    "seen": 1796597842.0647993,
+    "ast_hash": "6ae9ba80a20a4c911a4caee47e3a54a5",
     "semantic_hash": ""
   },
   "docs/superpowers/plans/2026-12-06-gmail-oauth-connect.md": {
-    "mtime": 1796597040.2472346,
-    "seen": 1796597138.3558245,
-    "ast_hash": "39f631bf6a6f20c8a960c51dfbe3c35a",
+    "mtime": 1796597835.2156389,
+    "seen": 1796597842.0648346,
+    "ast_hash": "c62688a4c1b69a113edcd603ff1e821f",
     "semantic_hash": ""
   },
   "src/lib/gmail/oauth.ts": {

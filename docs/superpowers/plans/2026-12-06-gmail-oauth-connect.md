@@ -8,6 +8,8 @@
 
 **Spec:** `docs/01-PRD.md` R2 (amended below), R6; `docs/02-architecture.md` §1, §3, §4 (R16/R17 table), §6, §7 (amended by Task 7).
 
+> **Amendment (user decision 2026-12-06): Ruling 3 lifted** (and Ruling 2 widened). OAuth mailboxes support Draft mode. Scopes are now exactly `openid email https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/gmail.compose`; connect requires both Gmail scopes (`scope_missing` otherwise). `draft_unsupported_oauth` no longer exists: the OAuth sender's `createDraft` calls `users.drafts.create` under the same at-most-once rules as send (token in closure, NO_RETRY, `GmailSendError`, never retried). A mailbox connected before `gmail.compose` was requested gets `needs_reconnect` (`insufficient_scope`) on its first draft-mode message, which is released to `queued`; its send-mode messages keep working. Text below describing send-only behaviour is historical. See `.superpowers/sdd/2026-12-06-gmail-oauth-connect/task-8-brief.md`.
+
 ## Rulings
 
 1. **Flow** — Ruling: app-owned OAuth routes, not Supabase `provider_refresh_token` — Supabase only hands the provider refresh token once at sign-in, would force Gmail consent on every rep's sign-in, never refreshes it, and couples sending to the auth provider — cost if wrong: one extra route pair (~150 lines); nothing to undo.

@@ -399,11 +399,13 @@ Also rotate `CRON_SECRET` the same way if it ever leaks: change Vercel `CRON_SEC
 
 ## 11. Connect my Gmail (per-user OAuth, interim until domain-wide delegation)
 
-Use this while the Workspace admin has not granted domain-wide delegation (Step 1). Each rep connects their own mailbox with one click. It is send-only: campaigns must use **Send automatically** (draft mode is refused for these mailboxes) and replies are not synced yet. Everything else, caps, warm-up, gaps, unsubscribe headers, is unchanged.
+Use this while the Workspace admin has not granted domain-wide delegation (Step 1). Each rep connects their own mailbox with one click. The app asks Google for two Gmail permissions: `gmail.send` (send) and `gmail.compose` (create drafts), so campaigns can use **Send automatically** or **Create Gmail drafts**. It cannot read the inbox, so replies are not synced yet. Everything else, caps, warm-up, gaps, unsubscribe headers, is unchanged.
+
+**Mailboxes connected before drafts were supported** have only `gmail.send`. They keep sending, but the first draft-mode message for such a mailbox sets it to **Needs reconnect** (error `insufficient_scope`) and waits in the queue; the owner clicks **Reconnect Gmail** once and ticks both permissions.
 
 **Per person, once**
 1. An admin: Admin -> Mailboxes -> Add mailbox. Address, owner, status **Warming up**, Auth **Connect Gmail (owner)**.
-2. The owner: Overview -> **My Gmail** -> **Connect Gmail**. On Google's screen sign in with the same work account and tick "Send email on your behalf". Overview then says "Gmail connected".
+2. The owner: Overview -> **My Gmail** -> **Connect Gmail**. On Google's screen sign in with the same work account and tick both "Send email on your behalf" and "Manage drafts and send emails". Overview then says "Gmail connected". If either box is left unticked, nothing is stored and Overview asks to connect again.
 3. Admin -> Mailboxes -> **Test connection**.
 
 Connecting never creates a mailbox; the address must already be added by an admin, and the Google account must match it exactly.
@@ -412,7 +414,12 @@ Connecting never creates a mailbox; the address must already be added by an admi
 
 **Disconnect.** The owner (or an admin, from the mailbox row) clicks Disconnect. This revokes the grant at Google and deletes the stored token. The person may be asked to approve again at their next sign-in.
 
-**Only OAuth mailboxes can be connected.** Connect Gmail works only for a mailbox whose Auth mode is *Connect Gmail*; for a domain-wide-delegation mailbox it answers "no mailbox" and stores nothing. To move a mailbox from OAuth to domain-wide delegation: the owner (or an admin) clicks **Disconnect** first (this revokes the grant at Google and deletes the stored token), then an admin changes the mailbox's Auth mode to domain-wide delegation.
+**Only OAuth mailboxes can be connected.** Connect Gmail works only for a mailbox whose Auth mode is *Connect Gmail*; for a domain-wide-delegation mailbox it answers "no mailbox" and stores nothing. The Auth mode is chosen only when an admin **adds** the mailbox; there is no edit for it in the app. To change it (for example from OAuth to domain-wide delegation): the owner (or an admin) clicks **Disconnect** first (this revokes the grant at Google and deletes the stored token), then either delete the mailbox and add it again with the new Auth mode, or run in the Supabase SQL editor:
+
+```sql
+update mailboxes set auth_mode = 'dwd', oauth_status = null, oauth_error = null, oauth_connected_at = null
+ where email = 'rep@yourcompany.com';
+```
 
 **Rotating `GMAIL_TOKEN_ENC_KEY`** (or if it leaked). Do section 8 step 4 first if a leak is suspected. Generate a new key and put it into Vercel Production, then redeploy. All stored tokens stop working: every OAuth mailbox shows Needs reconnect and each owner clicks Reconnect Gmail. There is no other migration. Generate the key without displaying it: `openssl rand -base64 32` straight into the Vercel prompt, never into chat or a ticket.
 
@@ -422,11 +429,11 @@ Order matters: the code reads the `0008` columns, so the database migration must
 
 1. Supabase: apply pending migrations `0001` to `0008` in order (Step 2). Before 0004 create the Vault secret `app_base_url` = `https://vigor-outreach.vercel.app`. Ensure `app_settings.allowed_domain` is the company domain, the `engine-tick` cron job is active, and the Data API does not expose `public` or `private`. Verify 8 rows in `supabase_migrations.schema_migrations`.
 2. Merge the branch to `main`; Production deploys with `SENDING_ENABLED=false`.
-3. Google Cloud console -> the existing Web OAuth client -> Authorised redirect URIs: add `https://vigor-outreach.vercel.app/api/gmail/callback` and keep the Supabase `.../auth/v1/callback`. Confirm the Gmail API is enabled, the consent screen is *Internal*, and `gmail.send` is in its scope list.
+3. Google Cloud console -> the existing Web OAuth client -> Authorised redirect URIs: add `https://vigor-outreach.vercel.app/api/gmail/callback` and keep the Supabase `.../auth/v1/callback`. Confirm the Gmail API is enabled, the consent screen is *Internal*, and both `gmail.send` and `gmail.compose` are in its scope list. `gmail.compose` is a Restricted scope: that is fine while the consent screen is Internal, but it would need Google's verification if the app were ever made External. Mailboxes connected before `gmail.compose` was added must reconnect once to use draft mode.
 4. Vercel -> Production env (Sensitive): `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`. Not in Preview. A Google OAuth client secret may be viewable only once: if the existing Web client's secret is no longer viewable, add a **second** secret to that client in Google Cloud and use it for `GOOGLE_OAUTH_CLIENT_SECRET`, leaving the one Supabase Auth uses alone.
 5. Vercel Production: `APP_BASE_URL=https://vigor-outreach.vercel.app`; confirm `SENDING_ENABLED=false`, `ALLOWED_DOMAIN`, `UNSUBSCRIBE_SECRET`, `COMPANY_POSTAL_ADDRESS`, `DATABASE_URL`, `DATABASE_CA_CERT` exist.
 6. Create `CRON_SECRET` and `GMAIL_TOKEN_ENC_KEY` without showing them: generate into a private file (`umask 077; openssl rand -hex 32 > cron_secret; openssl rand -base64 32 > token_key`), pipe each into `vercel env add NAME production --sensitive < file`, load `cron_secret` into the Supabase Vault as `cron_secret` with the value passed as a psql variable read from the file (never typed inline), then `shred -u` both files. Verify by name only.
-   **Without a CLI:** in your own terminal run `openssl rand -base64 32` (once for each secret), paste each value into the Vercel dashboard -> Settings -> Environment Variables as `CRON_SECRET` / `GMAIL_TOKEN_ENC_KEY` (Production, Sensitive), and for the cron secret paste the same value into the Supabase SQL editor: `select vault.create_secret('<value>', 'cron_secret');`. Never paste a secret into chat or a ticket.
+   **Without a CLI:** in your own terminal run `openssl rand -hex 32` for `CRON_SECRET` and `openssl rand -base64 32` for `GMAIL_TOKEN_ENC_KEY`, paste each value into the Vercel dashboard -> Settings -> Environment Variables as `CRON_SECRET` / `GMAIL_TOKEN_ENC_KEY` (Production, Sensitive), and for the cron secret paste the same value into the Supabase SQL editor: `select vault.create_secret('<value>', 'cron_secret');`. Never paste a secret into chat or a ticket.
 7. Supabase Auth -> URL Configuration: Site URL `https://vigor-outreach.vercel.app`; Redirect URLs include `https://vigor-outreach.vercel.app/auth/callback`; remove stale preview URLs.
 8. Redeploy Production. Check `POST /api/engine/tick` without auth returns 401. Before `CRON_SECRET` is set the tick returns `500 not_configured`; once it is set, with `SENDING_ENABLED=false`, it returns `200` with `"aborted":"config"` (`net._http_response` shows this each minute). Make sure Vercel Deployment Protection does not cover the production domain, or the scheduler gets 401.
 9. Sign in on the production domain, confirm your role is admin, add your own mailbox (Warming up, Connect Gmail), then Connect Gmail on Overview. Check `oauth_status='connected'`, `warmup_started_on` is today and there is exactly one token row (never select the token column). Make sure no other mailboxes or scheduled campaigns exist.
