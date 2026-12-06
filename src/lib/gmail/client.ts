@@ -1,4 +1,6 @@
 import { google } from "googleapis";
+import { refreshAccessToken } from "./oauth";
+import { TokenDecryptError, decryptToken } from "./token-crypto";
 
 export interface Sender {
   /** True when nothing reaches Gmail (dry-run). The engine skips dedupe side effects then (R24). */
@@ -55,12 +57,32 @@ export class GmailSendError extends Error {
  */
 export class GmailAuthError extends Error {
   readonly oauthError: string;
-  constructor(oauthError: string) {
+  /** True when only this mailbox's grant is broken (per-user OAuth); false = app-wide (abort the tick). */
+  readonly mailboxScoped: boolean;
+  constructor(oauthError: string, mailboxScoped = false) {
     super(`Gmail OAuth token request failed: ${oauthError}`);
     this.name = "GmailAuthError";
     this.oauthError = oauthError;
+    this.mailboxScoped = mailboxScoped;
   }
 }
+
+/** An OAuth mailbox has no usable stored grant. Nothing was claimed or sent: the message waits. */
+export class MailboxNotConnected extends Error {
+  constructor() {
+    super("Mailbox is not connected to Gmail");
+    this.name = "MailboxNotConnected";
+  }
+}
+
+export type MailboxAuth =
+  | { mode: "dwd" }
+  | {
+      mode: "oauth";
+      mailboxId: string;
+      status: "connected" | "needs_reconnect" | null;
+      refreshTokenEnc: string | null;
+    };
 
 const TOKEN_ENDPOINT = "https://oauth2.googleapis.com/token";
 
@@ -198,6 +220,59 @@ export function gmailSenderFor(
   };
 }
 
+/**
+ * Gmail sender for a mailbox that connected its own account (per-user OAuth, send-only).
+ * Allowlist and kill switch first, then connection state, all before any decrypt or network call.
+ * Each send refreshes explicitly; the access token lives only in that call. The Gmail client
+ * holds an access token and NO refresh token, so googleapis cannot refresh-and-retry a send.
+ */
+export function oauthSenderFor(
+  mailboxEmail: string,
+  allowed: Set<string>,
+  auth: Extract<MailboxAuth, { mode: "oauth" }>,
+  env: Env = process.env,
+  fetchImpl: typeof fetch = fetch,
+): Sender {
+  const mailbox = mailboxEmail.trim().toLowerCase();
+  if (!allowed.has(mailbox)) throw new NotAllowedMailbox(mailbox);
+  if (env.SENDING_ENABLED !== "true") throw new SendingDisabled();
+  // A token row wins over status: an admin-set 'connected' with no token is still not connected.
+  if (!auth.refreshTokenEnc || auth.status !== "connected") throw new MailboxNotConnected();
+  const enc = auth.refreshTokenEnc;
+
+  return {
+    dryRun: false,
+    async send(raw, threadId) {
+      // Refresh phase: every failure here is GmailAuthError/GmailConfigError, pre-send (never ambiguous).
+      let refreshToken: string;
+      try {
+        refreshToken = decryptToken(enc, `${auth.mailboxId}:${mailbox}`, env);
+      } catch (err) {
+        if (err instanceof TokenDecryptError) throw new GmailAuthError("token_undecryptable", true);
+        throw err;
+      }
+      const { accessToken } = await refreshAccessToken(refreshToken, env, fetchImpl);
+
+      const oauth = new google.auth.OAuth2();
+      oauth.setCredentials({ access_token: accessToken });
+      const api = google.gmail({ version: "v1", auth: oauth });
+      try {
+        const res = await api.users.messages.send(
+          { userId: "me", requestBody: { raw, ...(threadId !== undefined ? { threadId } : {}) } },
+          NO_RETRY,
+        );
+        return { id: res.data.id as string, threadId: res.data.threadId as string };
+      } catch (err) {
+        throw wrap(err);
+      }
+    },
+    async createDraft() {
+      // Defence in depth: the engine refuses draft mode for OAuth mailboxes before getting here.
+      throw new GmailConfigError("draft_unsupported_oauth");
+    },
+  };
+}
+
 /** Logs only kind/bytes/threadId; never the raw body or recipients. */
 export function dryRunSender(log: (e: object) => void): Sender {
   let n = 0;
@@ -226,8 +301,14 @@ export function liveSendingEnabled(env: Env = process.env): boolean {
 }
 
 /** Real Gmail only when liveSendingEnabled(env); otherwise dry-run. */
-export function senderFromEnv(mailboxEmail: string, allowed: Set<string>, env: Env = process.env): Sender {
-  return liveSendingEnabled(env)
-    ? gmailSenderFor(mailboxEmail, allowed, env)
-    : dryRunSender((e) => console.info(e));
+export function senderFromEnv(
+  mailboxEmail: string,
+  allowed: Set<string>,
+  env: Env = process.env,
+  auth: MailboxAuth = { mode: "dwd" },
+): Sender {
+  if (!liveSendingEnabled(env)) return dryRunSender((e) => console.info(e));
+  return auth.mode === "oauth"
+    ? oauthSenderFor(mailboxEmail, allowed, auth, env)
+    : gmailSenderFor(mailboxEmail, allowed, env);
 }

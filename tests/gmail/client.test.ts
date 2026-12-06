@@ -3,13 +3,21 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 const send = vi.fn();
 const draftsCreate = vi.fn();
 const JWT = vi.fn();
+const OAuth2 = vi.fn();
+const setCredentials = vi.fn();
 const gmailFactory = vi.fn(() => ({
   users: { messages: { send }, drafts: { create: draftsCreate } },
 }));
 
 vi.mock("googleapis", () => ({
   google: {
-    auth: { JWT: function (this: unknown, ...a: unknown[]) { JWT(...a); } },
+    auth: {
+      JWT: function (this: unknown, ...a: unknown[]) { JWT(...a); },
+      OAuth2: function (this: { setCredentials: unknown }, ...a: unknown[]) {
+        OAuth2(...a);
+        this.setCredentials = setCredentials;
+      },
+    },
     gmail: (...a: unknown[]) => gmailFactory(...(a as [])),
   },
 }));
@@ -24,7 +32,12 @@ import {
   GmailConfigError,
   GmailAuthError,
   SendingDisabled,
+  MailboxNotConnected,
+  oauthSenderFor,
+  type MailboxAuth,
 } from "@/lib/gmail/client";
+import { encryptToken } from "@/lib/gmail/token-crypto";
+import { randomBytes } from "node:crypto";
 
 const KEY = { client_email: "sa@proj.iam.gserviceaccount.com", private_key: "-----BEGIN PRIVATE KEY-----\nXX\n-----END PRIVATE KEY-----\n" };
 const KEY_B64 = Buffer.from(JSON.stringify(KEY)).toString("base64");
@@ -321,5 +334,159 @@ describe("senderFromEnv", () => {
     expect(liveSendingEnabled({ SENDING_ENABLED: "true", VERCEL_ENV: "preview" })).toBe(false);
     expect(liveSendingEnabled({ SENDING_ENABLED: "TRUE", VERCEL_ENV: "production" })).toBe(false);
     expect(liveSendingEnabled({ VERCEL_ENV: "production" })).toBe(false);
+  });
+});
+
+describe("oauthSenderFor", () => {
+  const SEND_SCOPE = "https://www.googleapis.com/auth/gmail.send";
+  const encKey = randomBytes(32).toString("base64");
+  const env = {
+    SENDING_ENABLED: "true",
+    GOOGLE_OAUTH_CLIENT_ID: "cid",
+    GOOGLE_OAUTH_CLIENT_SECRET: "csecret",
+    GMAIL_TOKEN_ENC_KEY: encKey,
+  };
+  const oauthAuth = (over: Partial<Extract<MailboxAuth, { mode: "oauth" }>> = {}) => ({
+    mode: "oauth" as const,
+    mailboxId: "mb-1",
+    status: "connected" as const,
+    refreshTokenEnc: encryptToken("RT-SECRET", "mb-1:a@vigor.com", env),
+    ...over,
+  });
+  const jsonRes = (status: number, body: unknown) =>
+    new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+  const okFetch = () => vi.fn(async () => jsonRes(200, { access_token: "AT-SECRET", scope: `openid email ${SEND_SCOPE}` }));
+  const asFetch = (f: unknown) => f as typeof fetch;
+
+  it("refreshes, then sends with an access-token-only client and NO_RETRY", async () => {
+    send.mockResolvedValue({ data: { id: "m1", threadId: "t1" } });
+    const f = okFetch();
+    const s = oauthSenderFor("A@Vigor.com", allowed, oauthAuth(), env, asFetch(f));
+    expect(s.dryRun).toBe(false);
+    await expect(s.send("RAW", "T")).resolves.toEqual({ id: "m1", threadId: "t1" });
+    expect(new URLSearchParams((f.mock.calls[0] as unknown as [string, RequestInit])[1].body as string).get("refresh_token")).toBe("RT-SECRET");
+    expect(OAuth2).toHaveBeenCalledWith();
+    expect(setCredentials).toHaveBeenCalledTimes(1);
+    expect(setCredentials).toHaveBeenCalledWith({ access_token: "AT-SECRET" });
+    expect(send).toHaveBeenCalledWith(
+      { userId: "me", requestBody: { raw: "RAW", threadId: "T" } },
+      NO_RETRY,
+    );
+    expect(JWT).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["invalid_grant", 400, true],
+    ["admin_policy_enforced", 400, true],
+    ["invalid_client", 401, false],
+  ])("refresh %s -> GmailAuthError mailboxScoped=%s and messages.send never called", async (code, status, scoped) => {
+    const f = vi.fn(async () => jsonRes(status, { error: code }));
+    const s = oauthSenderFor("a@vigor.com", allowed, oauthAuth(), env, asFetch(f));
+    const err = await s.send("RAW").catch((e) => e);
+    expect(err).toBeInstanceOf(GmailAuthError);
+    expect(err.oauthError).toBe(code);
+    expect(err.mailboxScoped).toBe(scoped);
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("granted scopes without gmail.send -> insufficient_scope, mailbox-scoped, no send", async () => {
+    const f = vi.fn(async () => jsonRes(200, { access_token: "AT", scope: "openid email" }));
+    const s = oauthSenderFor("a@vigor.com", allowed, oauthAuth(), env, asFetch(f));
+    const err = await s.send("RAW").catch((e) => e);
+    expect(err).toMatchObject({ name: "GmailAuthError", oauthError: "insufficient_scope", mailboxScoped: true });
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("503 / network error from the token endpoint -> token_endpoint, app-scoped, no send", async () => {
+    for (const f of [vi.fn(async () => jsonRes(503, {})), vi.fn(async () => { throw new TypeError("fetch failed"); })]) {
+      const s = oauthSenderFor("a@vigor.com", allowed, oauthAuth(), env, asFetch(f));
+      const err = await s.send("RAW").catch((e) => e);
+      expect(err).toMatchObject({ name: "GmailAuthError", oauthError: "token_endpoint", mailboxScoped: false });
+    }
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("undecryptable token (wrong key or tampered) -> token_undecryptable, mailbox-scoped, no fetch", async () => {
+    const f = okFetch();
+    const bad = oauthAuth({ refreshTokenEnc: encryptToken("RT", "other-mb:a@vigor.com", env) });
+    const err = await oauthSenderFor("a@vigor.com", allowed, bad, env, asFetch(f)).send("RAW").catch((e) => e);
+    expect(err).toMatchObject({ name: "GmailAuthError", oauthError: "token_undecryptable", mailboxScoped: true });
+    expect(f).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("malformed GMAIL_TOKEN_ENC_KEY or missing client secret -> GmailConfigError", async () => {
+    const e1 = await oauthSenderFor("a@vigor.com", allowed, oauthAuth(), { ...env, GMAIL_TOKEN_ENC_KEY: "short" }, asFetch(okFetch())).send("RAW").catch((e) => e);
+    expect(e1).toBeInstanceOf(GmailConfigError);
+    const e2 = await oauthSenderFor("a@vigor.com", allowed, oauthAuth(), { ...env, GOOGLE_OAUTH_CLIENT_SECRET: undefined }, asFetch(okFetch())).send("RAW").catch((e) => e);
+    expect(e2).toBeInstanceOf(GmailConfigError);
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("Gmail 500 after a successful refresh -> GmailSendError (ambiguous path), one send attempt", async () => {
+    send.mockRejectedValue(Object.assign(new Error("backend"), { code: 500, response: { status: 500 } }));
+    const s = oauthSenderFor("a@vigor.com", allowed, oauthAuth(), env, asFetch(okFetch()));
+    const err = await s.send("RAW").catch((e) => e);
+    expect(err).toBeInstanceOf(GmailSendError);
+    expect(err.status).toBe(500);
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it("access token and refresh token never appear in thrown errors", async () => {
+    send.mockRejectedValue(Object.assign(new Error("backend"), { code: 500, config: { headers: { Authorization: "Bearer AT-SECRET" } } }));
+    const err = await oauthSenderFor("a@vigor.com", allowed, oauthAuth(), env, asFetch(okFetch())).send("RAW").catch((e) => e);
+    const dump = JSON.stringify([err.message, err.cause, err.stack]);
+    expect(dump).not.toContain("AT-SECRET");
+    expect(dump).not.toContain("RT-SECRET");
+  });
+
+  it("not in allowed -> NotAllowedMailbox before any decrypt", () => {
+    expect(() => oauthSenderFor("x@evil.com", allowed, oauthAuth(), { ...env, GMAIL_TOKEN_ENC_KEY: "broken" })).toThrow(NotAllowedMailbox);
+  });
+
+  it("SENDING_ENABLED off -> SendingDisabled", () => {
+    expect(() => oauthSenderFor("a@vigor.com", allowed, oauthAuth(), { ...env, SENDING_ENABLED: "false" })).toThrow(SendingDisabled);
+  });
+
+  it("no token row -> MailboxNotConnected even when status says connected", () => {
+    expect(() => oauthSenderFor("a@vigor.com", allowed, oauthAuth({ refreshTokenEnc: null }), env)).toThrow(MailboxNotConnected);
+  });
+
+  it.each(["needs_reconnect", null] as const)("status %s -> MailboxNotConnected", (status) => {
+    expect(() => oauthSenderFor("a@vigor.com", allowed, oauthAuth({ status }), env)).toThrow(MailboxNotConnected);
+  });
+
+  it("createDraft is refused with GmailConfigError and touches nothing", async () => {
+    const f = okFetch();
+    const err = await oauthSenderFor("a@vigor.com", allowed, oauthAuth(), env, asFetch(f)).createDraft("RAW").catch((e) => e);
+    expect(err).toBeInstanceOf(GmailConfigError);
+    expect(err.message).toBe("draft_unsupported_oauth");
+    expect(f).not.toHaveBeenCalled();
+    expect(draftsCreate).not.toHaveBeenCalled();
+  });
+});
+
+describe("senderFromEnv with oauth auth", () => {
+  it("is dry-run outside production, even for an unconnected oauth mailbox", () => {
+    const s = senderFromEnv("a@vigor.com", allowed, { SENDING_ENABLED: "true" }, {
+      mode: "oauth", mailboxId: "mb-1", status: null, refreshTokenEnc: null,
+    });
+    expect(s.dryRun).toBe(true);
+  });
+
+  it("in production dispatches to the oauth sender", () => {
+    expect(() =>
+      senderFromEnv("a@vigor.com", allowed, { SENDING_ENABLED: "true", VERCEL_ENV: "production" }, {
+        mode: "oauth", mailboxId: "mb-1", status: null, refreshTokenEnc: null,
+      }),
+    ).toThrow(MailboxNotConnected);
+  });
+
+  it("DWD stays the default", () => {
+    expect(senderFromEnv("a@vigor.com", allowed, { SENDING_ENABLED: "true", VERCEL_ENV: "production" }).dryRun).toBe(false);
+  });
+
+  it("GmailAuthError defaults mailboxScoped=false", () => {
+    expect(new GmailAuthError("invalid_grant").mailboxScoped).toBe(false);
   });
 });
