@@ -75,7 +75,7 @@ export async function saveConnection(
               and m.status = 'warming'
               and not exists (select 1 from messages g where g.mailbox_id = m.id
                                and g.status in ('sent', 'drafted', 'sending', 'unknown')) as first_connect
-       from mailboxes m where m.id = $1 and m.owner_id = $2 for update`,
+       from mailboxes m where m.id = $1 and m.owner_id = $2 and m.auth_mode = 'oauth' for update`,
     [mailboxId, actorId],
   );
   const mb = rows[0];

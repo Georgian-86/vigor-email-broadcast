@@ -81,6 +81,7 @@ beforeEach(async () => {
   const otherId = await createUser(`sam@${DOMAIN}`);
   otherRep = { id: otherId, email: `sam@${DOMAIN}`, role: "rep" };
   mailboxId = await createMailbox(repId, { email: rep.email, status: "warming" });
+  await pool.query("update mailboxes set auth_mode = 'oauth' where id = $1", [mailboxId]);
 });
 
 describe("completeConnect", () => {
@@ -158,7 +159,7 @@ describe("completeConnect", () => {
     e.exchange.mockRejectedValue(new GmailConfigError("x"));
     expect(await completeConnect(rep, params(), e)).toBe("config");
     expect(await tokenRows()).toHaveLength(0);
-    expect((await mailbox()).auth_mode).toBe("dwd");
+    expect((await mailbox()).oauth_status).toBeNull();
   });
 
   it("only an invalid_grant exchange failure is 'denied'; other OAuth errors are 'config'", async () => {
@@ -183,7 +184,7 @@ describe("completeConnect", () => {
     const saved = await withSvc((c) => saveConnection(c, mailboxId, rep.email, REFRESH, "g", ["openid", SEND], rep.id, ENV));
     expect(saved).toBe(false);
     expect(await tokenRows()).toHaveLength(0);
-    expect((await mailbox()).auth_mode).toBe("dwd");
+    expect((await mailbox()).oauth_status).toBeNull();
     expect(await q("select 1 from events where type = 'mailbox.gmail_connected'")).toHaveLength(0);
   });
 
@@ -204,10 +205,11 @@ describe("completeConnect", () => {
     expect(auth).toMatchObject({ mode: "oauth", status: "connected", mailboxId });
   });
 
-  it("a DWD mailbox is switched to OAuth by its owner connecting", async () => {
+  it("a DWD mailbox cannot be connected by its owner: no_mailbox, nothing stored", async () => {
+    await pool.query("update mailboxes set auth_mode = 'dwd' where id = $1", [mailboxId]);
+    expect(await completeConnect(rep, params(), deps())).toBe("no_mailbox");
     expect((await mailbox()).auth_mode).toBe("dwd");
-    await completeConnect(rep, params(), deps());
-    expect((await mailbox()).auth_mode).toBe("oauth");
+    expect(await q("select 1 from private.mailbox_oauth_tokens")).toHaveLength(0);
   });
 
   it("first connect resets warmup_started_on to today; reconnect after a sent message does not", async () => {
@@ -312,6 +314,7 @@ describe("disconnectMailbox", () => {
   });
 
   it("a mailbox that was never connected: 'not_connected', no audit, nothing changed", async () => {
+    await pool.query("update mailboxes set auth_mode = 'dwd' where id = $1", [mailboxId]);
     expect(await disconnectMailbox(rep, mailboxId, { env: ENV, revoke: vi.fn() })).toBe("not_connected");
     expect(await q("select 1 from events where type = 'mailbox.gmail_disconnected'")).toHaveLength(0);
   });

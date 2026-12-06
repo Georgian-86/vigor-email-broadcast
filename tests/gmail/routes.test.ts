@@ -80,6 +80,16 @@ describe("connect route", () => {
   });
 });
 
+describe("connect route: DWD mailboxes", () => {
+  it("only an auth_mode='oauth' mailbox is eligible; a DWD one is no_mailbox with no cookie", async () => {
+    query.mockResolvedValue({ rowCount: 0 }); // what the DB returns for a DWD mailbox under the filter
+    const res = await connect(post("/api/gmail/connect", BASE));
+    expect(res.headers.get("location")).toBe(`${BASE}/?gmail=no_mailbox`);
+    expect(setCookie(res)).toBe("");
+    expect(String(query.mock.calls[0][0])).toMatch(/auth_mode = 'oauth'/);
+  });
+});
+
 describe("disconnect route", () => {
   const form = (id: string) => {
     const f = new FormData();

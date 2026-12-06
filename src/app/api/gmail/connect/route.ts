@@ -24,7 +24,7 @@ export async function POST(request: NextRequest) {
   if (!user) return NextResponse.redirect(new URL("/login", base), 303);
 
   const owned = await withService(async (c) =>
-    (await c.query("select 1 from mailboxes where email = $1 and owner_id = $2", [user.email.trim().toLowerCase(), user.id])).rowCount,
+    (await c.query("select 1 from mailboxes where email = $1 and owner_id = $2 and auth_mode = 'oauth'", [user.email.trim().toLowerCase(), user.id])).rowCount,
   );
   if (!owned) return back(base, "no_mailbox");
 

@@ -119,7 +119,7 @@ export async function completeConnect(
 
   const mailbox = await withService(async (c) => {
     const { rows } = await c.query<{ id: string }>(
-      "select id from mailboxes where email = $1 and owner_id = $2",
+      "select id from mailboxes where email = $1 and owner_id = $2 and auth_mode = 'oauth'",
       [email, session.id],
     );
     return rows[0];

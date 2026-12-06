@@ -1092,6 +1092,7 @@ describe("per-user OAuth mailboxes", () => {
     const { withService } = await import("@/lib/db/server");
     const { saveConnection } = await import("@/lib/gmail/oauth-store");
     const { randomBytes } = await import("node:crypto");
+    await withService((c) => c.query("update mailboxes set auth_mode = 'oauth' where id = $1", [mailboxId])); // admin sets the mode
     await withService((c) =>
       saveConnection(c, mailboxId, mailboxEmail, "1//RT", "sub-1", ["openid"], ownerId, {
         GMAIL_TOKEN_ENC_KEY: randomBytes(32).toString("base64"),

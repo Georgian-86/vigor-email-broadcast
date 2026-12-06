@@ -234,6 +234,7 @@ describe("testMailbox", () => {
     const { id } = await addMailbox(admin, mailboxInput(), ENV);
     const { withService } = await import("@/lib/db/server");
     const { saveConnection } = await import("@/lib/gmail/oauth-store");
+    await withService((c) => c.query("update mailboxes set auth_mode = 'oauth' where id = $1", [id])); // admin sets the mode
     const key = Buffer.alloc(32, 7).toString("base64");
     await withService((c) => saveConnection(c, id, "maya@vigor.test", "1//RT", "s", ["openid"], ownerId, { GMAIL_TOKEN_ENC_KEY: key }));
     const res = await testMailbox(admin, id, {

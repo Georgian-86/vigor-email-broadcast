@@ -109,9 +109,14 @@ export interface TestMailboxResult {
   dryRun?: boolean;
 }
 
-function readable(err: unknown): string {
-  if (err instanceof GmailConfigError)
-    return "Gmail credentials are not configured correctly. Check GOOGLE_SA_KEY_B64 in this environment.";
+export function readable(err: unknown): string {
+  if (err instanceof GmailConfigError) {
+    // Name only the setting that is actually wrong; the message of a GmailConfigError is a fixed string.
+    const names = ["GOOGLE_SA_KEY_B64", "GMAIL_TOKEN_ENC_KEY", "GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET"].filter(
+      (n) => err.message.includes(n),
+    );
+    return `Gmail credentials are not configured correctly. Check ${names.length ? names.join(" / ") : "the Gmail settings"} in this environment.`;
+  }
   if (err instanceof MailboxNotConnected)
     return "This mailbox is not connected. The owner must click Connect Gmail.";
   if (err instanceof GmailAuthError && err.mailboxScoped)
