@@ -32,7 +32,7 @@ const SET_B = [
   "nadia.cole@larkspur-group.example",
   "pavel.novak@redcliff-works.example",
 ];
-const TEMPLATE_NAMES = ["Agency intro", "Studio intro"];
+const TEMPLATE_NAMES = ["Agency intro", "Studio intro", "Q1 studio note", "Q1 studio note (copy)"];
 const CAMPAIGN_NAMES = ["Spring agency outreach", "Q1 studio outreach", "Harbor studios, January"];
 
 const LINT_TEMPLATE = {
@@ -52,7 +52,7 @@ const pool = new Pool({
   connectionString: process.env.DATABASE_URL ?? "postgresql://postgres:postgres@localhost:5432/vigor_dev",
 });
 let userId = "";
-const seeded: { draft: string; live: string; template: string } = { draft: "", live: "", template: "" };
+const seeded = { draft: "", live: "", template: "", liveTemplate: "" };
 
 async function cleanup() {
   const camps = await pool.query<{ id: string }>(
@@ -101,6 +101,12 @@ async function seed() {
     [userId, LINT_TEMPLATE.name, LINT_TEMPLATE.subject, LINT_TEMPLATE.body_text, LINT_TEMPLATE.body_html],
   );
   seeded.template = t.rows[0].id;
+  // The live campaign's template: locked while the campaign runs (R28).
+  const lt = await pool.query<{ id: string }>(
+    "insert into templates (owner_id, name, subject, body_text) values ($1, 'Q1 studio note', $2, $3) returning id",
+    [userId, "A launch idea for {{company|your studio}}", "Hi {{first_name|there}},\n\nA short note about launch sites.\n\nMaya"],
+  );
+  seeded.liveTemplate = lt.rows[0].id;
 
   // A draft with everything chosen, for screenshots of every wizard step.
   const draft = await pool.query<{ id: string }>(
@@ -129,7 +135,7 @@ async function seed() {
   seeded.live = live.rows[0].id;
   await pool.query("insert into campaign_steps (campaign_id, step_no, template_id) values ($1, 0, $2)", [
     seeded.live,
-    seeded.template,
+    seeded.liveTemplate,
   ]);
   const statuses = ["sent", "sent", "sent", "failed", "queued", "queued"];
   for (const [i, email] of SET_B.entries()) {
@@ -167,8 +173,11 @@ async function settle(page: Page) {
   await page.evaluate(() => document.fonts.ready);
   await page.waitForLoadState("networkidle");
 }
-const shot = (page: Page, name: string, fullPage = true) =>
-  page.screenshot({ path: path.join(OUT, `${name}.png`), fullPage, animations: "disabled" });
+/** Full-page shots pin the wizard's sticky footer in place so it does not cover content mid-page. */
+async function shot(page: Page, name: string, fullPage = true) {
+  if (fullPage) await page.addStyleTag({ content: "[data-wizard-footer]{position:static !important}" });
+  await page.screenshot({ path: path.join(OUT, `${name}.png`), fullPage, animations: "disabled" });
+}
 async function useTheme(page: Page, theme: (typeof THEMES)[number]) {
   await page.context().addCookies([{ name: "theme", value: theme, url: "http://localhost:3000" }]);
 }
@@ -206,6 +215,18 @@ for (const theme of THEMES) {
       await shot(page, `template-editor-html-${theme}`);
     });
 
+    test("a template used by a live campaign is read-only (R28)", async ({ page }) => {
+      await useTheme(page, theme);
+      await page.goto(`/templates/${seeded.liveTemplate}`);
+      await expect(page.getByText("Used by 1 live campaign. Duplicate it to make changes.")).toBeVisible();
+      await expect(page.getByLabel("Subject")).toHaveAttribute("readonly", "");
+      await expect(page.getByLabel("Plain-text version")).toHaveAttribute("readonly", "");
+      await expect(page.getByRole("button", { name: "Save template" })).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "Duplicate" })).toBeVisible();
+      await settle(page);
+      await shot(page, `template-editor-locked-${theme}`);
+    });
+
     test("templates and campaigns lists", async ({ page }) => {
       await useTheme(page, theme);
       await page.goto("/templates");
@@ -226,6 +247,11 @@ for (const theme of THEMES) {
         if (s === "contacts") await expect(page.getByText("5 of 6 selected")).toBeVisible();
         if (s === "review") {
           await expect(page.getByText("Sending is off in this environment")).toBeVisible();
+          // I2: one figure for the start day. The draft starts 4 Jan 2027, past the warm-up ramp.
+          const cap = page.locator("dl, div").filter({ has: page.getByText("Cap on start day", { exact: true }) }).last();
+          await expect(cap).toContainText("100");
+          await expect(cap).toContainText("Warm-up finished by then");
+          await expect(page.getByText(/^100 on the first day, ending about/)).toBeVisible();
           await expect(page.getByRole("button", { name: "Schedule 5 emails" })).toBeEnabled();
         }
         await settle(page);
@@ -280,8 +306,18 @@ test.describe("end to end", () => {
       "Hi {{first_name|there}},\n\nWe build launch sites for studios like {{company|yours}}. Open to a short call?\n\nMaya",
     );
     await page.getByRole("button", { name: "Add an HTML version" }).click();
-    await page.getByLabel("HTML version", { exact: false }).fill('<p>Hi {{first_name|there}}</p><img src="https://t.example/open.gif">');
-    await expect(page.getByRole("alert").filter({ hasText: "Fix before saving" })).toContainText("<img");
+    await page
+      .getByLabel("HTML version", { exact: false })
+      .fill(
+        '<p style="background:u&#114;l(https://t.example/p.gif)">Hi {{first_name|there}}</p>' +
+          '<img src="https://t.example/open.gif"><a href="java&#x09;script:alert(1)">site</a>',
+      );
+    const blocking = page.getByRole("alert").filter({ hasText: "Fix before saving" });
+    await expect(blocking).toContainText("Remove <img>");
+    await expect(blocking).toContainText("Remove style= attributes");
+    await expect(blocking).toContainText('The link "javascript:alert(1)"');
+    await settle(page);
+    await shot(page, "template-editor-violation-dark", false); // viewport: the sticky sidebar breaks full-page shots
     await page.getByRole("button", { name: "Save template" }).click();
     await expect(page).toHaveURL(/\/templates\/new$/); // blocked client-side
     await page.getByRole("button", { name: "Remove HTML version" }).click();
@@ -289,6 +325,15 @@ test.describe("end to end", () => {
     await page.getByRole("button", { name: "Save template" }).click();
     await expect(page).toHaveURL(/\/templates\/[0-9a-f-]{36}$/);
     await expect(page.getByRole("heading", { name: "Studio intro", level: 1 })).toBeVisible();
+  });
+
+  test("a locked template is duplicated into an editable copy", async ({ page }) => {
+    await page.goto(`/templates/${seeded.liveTemplate}`);
+    await page.getByRole("button", { name: "Duplicate" }).click();
+    await expect(page).not.toHaveURL(new RegExp(seeded.liveTemplate));
+    await expect(page.getByRole("heading", { name: "Q1 studio note (copy)", level: 1 })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Save template" })).toBeVisible();
+    await expect(page.getByLabel("Subject")).not.toHaveAttribute("readonly", "");
   });
 
   test("the wizard schedules a campaign; pause, resume and cancel work", async ({ page }) => {
@@ -336,8 +381,10 @@ test.describe("end to end", () => {
     await expect(page.locator('[aria-current="step"]')).toContainText("Review");
     await expect(page.getByText("Sending is off in this environment")).toBeVisible();
     const stats = page.getByRole("region", { name: "Review" });
-    await expect(stats.getByText("Warming up, week 2 of 4")).toBeVisible();
-    await expect(stats.locator("dd").filter({ hasText: "≈ 1" })).toBeVisible(); // 4 contacts at 40/day
+    // Starts 1 Feb 2027, after the ramp: the cap shown is that day's, the same one the ETA uses (I2).
+    await expect(stats.getByText("Warm-up finished by then")).toBeVisible();
+    await expect(stats.locator("dd").filter({ hasText: "≈ 1" })).toBeVisible(); // 4 contacts at 100/day
+    await expect(stats.getByText(/^100 on the first day/)).toBeVisible();
     await expect(page.getByText("09:30 to 16:30")).toBeVisible();
     await page.getByRole("button", { name: "Schedule 4 emails" }).click();
 
