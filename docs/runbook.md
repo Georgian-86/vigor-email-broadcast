@@ -59,11 +59,17 @@ If a check fails: SPF/DKIM/DMARC records not showing -> wrong host name or not y
    npx supabase link --project-ref <project-ref>
    npx supabase db push
    ```
-   Expected: migrations `0001_core` to `0006_template_guards` are applied. Verify in the SQL editor:
+   Expected: migrations `0001_core` to `0007_hardening` are applied (`0007_hardening` adds the sign-up domain guard, the `app_settings` table and the profile-row requirement on every row-level-security policy). Verify in the SQL editor:
    ```sql
    select version from supabase_migrations.schema_migrations order by version;
    ```
-   Expect 6 rows.
+   Expect 7 rows.
+   Then tell the database which Workspace domain may sign up (the same value as `ALLOWED_DOMAIN` on Vercel, lower case, no `@`):
+   ```sql
+   insert into app_settings (allowed_domain) values ('example.com');
+   select allowed_domain from app_settings;
+   ```
+   Expect 1 row. **Until this row exists every sign-up is refused** (the database fails closed; Google sign-in shows a "Database error saving new user" error). To change it later: `update app_settings set allowed_domain = 'new-domain.com';`
 3. **Vault secrets** for the cron job (section 3 explains the job). In the SQL editor. `app_base_url` has **no trailing slash**, and `cron_secret` is exactly the same value you will set as `CRON_SECRET` on Vercel (generate with `openssl rand -hex 32`):
    ```sql
    select vault.create_secret('https://outreach.example.com', 'app_base_url');
@@ -81,8 +87,16 @@ If a check fails: SPF/DKIM/DMARC records not showing -> wrong host name or not y
    select jobid, jobname, schedule, active from cron.job where jobname = 'engine-tick';
    ```
    Expect 1 row, schedule `* * * * *`, active `t`. **If 0 rows**: the migration's guard skipped the job because `pg_cron`, `pg_net` or Vault was not available. Enable both extensions (Dashboard -> Database -> Extensions), then re-run the `do $guard$ ... $guard$;` block from `supabase/migrations/0004_cron.sql` in the SQL editor.
-6. Database connection string (see section 4 for why): Dashboard -> Connect -> **Transaction pooler** (port **6543**). This is your `DATABASE_URL`.
-7. Check the database role (see section 5): run the SQL there before going further.
+6. **Close the Data API and other sign-up routes.** The app never uses Supabase's REST Data API (PostgREST); leaving it open lets anyone who can create a Supabase account query it.
+   - Dashboard -> Project Settings -> Data API (API settings): remove `public` from **Exposed schemas** (or switch the Data API off entirely). Save.
+   - Dashboard -> Authentication -> Sign In / Providers: **disable Email, Phone and Anonymous sign-ins**. Google must be the only enabled provider.
+   - Verify from any terminal (`SUPABASE_URL` and the anon key are in Dashboard -> Project Settings -> API):
+     ```
+     curl -s -i "$SUPABASE_URL/rest/v1/contacts?select=*" -H "apikey: $ANON_KEY"
+     ```
+     Expected: **no rows**. An error status is correct (e.g. `404`/`406` with "The schema must be one of the following" or a disabled-API message, or `401`/`403` permission denied). If you see `200` with a JSON array, stop: the Data API still exposes `public`.
+7. Database connection string (see section 4 for why): Dashboard -> Connect -> **Transaction pooler** (port **6543**). This is your `DATABASE_URL`.
+8. Check the database role (see section 5): run the SQL there before going further.
 
 ### Step 3. Vercel project
 
@@ -94,7 +108,7 @@ If a check fails: SPF/DKIM/DMARC records not showing -> wrong host name or not y
    | `NEXT_PUBLIC_SUPABASE_URL` | Supabase project URL (Dashboard -> Project Settings -> API) |
    | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | the anon (public) key from the same page |
    | `SUPABASE_SERVICE_ROLE_KEY` | the service-role key (server-only; never expose it) |
-   | `DATABASE_URL` | the transaction-pooler URL from Step 2.6 |
+   | `DATABASE_URL` | the transaction-pooler URL from Step 2.7 |
    | `GOOGLE_SA_KEY_B64` | base64 of the whole service-account JSON, on one line: `base64 -w0 key.json` (Linux) or `base64 -i key.json \| tr -d '\n'` (macOS) |
    | `ALLOWED_DOMAIN` | bare domain, e.g. `example.com` (no `@`) |
    | `CRON_SECRET` | same value as the Vault `cron_secret` |
@@ -242,7 +256,7 @@ Do these once before real reps use the tool, and after any change to auth or Sup
 **Reject path.** In a private/incognito window, open `APP_BASE_URL/login` and sign in with a Google account **outside** `ALLOWED_DOMAIN` (e.g. a personal Gmail).
 - Expected: you never get into the app. Either Google blocks it up front (Internal consent screen), or you land on `/login?error=domain` showing "Use your Vigor Google account".
 - Then browse to `APP_BASE_URL/`. Expected: redirected to `/login` (no session).
-- In the SQL editor: `select email from profiles where email = 'that-outsider@gmail.com';` Expect 0 rows. (A leftover row in Dashboard -> Authentication -> Users may exist; delete it.)
+- In the SQL editor: `select email from profiles where email = 'that-outsider@gmail.com';` Expect 0 rows. Since migration `0007_hardening` the database refuses the sign-up itself, so Dashboard -> Authentication -> Users should show no row for that account either (if one exists from before 0007, delete it).
 
 **Allowed account and sign-out.** Sign in with a team account on the allowed domain. Expect to land on the dashboard. Click **Sign out** (icon at the bottom of the sidebar). Expected: back at `/login`; opening `APP_BASE_URL/campaigns` redirects to `/login`; in browser dev tools -> Application -> Cookies the `sb-...-auth-token` cookies are gone.
 

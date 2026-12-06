@@ -1,6 +1,6 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { ForbiddenError, resolveUser, assertAdmin } from "@/lib/auth/require";
-import { closeDb, createUser, resetDb } from "../helpers/db";
+import { closeDb, createUser, resetDb, setAllowedDomain } from "../helpers/db";
 
 const devEnv = (email: string, role?: string) => ({
   NODE_ENV: "test",
@@ -56,6 +56,7 @@ describe("resolveUser", () => {
     expect(await resolveUser(async () => session, D)).toBeNull();
   });
   it("dev bypass creates a rep profile when missing and skips the session", async () => {
+    await setAllowedDomain("vigor.com"); // handle_new_user (0007) only admits the configured domain
     let called = false;
     const u = await resolveUser(async () => {
       called = true;

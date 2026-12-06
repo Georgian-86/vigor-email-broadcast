@@ -8,6 +8,17 @@ const root = path.resolve(__dirname, "../..");
 
 let pool: Pool | undefined;
 
+export const DEFAULT_TEST_DOMAIN = "vigor.test";
+
+/** Sets the one-row app_settings.allowed_domain that handle_new_user checks sign-ups against. */
+export async function setAllowedDomain(domain: string): Promise<void> {
+  await testPool().query(
+    `insert into app_settings (allowed_domain) values ($1)
+     on conflict (id) do update set allowed_domain = excluded.allowed_domain`,
+    [domain],
+  );
+}
+
 function testPool(): Pool {
   if (!pool) throw new Error("call resetDb() before using db helpers");
   return pool;
@@ -42,6 +53,8 @@ export async function resetDb(): Promise<Pool> {
   for (const f of readdirSync(dir).filter((n) => n.endsWith(".sql")).sort()) {
     await pool.query(readFileSync(path.join(dir, f), "utf8"));
   }
+  // 0007: handle_new_user refuses sign-ups unless app_settings names the allowed domain.
+  await setAllowedDomain(DEFAULT_TEST_DOMAIN);
   return pool;
 }
 
@@ -53,8 +66,12 @@ export async function closeDb(): Promise<void> {
 let seq = 0;
 const uniq = () => `${Date.now().toString(36)}${(seq++).toString(36)}`;
 
-/** Inserts into auth.users (trigger creates the rep profile); promotes to admin if asked. */
+/**
+ * Inserts into auth.users (trigger creates the rep profile); promotes to admin if asked.
+ * Fixtures use several domains, so the allowed domain is pointed at this email's domain first.
+ */
 export async function createUser(email: string, role: UserRole = "rep"): Promise<string> {
+  await setAllowedDomain(email.trim().toLowerCase().split("@")[1]);
   const { rows } = await testPool().query<{ id: string }>(
     "insert into auth.users (email) values ($1) returning id",
     [email],
