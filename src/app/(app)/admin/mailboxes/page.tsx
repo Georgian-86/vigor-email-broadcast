@@ -9,6 +9,7 @@ import { requireAdminPage } from "@/lib/auth/require";
 import { listMailboxes, listOwners } from "@/lib/admin/queries";
 import { dailyCap } from "@/lib/engine/pacing";
 import { AddMailboxDialog, TestMailboxButton } from "./mailbox-actions";
+import { liveSendingEnabled } from "@/lib/gmail/client";
 
 export const metadata = { title: "Mailboxes" };
 
@@ -22,7 +23,7 @@ export default async function MailboxesPage() {
   await requireAdminPage();
   const [mailboxes, owners] = await Promise.all([listMailboxes(), listOwners()]);
   const allowedDomain = (process.env.ALLOWED_DOMAIN ?? "").trim().toLowerCase();
-  const sendingEnabled = process.env.SENDING_ENABLED === "true";
+  const sendingEnabled = liveSendingEnabled();
   const now = new Date();
   const add = <AddMailboxDialog owners={owners} allowedDomain={allowedDomain} />;
 

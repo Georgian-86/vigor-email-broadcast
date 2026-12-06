@@ -7,7 +7,7 @@ Reference: `docs/02-architecture.md` (section 7 is the checklist this runbook ex
 ## 0. Rules that must never be broken
 
 - Production sends only when **both** are true: Vercel `VERCEL_ENV=production` (Vercel sets this itself) **and** `SENDING_ENABLED=true`.
-- Everywhere else (local, Vercel Preview, any test project) `SENDING_ENABLED=false`.
+- Everywhere else (local, Vercel Preview, any test project) `SENDING_ENABLED=false`. Even if `SENDING_ENABLED=true` is copied there by mistake, the app uses the dry-run sender outside `VERCEL_ENV=production` (nothing reaches Gmail).
 - In production, if `SENDING_ENABLED` is not `true`, every tick stops before touching any message (`aborted: "config"`). That is the safe state.
 - `AUTH_DEV_USER_EMAIL` and `AUTH_DEV_USER_ROLE` must **never** be set on Vercel, in any environment. Every request errors when `NODE_ENV=production` and `AUTH_DEV_USER_EMAIL` is set, and Vercel sets `NODE_ENV=production` on every deployment, previews included.
 - Never add open or click tracking. Never raise caps in the database (the code caps: 100 per mailbox per day, 500 per domain per day, 90-300 s gaps, warm-up ramp 20/40/70/100 per week).

@@ -10,6 +10,7 @@ import {
   SendingDisabled,
   dryRunSender,
   gmailSenderFor,
+  liveSendingEnabled,
   type Sender,
 } from "@/lib/gmail/client";
 import { MimeError, buildMime } from "@/lib/gmail/mime";
@@ -91,7 +92,7 @@ export async function addMailbox(
 
 export interface TestMailboxDeps {
   env?: Env;
-  /** Override for tests; defaults to the real Gmail sender (SENDING_ENABLED=true) or dry-run (R7). */
+  /** Override for tests; defaults to the real Gmail sender (liveSendingEnabled) or dry-run (R7). */
   senderFor?: (email: string) => Sender;
 }
 
@@ -118,8 +119,8 @@ function readable(err: unknown): string {
 
 /**
  * Sends "Vigor Outreach connection test" to the mailbox owner only. Real Gmail only when
- * SENDING_ENABLED === 'true' (R7); otherwise the dry-run sender. Never throws provider errors:
- * returns a readable message instead.
+ * liveSendingEnabled(env), i.e. SENDING_ENABLED === 'true' in production (R7, Minor 6);
+ * otherwise the dry-run sender. Never throws provider errors: returns a readable message instead.
  */
 export async function testMailbox(
   actor: AuthUser,
@@ -154,7 +155,7 @@ export async function testMailbox(
 
     // Same rule as the engine: only mailboxes on our own domain may be impersonated.
     const allowed = new Set(row.email.endsWith(`@${domain}`) ? [row.email] : []);
-    const live = env.SENDING_ENABLED === "true";
+    const live = liveSendingEnabled(env);
     const sender = deps.senderFor
       ? deps.senderFor(row.email)
       : live

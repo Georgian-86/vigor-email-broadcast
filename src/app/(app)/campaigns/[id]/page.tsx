@@ -14,6 +14,7 @@ import { MODE_LABEL, dayList, formatWhen, messageNote, tzLabel } from "@/lib/cam
 import { getCampaign, recentMessages } from "@/lib/campaign/queries";
 import type { MessageStatus } from "@/lib/db/types";
 import { CampaignControls } from "./campaign-controls";
+import { liveSendingEnabled } from "@/lib/gmail/client";
 
 export const metadata = { title: "Campaign" };
 
@@ -32,7 +33,7 @@ export default async function CampaignPage({ params }: { params: Promise<{ id: s
   const done = n("sent") + n("drafted");
   const attention = n("failed") + n("unknown");
   const live = camp.status === "scheduled" || camp.status === "running" || camp.status === "paused";
-  const sendingEnabled = process.env.SENDING_ENABLED === "true";
+  const sendingEnabled = liveSendingEnabled();
 
   return (
     <>

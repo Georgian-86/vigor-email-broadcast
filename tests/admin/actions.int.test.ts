@@ -1,5 +1,5 @@
 import type { Pool } from "pg";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AuthUser } from "@/lib/auth/require";
 import { ForbiddenError } from "@/lib/auth/require";
 import type { Sender } from "@/lib/gmail/client";
@@ -163,9 +163,23 @@ describe("testMailbox", () => {
     expect(res).toMatchObject({ ok: true, dryRun: true });
   });
 
+  it("uses the dry-run sender outside production even with SENDING_ENABLED=true (Minor 6)", async () => {
+    const { id } = await addMailbox(admin, mailboxInput(), ENV);
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
+    try {
+      for (const VERCEL_ENV of [undefined, "preview"]) {
+        // No GOOGLE_SA_KEY_B64: a live sender would report a config error instead.
+        const res = await testMailbox(admin, id, { env: { ...ENV, SENDING_ENABLED: "true", VERCEL_ENV } });
+        expect(res).toMatchObject({ ok: true, dryRun: true });
+      }
+    } finally {
+      info.mockRestore();
+    }
+  });
+
   it("maps Google and config failures to readable messages and never throws", async () => {
     const { id } = await addMailbox(admin, mailboxInput(), ENV);
-    const live = { ...ENV, SENDING_ENABLED: "true" };
+    const live = { ...ENV, SENDING_ENABLED: "true", VERCEL_ENV: "production" };
     const auth = await testMailbox(admin, id, {
       env: live,
       senderFor: () => ({
@@ -199,7 +213,7 @@ describe("testMailbox allowlist", () => {
   it("refuses to impersonate a mailbox row that is not on ALLOWED_DOMAIN", async () => {
     await pool.query("insert into mailboxes (email, owner_id, status) values ('victim@other.org', $1, 'active')", [ownerId]);
     const [{ id }] = await q<{ id: string }>("select id from mailboxes where email = 'victim@other.org'");
-    const res = await testMailbox(admin, id, { env: { ...ENV, SENDING_ENABLED: "true" } });
+    const res = await testMailbox(admin, id, { env: { ...ENV, SENDING_ENABLED: "true", VERCEL_ENV: "production" } });
     expect(res.ok).toBe(false);
     expect(res.error).toMatch(/not on the allowed domain/i);
   });

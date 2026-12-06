@@ -23,6 +23,7 @@ import { ScheduleStep } from "./schedule-step";
 import { StartForm } from "./start-form";
 import { TemplateStep } from "./template-step";
 import { STEP_LABEL, WIZARD_STEPS, type WizardStep } from "./wizard-footer";
+import { liveSendingEnabled } from "@/lib/gmail/client";
 
 export const metadata = { title: "New campaign" };
 
@@ -124,7 +125,7 @@ export default async function NewCampaignPage({
   } else {
     const check = await reviewCheck(user.id, camp.id);
     body = (
-      <ReviewStep camp={camp} check={check} sendingEnabled={process.env.SENDING_ENABLED === "true"} now={new Date()} />
+      <ReviewStep camp={camp} check={check} sendingEnabled={liveSendingEnabled()} now={new Date()} />
     );
   }
 

@@ -18,6 +18,7 @@ import {
   gmailSenderFor,
   dryRunSender,
   senderFromEnv,
+  liveSendingEnabled,
   NotAllowedMailbox,
   GmailSendError,
   GmailConfigError,
@@ -38,6 +39,7 @@ beforeEach(() => {
 afterEach(() => {
   delete process.env.GOOGLE_SA_KEY_B64;
   delete process.env.SENDING_ENABLED;
+  delete process.env.VERCEL_ENV;
 });
 
 describe("gmailSenderFor", () => {
@@ -282,16 +284,42 @@ describe("senderFromEnv", () => {
     info.mockRestore();
   });
 
-  it("is the Gmail sender when SENDING_ENABLED === 'true'", async () => {
+  it("is the Gmail sender when SENDING_ENABLED === 'true' and VERCEL_ENV === 'production'", async () => {
     process.env.SENDING_ENABLED = "true";
+    process.env.VERCEL_ENV = "production";
     send.mockResolvedValue({ data: { id: "m1", threadId: "t1" } });
     const out = await senderFromEnv("a@vigor.com", allowed).send("RAW");
     expect(out).toEqual({ id: "m1", threadId: "t1" });
     expect(send).toHaveBeenCalledTimes(1);
   });
 
+  it.each([undefined, "preview", "development", "Production"])(
+    "is a dry-run sender outside production even with SENDING_ENABLED=true (VERCEL_ENV=%j)",
+    async (vercelEnv) => {
+      const info = vi.spyOn(console, "info").mockImplementation(() => {});
+      process.env.SENDING_ENABLED = "true";
+      if (vercelEnv === undefined) delete process.env.VERCEL_ENV;
+      else process.env.VERCEL_ENV = vercelEnv;
+      const s = senderFromEnv("a@vigor.com", allowed);
+      expect(s.dryRun).toBe(true);
+      expect((await s.send("UkFX")).id).toMatch(/^dry_/);
+      expect(send).not.toHaveBeenCalled();
+      expect(JWT).not.toHaveBeenCalled();
+      info.mockRestore();
+    },
+  );
+
   it("still enforces the allowlist when sending is enabled", () => {
     process.env.SENDING_ENABLED = "true";
+    process.env.VERCEL_ENV = "production";
     expect(() => senderFromEnv("x@evil.com", allowed)).toThrow(NotAllowedMailbox);
+  });
+
+  it("liveSendingEnabled needs both switches, exactly", () => {
+    expect(liveSendingEnabled({ SENDING_ENABLED: "true", VERCEL_ENV: "production" })).toBe(true);
+    expect(liveSendingEnabled({ SENDING_ENABLED: "true" })).toBe(false);
+    expect(liveSendingEnabled({ SENDING_ENABLED: "true", VERCEL_ENV: "preview" })).toBe(false);
+    expect(liveSendingEnabled({ SENDING_ENABLED: "TRUE", VERCEL_ENV: "production" })).toBe(false);
+    expect(liveSendingEnabled({ VERCEL_ENV: "production" })).toBe(false);
   });
 });

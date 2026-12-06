@@ -216,9 +216,18 @@ export function dryRunSender(log: (e: object) => void): Sender {
   };
 }
 
-/** Real Gmail only when SENDING_ENABLED === 'true'; otherwise dry-run. */
+/**
+ * Real Gmail only in production with the kill switch on: SENDING_ENABLED === 'true' AND
+ * VERCEL_ENV === 'production'. Previews and local runs always get the dry-run sender, even if
+ * SENDING_ENABLED is copied into them (final review Minor 6).
+ */
+export function liveSendingEnabled(env: Env = process.env): boolean {
+  return env.SENDING_ENABLED === "true" && env.VERCEL_ENV === "production";
+}
+
+/** Real Gmail only when liveSendingEnabled(env); otherwise dry-run. */
 export function senderFromEnv(mailboxEmail: string, allowed: Set<string>, env: Env = process.env): Sender {
-  return env.SENDING_ENABLED === "true"
+  return liveSendingEnabled(env)
     ? gmailSenderFor(mailboxEmail, allowed, env)
     : dryRunSender((e) => console.info(e));
 }

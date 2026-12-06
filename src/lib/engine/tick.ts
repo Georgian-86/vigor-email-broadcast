@@ -89,7 +89,7 @@ interface Config {
   postalAddress: string;
   unsubSecret: string;
   domainCap: number;
-  /** SENDING_ENABLED !== 'true': the dry-run sender is in use. */
+  /** SENDING_ENABLED !== 'true': the dry-run sender is in use (outside production it always is). */
   dryRun: boolean;
   production: boolean;
 }
