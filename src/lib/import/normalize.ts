@@ -1,5 +1,5 @@
 // Zero-width chars, BOM, word joiner and non-breaking space.
-const INVISIBLE = /[​-‍⁠﻿ ]/g;
+export const INVISIBLE = /[​-‍⁠﻿ ]/g;
 const MAILTO = /^mailto:/i;
 const EMAIL_RE =
   /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$/;

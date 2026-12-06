@@ -1,6 +1,7 @@
 import type { PoolClient } from "pg";
 import { auditWith } from "@/lib/audit";
 import { assertAdmin, type AuthUser } from "@/lib/auth/require";
+import { INVISIBLE, normalizeEmail } from "@/lib/import/normalize";
 import { withService } from "@/lib/db/server";
 import type { SuppressionKind, SuppressionReason } from "@/lib/db/types";
 import { AdminValidationError } from "./errors";
@@ -8,10 +9,9 @@ import { AdminValidationError } from "./errors";
 export const MAX_CSV_BYTES = 1024 * 1024;
 export const REASONS: SuppressionReason[] = ["manual", "client", "competitor", "bounce", "complaint", "unsubscribe"];
 
-const EMAIL = /^[^\s@<>,;:"]+@[^\s@<>,;:"]+\.[^\s@<>,;:"]+$/;
 // Labels of letters, digits and hyphens, at least two of them: a bare TLD is never matchable (R14).
 const DOMAIN = /^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/;
-const NIL_UUID = "00000000-0000-0000-0000-000000000000";
+const CHUNK = 5000;
 
 export interface SuppressionInput {
   kind: SuppressionKind;
@@ -19,14 +19,20 @@ export interface SuppressionInput {
   reason: SuppressionReason;
 }
 
-/** Lower-case, trim; domains lose a leading '@'. Returns null when the value is not usable. */
+/**
+ * Same rules as contact import for emails (zero-width chars, "Name <addr>", mailto:), so a stored
+ * suppression matches the contact's address at send time. Domains lose invisible characters, a
+ * leading '@' and a trailing dot. Returns null when the value is not usable.
+ */
 export function normaliseSuppression(kind: SuppressionKind, raw: string): string | null {
-  let v = String(raw ?? "").trim().toLowerCase();
-  if (kind === "domain") {
-    v = v.replace(/^@/, "").replace(/\.$/, "");
-    return DOMAIN.test(v) ? v : null;
-  }
-  return EMAIL.test(v) ? v : null;
+  if (kind === "email") return normalizeEmail(String(raw ?? ""));
+  const v = String(raw ?? "")
+    .replace(INVISIBLE, "")
+    .trim()
+    .toLowerCase()
+    .replace(/^@/, "")
+    .replace(/\.$/, "");
+  return DOMAIN.test(v) ? v : null;
 }
 
 function checkReason(reason: string): void {
@@ -92,28 +98,42 @@ export async function bulkAddSuppressions(
   if (lines[0] && /^(email|e-mail|domain|value)s?$/i.test(lines[0])) lines.shift();
   if (!lines.length) throw new AdminValidationError({ file: "The file has no emails or domains in it." });
 
-  return withService(async (c) => {
-    const seen = new Set<string>();
-    let added = 0;
-    let skipped = 0;
-    let invalid = 0;
-    for (const line of lines) {
-      const kind: SuppressionKind = /^[^@]+@/.test(line) ? "email" : "domain";
-      const value = normaliseSuppression(kind, line);
-      if (!value) {
-        invalid++;
-        continue;
-      }
-      const key = `${kind}:${value}`;
-      if (seen.has(key)) {
-        skipped++;
-        continue;
-      }
-      seen.add(key);
-      if (await insert(c, kind, value, reason, actor.id)) added++;
-      else skipped++;
+  // Classify and dedupe in memory, then insert in chunks: one round-trip per 5k rows.
+  const seen = new Set<string>();
+  const kinds: string[] = [];
+  const values: string[] = [];
+  let skipped = 0;
+  let invalid = 0;
+  for (const line of lines) {
+    const kind: SuppressionKind = /^[^@]+@/.test(line) ? "email" : "domain";
+    const value = normaliseSuppression(kind, line);
+    if (!value) {
+      invalid++;
+      continue;
     }
-    await auditWith(c, "suppression.bulk_added", "suppression", NIL_UUID, { reason, added, skipped, invalid }, actor.id);
+    const key = `${kind}:${value}`;
+    if (seen.has(key)) {
+      skipped++;
+      continue;
+    }
+    seen.add(key);
+    kinds.push(kind);
+    values.push(value);
+  }
+
+  return withService(async (c) => {
+    let added = 0;
+    for (let i = 0; i < values.length; i += CHUNK) {
+      const res = await c.query(
+        `insert into suppressions (kind, value, reason, created_by)
+         select k, v, $3, $4 from unnest($1::text[], $2::text[]) as t(k, v)
+         on conflict (kind, value) do nothing`,
+        [kinds.slice(i, i + CHUNK), values.slice(i, i + CHUNK), reason, actor.id],
+      );
+      added += res.rowCount ?? 0;
+    }
+    skipped += values.length - added;
+    await auditWith(c, "suppression.bulk_added", "suppression", null, { reason, added, skipped, invalid }, actor.id);
     return { added, skipped, invalid };
   });
 }

@@ -1,4 +1,4 @@
-import { redirect } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { withService } from "@/lib/db/server";
 import { hdFromUser, isAllowedUser } from "@/lib/auth/domain";
 import { assertNoDevAuthInProduction, devAuthEmail } from "@/lib/auth/dev";
@@ -95,5 +95,12 @@ export function assertAdmin(user: AuthUser): void {
 export async function requireAdmin(): Promise<AuthUser> {
   const user = await requireUser();
   assertAdmin(user);
+  return user;
+}
+
+/** For admin pages: a rep gets the 404 page instead of the generic error boundary. */
+export async function requireAdminPage(): Promise<AuthUser> {
+  const user = await requireUser();
+  if (user.role !== "admin") notFound();
   return user;
 }

@@ -9,7 +9,7 @@ export async function auditWith(
   c: PoolClient,
   type: string,
   entity: string,
-  entityId: string,
+  entityId: string | null,
   payload: object = {},
   actorId?: string,
 ): Promise<void> {
@@ -23,7 +23,7 @@ export async function auditWith(
 export async function audit(
   type: string,
   entity: string,
-  entityId: string,
+  entityId: string | null,
   payload: object = {},
   actorId?: string,
 ): Promise<void> {

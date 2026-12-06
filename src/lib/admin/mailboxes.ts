@@ -152,11 +152,13 @@ export async function testMailbox(
     const domain = (env.ALLOWED_DOMAIN ?? "").trim().toLowerCase();
     if (!domain) throw new MimeError("ALLOWED_DOMAIN is not set");
 
+    // Same rule as the engine: only mailboxes on our own domain may be impersonated.
+    const allowed = new Set(row.email.endsWith(`@${domain}`) ? [row.email] : []);
     const live = env.SENDING_ENABLED === "true";
     const sender = deps.senderFor
       ? deps.senderFor(row.email)
       : live
-        ? gmailSenderFor(row.email, new Set([row.email]), env)
+        ? gmailSenderFor(row.email, allowed, env)
         : dryRunSender((e) => console.info(e));
 
     const raw = await buildMime({
@@ -170,7 +172,10 @@ export async function testMailbox(
       messageId: `<test-${Date.now().toString(36)}@${domain}>`,
     });
     await sender.send(raw);
-    await audit("mailbox.tested", "mailbox", id, { ok: true, dry_run: sender.dryRun }, actor.id);
+    // The send already happened: a failed audit must not turn it into a reported failure.
+    await audit("mailbox.tested", "mailbox", id, { ok: true, dry_run: sender.dryRun }, actor.id).catch(
+      () => undefined,
+    );
     return { ok: true, dryRun: sender.dryRun };
   } catch (err) {
     console.error("mailbox test failed", err instanceof Error ? err.name : "unknown");

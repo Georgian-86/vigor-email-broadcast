@@ -195,6 +195,16 @@ describe("testMailbox", () => {
   });
 });
 
+describe("testMailbox allowlist", () => {
+  it("refuses to impersonate a mailbox row that is not on ALLOWED_DOMAIN", async () => {
+    await pool.query("insert into mailboxes (email, owner_id, status) values ('victim@other.org', $1, 'active')", [ownerId]);
+    const [{ id }] = await q<{ id: string }>("select id from mailboxes where email = 'victim@other.org'");
+    const res = await testMailbox(admin, id, { env: { ...ENV, SENDING_ENABLED: "true" } });
+    expect(res.ok).toBe(false);
+    expect(res.error).toMatch(/not on the allowed domain/i);
+  });
+});
+
 describe("suppressions", () => {
   it("bulk CSV of 3 domains adds 3 rows and ignores duplicates", async () => {
     const csv = "domain\nAcme.com\n@globex.io\ninitech.nl\nacme.com\n";
@@ -220,6 +230,37 @@ describe("suppressions", () => {
       { kind: "domain", value: "globex.io" },
       { kind: "email", value: "jane@acme.com" },
     ]);
+  });
+
+  it("normalises like contact import: ZWSP, Name <addr>, mailto:, trailing dots", async () => {
+    const csv = [
+      "jane@acme.com\u200b",
+      "Pat Lee <Pat@Acme.com>",
+      "mailto:sam@acme.com",
+      "j@a.com.",
+      "x\u200by.example.",
+    ].join("\n");
+    const res = await bulkAddSuppressions(admin, csv, "manual");
+    expect(res).toMatchObject({ added: 4, invalid: 1 });
+    const rows = await q<{ kind: string; value: string }>("select kind, value from suppressions order by value");
+    expect(rows.map((r) => r.value)).toEqual(["jane@acme.com", "pat@acme.com", "sam@acme.com", "xy.example"]);
+    const one = await addSuppression(admin, { kind: "email", value: "Lee <lee@acme.com>\u200b", reason: "manual" });
+    expect(one.added).toBe(true);
+    expect((await q<{ value: string }>("select value from suppressions where value like 'lee%'"))[0].value).toBe("lee@acme.com");
+  });
+
+  it("bulk-inserts about 20k lines quickly with correct counts", async () => {
+    const lines = Array.from({ length: 20000 }, (_, i) => `d${i}.example.com`);
+    lines.push("d1.example.com", "bad line");
+    const t0 = Date.now();
+    const res = await bulkAddSuppressions(admin, lines.join("\n"), "manual");
+    expect(Date.now() - t0).toBeLessThan(10000);
+    expect(res).toEqual({ added: 20000, skipped: 1, invalid: 1 });
+    expect(await q("select 1 from suppressions")).toHaveLength(20000);
+    const again = await bulkAddSuppressions(admin, lines.join("\n"), "manual");
+    expect(again).toEqual({ added: 0, skipped: 20001, invalid: 1 });
+    const ev = await q<{ entity_id: string | null }>("select entity_id from events where type = 'suppression.bulk_added' limit 1");
+    expect(ev[0].entity_id).toBeNull();
   });
 
   it("rejects an oversize or empty upload before touching the table", async () => {

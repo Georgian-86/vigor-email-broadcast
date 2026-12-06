@@ -7,7 +7,7 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { ICON } from "@/components/ui/icon";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableEmpty, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { requireAdmin } from "@/lib/auth/require";
+import { requireAdminPage } from "@/lib/auth/require";
 import { PAGE_SIZE, listSuppressions } from "@/lib/admin/queries";
 import type { SuppressionReason } from "@/lib/db/types";
 import { formatInTimeZone } from "date-fns-tz";
@@ -29,7 +29,7 @@ export default async function SuppressionsPage({
 }: {
   searchParams: Promise<{ q?: string; page?: string }>;
 }) {
-  await requireAdmin();
+  await requireAdminPage();
   const sp = await searchParams;
   const q = (sp.q ?? "").trim().slice(0, 200);
   const page = Math.max(1, Number.parseInt(sp.page ?? "1", 10) || 1);

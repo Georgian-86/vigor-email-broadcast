@@ -5,7 +5,7 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { ICON } from "@/components/ui/icon";
 import { Table, TableBody, TableCell, TableEmpty, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
-import { requireAdmin } from "@/lib/auth/require";
+import { requireAdminPage } from "@/lib/auth/require";
 import { listMailboxes, listOwners } from "@/lib/admin/queries";
 import { dailyCap } from "@/lib/engine/pacing";
 import { AddMailboxDialog, TestMailboxButton } from "./mailbox-actions";
@@ -19,7 +19,7 @@ const STATUS = {
 } as const;
 
 export default async function MailboxesPage() {
-  await requireAdmin();
+  await requireAdminPage();
   const [mailboxes, owners] = await Promise.all([listMailboxes(), listOwners()]);
   const allowedDomain = (process.env.ALLOWED_DOMAIN ?? "").trim().toLowerCase();
   const sendingEnabled = process.env.SENDING_ENABLED === "true";
