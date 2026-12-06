@@ -25,6 +25,8 @@ export default defineConfig({
       SENDING_ENABLED: "false",
       // Import preview skips real DNS so screenshots are deterministic.
       IMPORT_SKIP_MX: "true",
+      // Test-only secret; e2e/unsubscribe.spec.ts signs tokens with the same value.
+      UNSUBSCRIBE_SECRET: "e2e-unsubscribe-secret-0123456789abcdef",
       DATABASE_URL: process.env.DATABASE_URL ?? "postgresql://postgres:postgres@localhost:5432/vigor_dev",
     },
   },
