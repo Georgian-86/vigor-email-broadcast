@@ -138,12 +138,15 @@ export function canSend(args: {
   return { ok: true };
 }
 
-/** DOMAIN_DAILY_CAP as a positive integer; the default (500) when unset or invalid. */
+/**
+ * DOMAIN_DAILY_CAP as a positive integer, capped at 500; the default when unset or invalid.
+ * The env value can only lower the cap: raising it requires a deliberate code and doc change.
+ */
 export function domainCapFromEnv(
   env: Record<string, string | undefined> = process.env,
 ): number {
   const raw = env.DOMAIN_DAILY_CAP?.trim();
   if (!raw) return DOMAIN_DAILY_CAP_DEFAULT;
   const n = Math.floor(Number(raw));
-  return Number.isFinite(n) && n > 0 ? n : DOMAIN_DAILY_CAP_DEFAULT;
+  return Number.isFinite(n) && n > 0 ? Math.min(n, DOMAIN_DAILY_CAP_DEFAULT) : DOMAIN_DAILY_CAP_DEFAULT;
 }

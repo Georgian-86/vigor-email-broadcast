@@ -248,10 +248,11 @@ describe("domainCapFromEnv", () => {
     expect(domainCapFromEnv({ DOMAIN_DAILY_CAP: "-5" })).toBe(500);
     expect(domainCapFromEnv({ DOMAIN_DAILY_CAP: "NaN" })).toBe(500);
   });
-  it("honours explicit values, floored to an integer", () => {
+  it("can only lower the cap, floored to an integer", () => {
     expect(domainCapFromEnv({ DOMAIN_DAILY_CAP: "200" })).toBe(200);
     expect(domainCapFromEnv({ DOMAIN_DAILY_CAP: "200.9" })).toBe(200);
-    expect(domainCapFromEnv({ DOMAIN_DAILY_CAP: "800" })).toBe(800);
+    expect(domainCapFromEnv({ DOMAIN_DAILY_CAP: "500" })).toBe(500);
+    expect(domainCapFromEnv({ DOMAIN_DAILY_CAP: "800" })).toBe(500);
   });
   it("defaults to process.env", () => {
     expect(domainCapFromEnv()).toBeGreaterThan(0);
