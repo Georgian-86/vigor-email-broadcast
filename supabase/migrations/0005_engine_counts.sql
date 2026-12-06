@@ -26,4 +26,4 @@ as $$
            and claimed_at >= date_trunc('day', now() at time zone p_tz) at time zone p_tz)
 $$;
 
-create index messages_inflight_idx on messages (mailbox_id, claimed_at) where status in ('sending', 'unknown');
+create index if not exists messages_inflight_idx on messages (mailbox_id, claimed_at) where status in ('sending', 'unknown');

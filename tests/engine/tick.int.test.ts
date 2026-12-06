@@ -1,7 +1,7 @@
 import type { Pool } from "pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { google } from "googleapis";
-import { GmailConfigError, GmailSendError, senderFromEnv, type Sender } from "@/lib/gmail/client";
+import { GmailAuthError, GmailConfigError, GmailSendError, senderFromEnv, type Sender } from "@/lib/gmail/client";
 import { nextWindowStart } from "@/lib/engine/pacing";
 import { runTick, type TickDeps } from "@/lib/engine/tick";
 import { POST } from "@/app/api/engine/tick/route";
@@ -25,11 +25,12 @@ let mailboxEmail: string;
 type Call = { kind: "send" | "draft"; mailbox: string; raw: string; threadId?: string };
 
 /** Records every call; `fail` (if set) is thrown instead of returning ids. */
-function fakeSender() {
+function fakeSender(opts: { dryRun?: boolean } = {}) {
   const calls: Call[] = [];
   let n = 0;
   const state: { fail?: () => Error } = {};
   const senderFor = (mailbox: string): Sender => ({
+    dryRun: opts.dryRun ?? false,
     async send(raw, threadId) {
       calls.push({ kind: "send", mailbox, raw, threadId });
       if (state.fail) throw state.fail();
@@ -82,6 +83,8 @@ async function seed(
     mode?: "send" | "draft";
     campaignStatus?: "scheduled" | "running" | "paused" | "cancelled" | "completed" | "draft";
     subject?: string;
+    html?: string;
+    owner?: string;
     body?: string;
     mailbox?: string;
     dueIn?: string;
@@ -89,7 +92,7 @@ async function seed(
 ) {
   const mb = opts.mailbox ?? mailboxId;
   const c = await createCampaignWithMessage({
-    ownerId,
+    ownerId: opts.owner ?? ownerId,
     mailboxId: mb,
     campaignStatus: opts.campaignStatus ?? "running",
     dueIn: opts.dueIn,
@@ -100,8 +103,13 @@ async function seed(
     [c.campaignId, opts.mode ?? "send", ALL_DAYS],
   );
   const t = await q<{ id: string }>(
-    "insert into templates (owner_id, name, subject, body_text) values ($1, 't', $2, $3) returning id",
-    [ownerId, opts.subject ?? "Hello {{first_name}}", opts.body ?? "Hi {{first_name}}, a quick note about {{company}}."],
+    "insert into templates (owner_id, name, subject, body_text, body_html) values ($1, 't', $2, $3, $4) returning id",
+    [
+      opts.owner ?? ownerId,
+      opts.subject ?? "Hello {{first_name}}",
+      opts.body ?? "Hi {{first_name}}, a quick note about {{company}}.",
+      opts.html ?? null,
+    ],
   );
   await pool.query("insert into campaign_steps (campaign_id, step_no, template_id) values ($1, 0, $2)", [
     c.campaignId,
@@ -619,6 +627,8 @@ describe("runTick: dry run and config", () => {
     }
     expect((await msg(s.messageId)).status).toBe("sent");
     expect((await events("message.sent"))[0].payload).toMatchObject({ dry_run: true });
+    const contact = (await q("select status, last_contacted_at from contacts where id = $1", [s.contactId]))[0];
+    expect(contact).toEqual({ status: "new", last_contacted_at: null });
   });
 
   it.each(["ALLOWED_DOMAIN", "APP_BASE_URL", "COMPANY_POSTAL_ADDRESS", "UNSUBSCRIBE_SECRET"])(
@@ -650,6 +660,17 @@ describe("POST /api/engine/tick", () => {
       }),
     );
 
+  const KEYS = [...Object.keys(ENV), "CRON_SECRET"];
+  let saved: Record<string, string | undefined>;
+  beforeAll(() => {
+    saved = Object.fromEntries(KEYS.map((k) => [k, process.env[k]]));
+  });
+  afterAll(() => {
+    for (const k of KEYS) {
+      if (saved[k] === undefined) delete process.env[k];
+      else process.env[k] = saved[k];
+    }
+  });
   beforeEach(() => {
     Object.assign(process.env, { ...ENV, SENDING_ENABLED: "false", CRON_SECRET: "c".repeat(40) });
   });
@@ -688,5 +709,132 @@ describe("POST /api/engine/tick", () => {
     } finally {
       info.mockRestore();
     }
+  });
+});
+
+describe("fix round 1", () => {
+  it("I1: contact values are HTML-escaped in the html body; no <img reaches the MIME", async () => {
+    const s = await seed({ html: "<p>Hi {{first_name}}, about <b>{{company}}</b></p>" });
+    await pool.query(`update contacts set company = '<img src="https://x.test/p.gif">' where id = $1`, [s.contactId]);
+    const f = fakeSender();
+    const r = await runTick(deps(f.senderFor));
+    expect(r.sent).toBe(1);
+    const mime = decodeMime(f.calls[0].raw);
+    const i = mime.indexOf("Content-Type: text/html");
+    expect(i).toBeGreaterThan(0);
+    const htmlPart = mime.slice(i).split(/\r\n--/)[0];
+    expect(htmlPart).toContain("<b>&lt;img src=&quot;https://x.test/p.gif&quot;&gt;</b>");
+    expect(htmlPart).not.toMatch(/<img/i);
+    // The plain-text part is never rendered as markup, so the value stays literal there (ruling I1).
+    expect(mime.slice(0, i)).toContain('about <img src="https://x.test/p.gif">');
+  });
+
+  it("I2: GmailAuthError (token endpoint) releases with attempt unchanged and aborts auth", async () => {
+    const mb2 = await createMailbox(ownerId, { email: "rita2@vigor.test" });
+    await pool.query("update mailboxes set next_send_at = now() - interval '1 hour' where id = $1", [mailboxId]);
+    await pool.query("update mailboxes set next_send_at = now() - interval '1 minute' where id = $1", [mb2]);
+    const s = await seed();
+    const s2 = await seed({ mailbox: mb2 });
+    const f = fakeSender();
+    f.state.fail = () => new GmailAuthError("invalid_grant");
+    const r = await runTick(deps(f.senderFor));
+    expect(r.aborted).toBe("auth");
+    expect(r.failed).toBe(0);
+    expect(await msg(s.messageId)).toMatchObject({ status: "queued", attempt: 0, claimed_at: null, error: null });
+    expect((await msg(s2.messageId)).status).toBe("queued");
+    const ev = await events("engine.auth_error");
+    expect(ev).toHaveLength(1);
+    expect(ev[0].payload).toMatchObject({ oauth_error: "invalid_grant" });
+  });
+
+  it("R22: another rep already sent to this contact -> cancelled 'cooldown'", async () => {
+    const repB = await createUser("bob@vigor.test");
+    await pool.query("update profiles set full_name = 'Bob Rep' where id = $1", [repB]);
+    const mbB = await createMailbox(repB, { email: "bob@vigor.test" });
+    const a = await seed();
+    await pool.query("update messages set status = 'sent', sent_at = now() - interval '3 days' where id = $1", [a.messageId]);
+    const b = await seed({ mailbox: mbB, owner: repB });
+    await pool.query("update campaign_contacts set contact_id = $2 where id = $1", [b.campaignContactId, a.contactId]);
+    const f = fakeSender();
+    const r = await runTick(deps(f.senderFor));
+    expect(f.calls).toHaveLength(0);
+    expect(r.cancelled).toBe(1);
+    expect(await msg(b.messageId)).toMatchObject({ status: "cancelled", error: "cooldown" });
+    expect((await events("message.cancelled"))[0].payload).toMatchObject({ error: "cooldown" });
+  });
+
+  it("R22: contacts.last_contacted_at within 90 days -> cancelled 'cooldown'; older is fine", async () => {
+    const s = await seed();
+    await pool.query("update contacts set last_contacted_at = now() - interval '89 days' where id = $1", [s.contactId]);
+    const f = fakeSender();
+    await runTick(deps(f.senderFor));
+    expect(f.calls).toHaveLength(0);
+    expect(await msg(s.messageId)).toMatchObject({ status: "cancelled", error: "cooldown" });
+
+    const t = await seed();
+    await pool.query("update contacts set last_contacted_at = now() - interval '91 days' where id = $1", [t.contactId]);
+    await runTick(deps(f.senderFor));
+    expect((await msg(t.messageId)).status).toBe("sent");
+  });
+
+  it("R22: an in-flight (unknown) message for the same contact in another campaign -> cooldown", async () => {
+    const a = await seed();
+    await pool.query("update messages set status = 'unknown', claimed_at = now() - interval '1 day' where id = $1", [a.messageId]);
+    const b = await seed();
+    await pool.query("update campaign_contacts set contact_id = $2 where id = $1", [b.campaignContactId, a.contactId]);
+    await runTick(deps(fakeSender().senderFor));
+    expect(await msg(b.messageId)).toMatchObject({ status: "cancelled", error: "cooldown" });
+  });
+
+  it("R23: a campaign with attachments fails closed", async () => {
+    const s = await seed();
+    await pool.query(
+      "insert into attachments (campaign_id, storage_path, filename, mime, size_bytes) values ($1, 'p', 'f.pdf', 'application/pdf', 10)",
+      [s.campaignId],
+    );
+    const f = fakeSender();
+    const r = await runTick(deps(f.senderFor));
+    expect(f.calls).toHaveLength(0);
+    expect(r.failed).toBe(1);
+    expect(await msg(s.messageId)).toMatchObject({ status: "failed", error: "attachments_unsupported_phase1" });
+  });
+
+  it("R24: a dry-run sender records sent but leaves contact dedupe fields untouched", async () => {
+    const s = await seed({ campaignStatus: "scheduled" });
+    const f = fakeSender({ dryRun: true });
+    const r = await runTick(deps(f.senderFor)); // env says SENDING_ENABLED=true: the sender decides
+    expect(r.sent).toBe(1);
+    expect((await msg(s.messageId)).status).toBe("sent");
+    expect((await events("message.sent"))[0].payload).toMatchObject({ dry_run: true });
+    const contact = (await q("select status, last_contacted_at, last_contacted_by from contacts where id = $1", [s.contactId]))[0];
+    expect(contact).toEqual({ status: "new", last_contacted_at: null, last_contacted_by: null });
+    const cc = (await q("select gmail_thread_id from campaign_contacts where id = $1", [s.campaignContactId]))[0];
+    expect(cc.gmail_thread_id).toBeNull();
+    expect((await q("select status from campaigns where id = $1", [s.campaignId]))[0].status).toBe("running");
+  });
+
+  it("R24: dry-run env in production aborts with config before anything is claimed", async () => {
+    const s = await seed();
+    const f = fakeSender();
+    const err = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      const r = await runTick(
+        deps(f.senderFor, { env: { ...ENV, SENDING_ENABLED: "false", VERCEL_ENV: "production" } }),
+      );
+      expect(r.aborted).toBe("config");
+      expect(r.processed).toBe(0);
+    } finally {
+      err.mockRestore();
+    }
+    expect(f.calls).toHaveLength(0);
+    expect((await msg(s.messageId)).status).toBe("queued");
+    expect(await events("message.claimed")).toHaveLength(0);
+  });
+
+  it("R24: VERCEL_ENV=production with SENDING_ENABLED=true runs normally", async () => {
+    await seed();
+    const r = await runTick(deps(fakeSender().senderFor, { env: { ...ENV, VERCEL_ENV: "production" } }));
+    expect(r).toMatchObject({ sent: 1 });
+    expect(r.aborted).toBeUndefined();
   });
 });

@@ -103,3 +103,22 @@ describe("invalid / malformed handling", () => {
     expect(renderTemplate("Hi {{a|b}} {c|d}", {}, opts).invalid).toEqual([]);
   });
 });
+
+describe("renderTemplate escape: 'html'", () => {
+  const opts = { seed: "s" };
+  it("escapes substituted values but keeps the template's own markup", () => {
+    const r = renderTemplate(
+      '<p>Hi {{first_name}} at <b>{{company}}</b></p>',
+      { first_name: "asha", company: '<img src="https://x/p.gif">&\'' },
+      { ...opts, escape: "html" },
+    );
+    expect(r.output).toBe("<p>Hi Asha at <b>&lt;img src=&quot;https://x/p.gif&quot;&gt;&amp;&#39;</b></p>");
+    expect(r.output).not.toContain("<img");
+  });
+  it("escapes fallbacks too", () => {
+    expect(renderTemplate("<p>{{company|A&B}}</p>", {}, { ...opts, escape: "html" }).output).toBe("<p>A&amp;B</p>");
+  });
+  it("leaves values unescaped without the option (text body)", () => {
+    expect(renderTemplate("{{company}}", { company: "<A&B>" }, opts).output).toBe("<A&B>");
+  });
+});

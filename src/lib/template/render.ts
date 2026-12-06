@@ -9,6 +9,14 @@ const TOKEN = new RegExp(
 );
 const NAME_FIELDS = new Set(["first_name", "last_name"]);
 
+const escapeHtml = (s: string) =>
+  s
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+
 /** "  JOHN " -> "John", "o'neil" -> "O'Neil", "mary-jane" -> "Mary-Jane". */
 export function titleCaseName(s: string): string {
   const t = s.trim();
@@ -39,12 +47,15 @@ export function findInvalidTokens(tpl: string): string[] {
  * re-scanned. Missing values without a fallback render as '' and go in `missing`;
  * malformed placeholders / unbalanced spintax stay literal and go in `invalid`.
  * The send gate must block when missing.length || invalid.length.
+ * `escape: 'html'` HTML-escapes substituted values (and fallbacks) for an html body, so a
+ * contact value can never inject markup (e.g. a remote <img>); the template's own markup is kept.
  */
 export function renderTemplate(
   tpl: string,
   vars: Record<string, string | undefined>,
-  opts: { seed: string },
+  opts: { seed: string; escape?: "html" },
 ): { output: string; missing: string[]; invalid: string[] } {
+  const out = opts.escape === "html" ? escapeHtml : (v: string) => v;
   const lookup = new Map<string, string | undefined>();
   for (const [k, v] of Object.entries(vars)) lookup.set(k.toLowerCase(), v);
 
@@ -58,8 +69,8 @@ export function renderTemplate(
     }
     const key = field.toLowerCase();
     const raw = lookup.get(key)?.trim();
-    if (raw) return NAME_FIELDS.has(key) ? titleCaseName(raw) : raw;
-    if (fallback !== undefined) return fallback.trim();
+    if (raw) return out(NAME_FIELDS.has(key) ? titleCaseName(raw) : raw);
+    if (fallback !== undefined) return out(fallback.trim());
     missing.add(key);
     return "";
   });

@@ -42,9 +42,9 @@
     "semantic_hash": ""
   },
   "docs/02-architecture.md": {
-    "mtime": 1796535006.2621448,
-    "seen": 1796535007.8904686,
-    "ast_hash": "910b2828419a3e24145d9781606b1420",
+    "mtime": 1796535577.5620525,
+    "seen": 1796535579.2204592,
+    "ast_hash": "b45a66f27222bc76e11ab8d1bfeef3f1",
     "semantic_hash": ""
   },
   "docs/superpowers/plans/2026-12-05-phase1-mvp-send.md": {
@@ -252,9 +252,9 @@
     "semantic_hash": ""
   },
   "src/lib/template/render.ts": {
-    "mtime": 1796532777.541886,
-    "seen": 1796532781.0471773,
-    "ast_hash": "d7cd5fb855ed6b1ab12e7afddd028cb9",
+    "mtime": 1796535439.3301783,
+    "seen": 1796535579.2196221,
+    "ast_hash": "e4c13d8fabc1a0b6ced32093735223f6",
     "semantic_hash": ""
   },
   "src/lib/template/spintax.ts": {
@@ -270,9 +270,9 @@
     "semantic_hash": ""
   },
   "tests/template/render.test.ts": {
-    "mtime": 1796494888.2955818,
-    "seen": 1796494896.226427,
-    "ast_hash": "c91107abde25ba12ef8a3d5ca6b2aa9c",
+    "mtime": 1796535443.7420447,
+    "seen": 1796535579.2201731,
+    "ast_hash": "de35708306a0c9ccc163d3a9f4770e69",
     "semantic_hash": ""
   },
   "tests/template/spintax.test.ts": {
@@ -834,9 +834,9 @@
     "semantic_hash": ""
   },
   "src/lib/gmail/client.ts": {
-    "mtime": 1796533296.171136,
-    "seen": 1796533355.4380987,
-    "ast_hash": "d31c7fd3ea9ed89ee2196fa64d4485b1",
+    "mtime": 1796535468.051156,
+    "seen": 1796535579.2193418,
+    "ast_hash": "fbe7809ed4ab17b507f16ac72a163ca0",
     "semantic_hash": ""
   },
   "src/lib/gmail/mime.ts": {
@@ -846,9 +846,9 @@
     "semantic_hash": ""
   },
   "tests/gmail/client.test.ts": {
-    "mtime": 1796533296.170199,
-    "seen": 1796533355.4386199,
-    "ast_hash": "62ed385b2933404ef9ffb9f57155cd45",
+    "mtime": 1796535456.240902,
+    "seen": 1796535579.220002,
+    "ast_hash": "7a6f51aba848fdd2780c1105a889d7c6",
     "semantic_hash": ""
   },
   "tests/gmail/mime.test.ts": {
@@ -1008,15 +1008,15 @@
     "semantic_hash": ""
   },
   "src/lib/engine/tick.ts": {
-    "mtime": 1796534868.3254392,
-    "seen": 1796535007.8893204,
-    "ast_hash": "53442ac57f9454c802ee2112114d8494",
+    "mtime": 1796535540.9720933,
+    "seen": 1796535579.2193396,
+    "ast_hash": "c0e088f967a1117a1ac367ed3a78d262",
     "semantic_hash": ""
   },
   "tests/engine/tick.int.test.ts": {
-    "mtime": 1796534832.1038783,
-    "seen": 1796535007.8899448,
-    "ast_hash": "3d145ad45333d59ae4efbe5b9a07a343",
+    "mtime": 1796535558.8412788,
+    "seen": 1796535579.2199736,
+    "ast_hash": "a6f40e5c6ae39c9a6a96e99845164bb0",
     "semantic_hash": ""
   },
   "package-lock.json": {

@@ -11,7 +11,9 @@ import {
   type MailboxPacingInput,
   type WindowConfig,
 } from "@/lib/engine/pacing";
+import { COOLDOWN_DAYS } from "@/lib/import/preview";
 import {
+  GmailAuthError,
   GmailConfigError,
   GmailSendError,
   NotAllowedMailbox,
@@ -83,7 +85,9 @@ interface Config {
   postalAddress: string;
   unsubSecret: string;
   domainCap: number;
+  /** SENDING_ENABLED !== 'true': the dry-run sender is in use. */
   dryRun: boolean;
+  production: boolean;
 }
 
 /** Validated once per tick; throws (naming the variable) before anything is claimed. */
@@ -112,6 +116,7 @@ function loadConfig(env: Env): Config {
     unsubSecret,
     domainCap: domainCapFromEnv(env),
     dryRun: env.SENDING_ENABLED !== "true",
+    production: env.VERCEL_ENV === "production",
   };
 }
 
@@ -190,6 +195,12 @@ export async function runTick(deps: TickDeps): Promise<TickResult> {
   const env = deps.env ?? process.env;
   const cfg = loadConfig(env);
   const result = emptyResult();
+  // R24: a dry run in production would mark real prospects as "sent" while nothing goes out.
+  if (cfg.dryRun && cfg.production) {
+    console.error("engine.config_error", { reason: "dry_run_in_production" });
+    result.aborted = "config";
+    return result;
+  }
   const started = Date.now();
   const deadlineMs = deps.deadlineMs ?? DEFAULT_DEADLINE_MS;
 
@@ -351,6 +362,9 @@ async function prepare(
   if (ctx.campaign_status !== "scheduled" && ctx.campaign_status !== "running") {
     return defer("campaign_paused", null);
   }
+  // R23: attachments are Phase 2; never send a campaign without the files it promises.
+  const att = await c.query("select 1 from attachments where campaign_id = $1 limit 1", [ctx.campaign_id]);
+  if (att.rowCount) return fail("attachments_unsupported_phase1");
 
   // Send-time suppression re-check (R14: the address and every parent domain).
   const cand = suppressionCandidates(ctx.email);
@@ -365,6 +379,22 @@ async function prepare(
     return cancel(`contact_status:${ctx.contact_status}`);
   }
   if (ctx.cc_status !== "active") return cancel(`campaign_contact_status:${ctx.cc_status}`);
+
+  // R22: team-wide cooldown backstop. The import preview holds these back too, but a contact can
+  // be emailed by another campaign between import and send. Serialised by the domain-cap lock.
+  const cutoff = new Date(now.getTime() - COOLDOWN_DAYS * 86_400_000);
+  const cool = await c.query<{ hit: boolean }>(
+    `select exists (select 1 from contacts where id = $1 and last_contacted_at > $3)
+         or exists (
+              select 1 from messages m
+                join campaign_contacts cc on cc.id = m.campaign_contact_id
+               where cc.contact_id = $1 and cc.id <> $2
+                 and m.status in ('sending', 'sent', 'drafted', 'unknown')
+                 and (m.sent_at > $3 or m.claimed_at > $3)
+            ) as hit`,
+    [ctx.contact_id, claimed.campaign_contact_id, cutoff],
+  );
+  if (cool.rows[0].hit) return cancel("cooldown");
 
   let inWindow: boolean;
   let windowStart: Date;
@@ -389,7 +419,9 @@ async function prepare(
   const opts = { seed: messageId };
   const subject = renderTemplate(ctx.subject_tpl, vars, opts);
   const text = renderTemplate(ctx.body_text_tpl, vars, opts);
-  const html = ctx.body_html_tpl === null ? null : renderTemplate(ctx.body_html_tpl, vars, opts);
+  // I1: contact values must never inject markup (e.g. a remote <img> = tracking pixel) into html.
+  const html =
+    ctx.body_html_tpl === null ? null : renderTemplate(ctx.body_html_tpl, vars, { ...opts, escape: "html" });
   const parts = [subject, text, ...(html ? [html] : [])];
   const missing = [...new Set(parts.flatMap((p) => p.missing))].sort();
   if (missing.length) return fail(`render_missing:${missing.join(",")}`);
@@ -468,11 +500,14 @@ type Outcome =
   | { kind: "rate_limited" }
   | { kind: "ambiguous"; code: string }
   | { kind: "rejected"; status: number; reason: string; abort: boolean }
-  | { kind: "config" };
+  | { kind: "config" }
+  | { kind: "auth"; oauthError: string };
 
 /** R16 classification. Anything we cannot prove was rejected before acceptance is ambiguous. */
 export function classifySendError(err: unknown): Exclude<Outcome, { kind: "ok" }> {
   if (err instanceof GmailConfigError) return { kind: "config" };
+  // Token exchange failed (broken delegation, suspended user): the send request was never made.
+  if (err instanceof GmailAuthError) return { kind: "auth", oauthError: err.oauthError };
   if (!(err instanceof GmailSendError)) return { kind: "ambiguous", code: "unexpected_error" };
   const { status, reason } = err;
   if (status === 429 || (status === 403 && reason !== undefined && RATE_LIMIT_REASONS.has(reason))) {
@@ -534,21 +569,25 @@ async function record(
   switch (outcome.kind) {
     case "ok": {
       const status = job.mode === "draft" ? "drafted" : "sent";
+      const dryRun = job.sender.dryRun;
       await c.query(
         `update messages set status = $2, sent_at = $3, gmail_message_id = $4, gmail_thread_id = $5, error = null
           where id = $1 and ${guard}`,
         [id, status, now, outcome.id, outcome.threadId],
       );
-      await c.query("update campaign_contacts set gmail_thread_id = $2 where id = $1", [
-        job.campaignContactId,
-        outcome.threadId,
-      ]);
-      await c.query(
-        `update contacts set status = case when status = 'new' then 'contacted' else status end,
-                last_contacted_at = $2, last_contacted_by = $3
-          where id = $1`,
-        [job.contactId, now, job.campaignOwnerId],
-      );
+      // R24: a dry run reached nobody, so it must not mark the contact as contacted (team dedupe).
+      if (!dryRun) {
+        await c.query("update campaign_contacts set gmail_thread_id = $2 where id = $1", [
+          job.campaignContactId,
+          outcome.threadId,
+        ]);
+        await c.query(
+          `update contacts set status = case when status = 'new' then 'contacted' else status end,
+                  last_contacted_at = $2, last_contacted_by = $3
+            where id = $1`,
+          [job.contactId, now, job.campaignOwnerId],
+        );
+      }
       await c.query("update campaigns set status = 'running' where id = $1 and status = 'scheduled'", [
         job.campaignId,
       ]);
@@ -557,7 +596,7 @@ async function record(
         gmail_message_id: outcome.id,
         gmail_thread_id: outcome.threadId,
         ...(outcome.draftId ? { draft_id: outcome.draftId } : {}),
-        ...(cfg.dryRun ? { dry_run: true } : {}),
+        ...(dryRun ? { dry_run: true } : {}),
       });
       if (job.mode === "draft") result.drafted++;
       else result.sent++;
@@ -613,6 +652,17 @@ async function record(
       await auditWith(c, "engine.config_error", "message", id, { mailbox_id: job.mailboxId });
       result.requeued++;
       return "config";
+    }
+
+    case "auth": {
+      // Same as config: nothing was sent, so release with attempt unchanged and stop the tick.
+      await c.query(`update messages set status = 'queued', claimed_at = null where id = $1 and ${guard}`, [id]);
+      await auditWith(c, "engine.auth_error", "message", id, {
+        mailbox_id: job.mailboxId,
+        oauth_error: outcome.oauthError,
+      });
+      result.requeued++;
+      return "auth";
     }
   }
 }

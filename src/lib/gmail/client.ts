@@ -1,6 +1,8 @@
 import { google } from "googleapis";
 
 export interface Sender {
+  /** True when nothing reaches Gmail (dry-run). The engine skips dedupe side effects then (R24). */
+  readonly dryRun: boolean;
   send(raw: string, threadId?: string): Promise<{ id: string; threadId: string }>;
   createDraft(
     raw: string,
@@ -46,6 +48,22 @@ export class GmailSendError extends Error {
   }
 }
 
+/**
+ * The OAuth token exchange failed (e.g. invalid_grant, unauthorized_client: broken domain-wide
+ * delegation or a suspended user). The Gmail request was never made, so nothing was sent.
+ * Carries only the OAuth error code: the raw error holds the signed assertion.
+ */
+export class GmailAuthError extends Error {
+  readonly oauthError: string;
+  constructor(oauthError: string) {
+    super(`Gmail OAuth token request failed: ${oauthError}`);
+    this.name = "GmailAuthError";
+    this.oauthError = oauthError;
+  }
+}
+
+const TOKEN_ENDPOINT = "https://oauth2.googleapis.com/token";
+
 const SCOPES = [
   "https://www.googleapis.com/auth/gmail.compose",
   "https://www.googleapis.com/auth/gmail.readonly",
@@ -61,7 +79,24 @@ function statusOf(err: unknown): number | undefined {
   return undefined;
 }
 
-function wrap(err: unknown): GmailSendError {
+/** OAuth error code when the failure came from the token endpoint, else undefined. */
+function oauthErrorOf(err: unknown): string | undefined {
+  const e = err as {
+    response?: { data?: { error?: unknown } };
+    config?: { url?: unknown };
+  };
+  const code = e?.response?.data?.error;
+  // Gmail API errors carry an object here; only the OAuth token endpoint returns a string code.
+  if (typeof code === "string" && /^[a-z_]{1,64}$/.test(code)) return code;
+  const url = e?.config?.url;
+  const href = typeof url === "string" ? url : url instanceof URL ? url.href : undefined;
+  if (href && href.split("?")[0] === TOKEN_ENDPOINT) return "token_endpoint";
+  return undefined;
+}
+
+function wrap(err: unknown): GmailSendError | GmailAuthError {
+  const oauth = oauthErrorOf(err);
+  if (oauth) return new GmailAuthError(oauth);
   const e = err as {
     message?: unknown;
     code?: unknown;
@@ -128,6 +163,7 @@ export function gmailSenderFor(
   };
 
   return {
+    dryRun: false,
     async send(raw, threadId) {
       const api = client(); // config errors surface unwrapped (GmailConfigError)
       try {
@@ -168,6 +204,7 @@ export function dryRunSender(log: (e: object) => void): Sender {
   const next = () => `dry_${Date.now().toString(36)}_${++n}`;
   const bytes = (raw: string) => Buffer.from(raw, "base64url").length;
   return {
+    dryRun: true,
     async send(raw, threadId) {
       log({ kind: "send", bytes: bytes(raw), threadId });
       return { id: next(), threadId: threadId ?? next() };

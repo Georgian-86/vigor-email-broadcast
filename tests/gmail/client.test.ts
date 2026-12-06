@@ -21,6 +21,7 @@ import {
   NotAllowedMailbox,
   GmailSendError,
   GmailConfigError,
+  GmailAuthError,
   SendingDisabled,
 } from "@/lib/gmail/client";
 
@@ -117,6 +118,68 @@ describe("gmailSenderFor", () => {
   it("leaves status undefined for network errors (code is a string)", async () => {
     send.mockRejectedValue(Object.assign(new Error("reset"), { code: "ECONNRESET" }));
     await expect(gmailSenderFor("a@vigor.com", allowed).send("R")).rejects.toMatchObject({ status: undefined });
+  });
+});
+
+describe("OAuth token-endpoint failures (nothing was sent)", () => {
+  const tokenErr = (error: string, status = 400) =>
+    Object.assign(new Error(`${error}: some description`), {
+      status,
+      response: { status, data: { error, error_description: "Client is unauthorized" } },
+      config: { url: "https://oauth2.googleapis.com/token", data: "assertion=SECRET" },
+    });
+
+  it.each(["invalid_grant", "unauthorized_client", "access_denied", "invalid_client"])(
+    "%s from the token endpoint becomes GmailAuthError, not GmailSendError",
+    async (code) => {
+      send.mockRejectedValue(tokenErr(code));
+      const err = await gmailSenderFor("a@vigor.com", allowed).send("R").catch((e) => e);
+      expect(err).toBeInstanceOf(GmailAuthError);
+      expect(err).not.toBeInstanceOf(GmailSendError);
+      expect(err.oauthError).toBe(code);
+      expect(JSON.stringify(err)).not.toContain("SECRET");
+      expect(err.cause).toBeUndefined();
+    },
+  );
+
+  it("a string response.data.error alone is enough (createDraft too)", async () => {
+    draftsCreate.mockRejectedValue(
+      Object.assign(new Error("x"), { status: 401, response: { status: 401, data: { error: "unauthorized_client" } } }),
+    );
+    await expect(gmailSenderFor("a@vigor.com", allowed).createDraft("R")).rejects.toBeInstanceOf(GmailAuthError);
+  });
+
+  it("a network error on the token endpoint is GmailAuthError (the send was never made)", async () => {
+    send.mockRejectedValue(
+      Object.assign(new Error("reset"), { code: "ECONNRESET", config: { url: new URL("https://oauth2.googleapis.com/token") } }),
+    );
+    const err = await gmailSenderFor("a@vigor.com", allowed).send("R").catch((e) => e);
+    expect(err).toBeInstanceOf(GmailAuthError);
+    expect(err.oauthError).toBe("token_endpoint");
+  });
+
+  it("a Gmail API 400 (object error body, gmail URL) stays GmailSendError", async () => {
+    send.mockRejectedValue(
+      Object.assign(new Error("bad"), {
+        status: 400,
+        response: { status: 400, data: { error: { code: 400, errors: [{ reason: "invalidArgument" }] } } },
+        config: { url: "https://gmail.googleapis.com/gmail/v1/users/me/messages/send" },
+      }),
+    );
+    await expect(gmailSenderFor("a@vigor.com", allowed).send("R")).rejects.toMatchObject({
+      name: "GmailSendError",
+      status: 400,
+      reason: "invalidArgument",
+    });
+  });
+});
+
+describe("dryRun flag (R24)", () => {
+  it("is false on the Gmail sender and true on the dry-run sender", () => {
+    expect(gmailSenderFor("a@vigor.com", allowed).dryRun).toBe(false);
+    expect(dryRunSender(() => undefined).dryRun).toBe(true);
+    delete process.env.SENDING_ENABLED;
+    expect(senderFromEnv("a@vigor.com", allowed).dryRun).toBe(true);
   });
 });
 
