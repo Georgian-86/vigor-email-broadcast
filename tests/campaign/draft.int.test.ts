@@ -8,7 +8,8 @@ import {
   setCampaignSchedule,
   setCampaignTemplate,
 } from "@/lib/campaign/draft";
-import { TemplateValidationError, saveTemplate } from "@/lib/template/save";
+import { withUser } from "@/lib/db/server";
+import { TemplateLocked, TemplateValidationError, duplicateTemplate, saveTemplate } from "@/lib/template/save";
 import { closeDb, createMailbox, createUser, resetDb } from "../helpers/db";
 
 let pool: Pool;
@@ -153,6 +154,78 @@ describe("campaign drafts", () => {
     const mine = await createDraftCampaign(rep, { name: "x", mailboxId: mailbox });
     await q("update campaigns set status = 'scheduled' where id = $1", [mine]);
     await expect(setCampaignMode(rep, mine, "send")).rejects.toMatchObject({ code: "not_draft" });
+  });
+});
+
+describe("templates in use are locked (R28)", () => {
+  async function inCampaign(templateId: string, status: string) {
+    const id = await createDraftCampaign(rep, { name: "x", mailboxId: mailbox });
+    await setCampaignTemplate(rep, id, templateId);
+    await q("update campaigns set status = $2 where id = $1", [id, status]);
+    return id;
+  }
+
+  it.each(["scheduled", "running", "paused"])("refuses to save a template used by a %s campaign", async (status) => {
+    const { id } = await saveTemplate(rep, TPL);
+    await inCampaign(id, status);
+    const err = await saveTemplate(rep, { ...TPL, id, subject: "Changed" }).catch((e) => e);
+    expect(err).toBeInstanceOf(TemplateLocked);
+    expect(err.message).toBe("Used by 1 live campaign. Duplicate it to make changes.");
+    expect((await q<{ subject: string }>("select subject from templates where id = $1", [id]))[0].subject).toBe(TPL.subject);
+  });
+
+  it("saves again once no live campaign uses it", async () => {
+    const { id } = await saveTemplate(rep, TPL);
+    await inCampaign(id, "draft");
+    await inCampaign(id, "cancelled");
+    await inCampaign(id, "completed");
+    await expect(saveTemplate(rep, { ...TPL, id, subject: "Changed" })).resolves.toEqual({ id });
+  });
+
+  it("duplicate copies the template into the actor's own templates, unlocked", async () => {
+    const { id } = await saveTemplate(rep, { ...TPL, body_html: "<p>Hi</p>" });
+    await inCampaign(id, "running");
+    const { id: copy } = await duplicateTemplate(rep, id);
+    expect(copy).not.toBe(id);
+    const [row] = await q("select owner_id, name, subject, body_text, body_html from templates where id = $1", [copy]);
+    expect(row).toEqual({ owner_id: rep, name: "Intro (copy)", subject: TPL.subject, body_text: TPL.body_text, body_html: "<p>Hi</p>" });
+    await expect(saveTemplate(rep, { ...TPL, id: copy, subject: "Changed" })).resolves.toEqual({ id: copy });
+    const ev = await q<{ payload: unknown }>("select payload from events where entity_id = $1 and type = 'template.saved'", [copy]);
+    expect(ev[0].payload).toEqual({ created: true, duplicated_from: id });
+  });
+
+  it("a rep cannot duplicate another rep's template", async () => {
+    const { id } = await saveTemplate(otherRep, TPL);
+    await expect(duplicateTemplate(rep, id)).rejects.toMatchObject({ code: "not_found" });
+  });
+});
+
+describe("database guards (migration 0006)", () => {
+  it("rejects over-cap template fields written around the app", async () => {
+    const insert = (subject: string, text: string, html: string | null) =>
+      q("insert into templates (owner_id, name, subject, body_text, body_html) values ($1, 'x', $2, $3, $4)", [rep, subject, text, html]);
+    await expect(insert("s".repeat(301), "ok", null)).rejects.toThrow(/templates_subject_len/);
+    await expect(insert("ok", "é".repeat(10241), null)).rejects.toThrow(/templates_body_text_len/); // 20482 bytes
+    await expect(insert("ok", "ok", "x".repeat(20481))).rejects.toThrow(/templates_body_html_len/);
+    await expect(insert("s".repeat(300), "x".repeat(20480), "x".repeat(20480))).resolves.toBeDefined();
+  });
+
+  it("a campaign step cannot use a template owned by someone other than the campaign owner", async () => {
+    const admin = await createUser("ada@vigor.test", "admin");
+    const camp = await createDraftCampaign(rep, { name: "x", mailboxId: mailbox });
+    const { id: adminTpl } = await saveTemplate(admin, TPL);
+    const { id: otherTpl } = await saveTemplate(otherRep, TPL);
+    const { id: ownTpl } = await saveTemplate(rep, TPL);
+    const step = (actor: string, tpl: string) =>
+      withUser(actor, (c) =>
+        c.query("insert into campaign_steps (campaign_id, step_no, template_id) values ($1, 0, $2)", [camp, tpl]),
+      );
+    await expect(step(admin, adminTpl)).rejects.toMatchObject({ code: "42501" });
+    await expect(step(admin, otherTpl)).rejects.toMatchObject({ code: "42501" });
+    await expect(step(rep, otherTpl)).rejects.toMatchObject({ code: "42501" });
+    await expect(step(admin, ownTpl)).resolves.toBeDefined();
+    // The app path says why.
+    await expect(setCampaignTemplate(admin, camp, adminTpl)).rejects.toMatchObject({ code: "template_not_owned" });
   });
 });
 

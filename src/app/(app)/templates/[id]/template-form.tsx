@@ -3,7 +3,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Plus, Send, X } from "lucide-react";
+import { Copy, Plus, Send, X } from "lucide-react";
 import { LintPanel } from "@/components/templates/lint-panel";
 import { TemplatePreview, type PreviewContact } from "@/components/templates/template-preview";
 import { Button } from "@/components/ui/button";
@@ -14,9 +14,10 @@ import { ICON } from "@/components/ui/icon";
 import { Input } from "@/components/ui/input";
 import { TemplateEditor } from "@/components/ui/template-editor";
 import { useToast } from "@/components/ui/toast";
+import { htmlPolicyViolations } from "@/lib/template/html-policy";
 import { lintTemplate } from "@/lib/template/lint";
 import { TEMPLATE_LIMITS, utf8Bytes, validateTemplate, type TemplateField, type TemplateFieldErrors } from "@/lib/template/validate";
-import { saveTemplateAction } from "../actions";
+import { duplicateTemplateAction, saveTemplateAction } from "../actions";
 
 type Draft = { id: string; name: string; subject: string; body_text: string; body_html: string | null };
 
@@ -35,11 +36,14 @@ function htmlToText(html: string): string {
 
 export function TemplateForm({
   template,
+  liveCampaigns,
   contacts,
   sender,
   postalAddress,
 }: {
   template: Draft | null;
+  /** R28: live campaigns using this template. Above zero, the template is read-only. */
+  liveCampaigns: number;
   contacts: PreviewContact[];
   sender: { name: string; email: string };
   postalAddress: string | null;
@@ -57,14 +61,21 @@ export function TemplateForm({
   const [error, setError] = React.useState<string | null>(null);
   const [busy, setBusy] = React.useState(false);
   const [drop, setDrop] = React.useState<DropzoneState>({ status: "idle" });
+  const [duplicating, setDuplicating] = React.useState(false);
+  const locked = liveCampaigns > 0;
 
   const bodyHtml = withHtml ? html : null;
   const v = validateTemplate({ name, subject, body_text: text, body_html: bodyHtml });
   const clientErrors: TemplateFieldErrors = v.ok ? {} : v.errors;
   const errorFor = (f: TemplateField) =>
     (touched[f] || submitted ? clientErrors[f] : undefined) ?? serverErrors[f];
-  // Policy errors block saving, so they show as soon as they appear, not only after blur.
-  const blocking = withHtml && clientErrors.body_html && html.trim() ? [clientErrors.body_html] : [];
+  // Policy errors block saving, so they show as soon as they appear (one line each), not only after blur.
+  const blocking =
+    withHtml && html.trim()
+      ? utf8Bytes(html) > TEMPLATE_LIMITS.bodyBytes
+        ? [clientErrors.body_html ?? ""]
+        : htmlPolicyViolations(html).map((x) => x.message)
+      : [];
   const issues = lintTemplate(subject, withHtml ? `${text}\n${html}` : text);
   const blur = (f: TemplateField) => () => setTouched((t) => ({ ...t, [f]: true }));
 
@@ -103,12 +114,31 @@ export function TemplateForm({
     }
   }
 
+  async function duplicate() {
+    if (!template) return;
+    setDuplicating(true);
+    setError(null);
+    try {
+      const res = await duplicateTemplateAction(template.id);
+      if (!res.ok) {
+        setError(res.error);
+        return;
+      }
+      toast({ title: "Copy created", description: "Edit the copy, then pick it in your next campaign.", tone: "success" });
+      router.push(`/templates/${res.id}`);
+    } catch {
+      setError("We could not duplicate the template. Try again in a moment.");
+    } finally {
+      setDuplicating(false);
+    }
+  }
+
   async function save(e: React.FormEvent) {
     e.preventDefault();
     setSubmitted(true);
     setServerErrors({});
     setError(null);
-    if (!v.ok) return;
+    if (!v.ok || locked) return;
     setBusy(true);
     try {
       const res = await saveTemplateAction({ id: template?.id, ...v.value });
@@ -135,6 +165,15 @@ export function TemplateForm({
             {error}
           </Callout>
         )}
+        {locked && (
+          <Callout
+            tone="warning"
+            title={`Used by ${liveCampaigns} live ${liveCampaigns === 1 ? "campaign" : "campaigns"}. Duplicate it to make changes.`}
+          >
+            Emails that are already queued are sent exactly as written here, so this template stays read-only
+            until those campaigns finish or are cancelled.
+          </Callout>
+        )}
         {!template && (
           <Dropzone
             state={drop}
@@ -146,21 +185,27 @@ export function TemplateForm({
           />
         )}
         <Field label="Name" hint="Only you see this, in lists and the campaign wizard." error={errorFor("name")}>
-          <Input value={name} onChange={(e) => setName(e.target.value)} onBlur={blur("name")} maxLength={200} />
+          <Input value={name} onChange={(e) => setName(e.target.value)} onBlur={blur("name")} maxLength={200} readOnly={locked} />
         </Field>
         <Field
           label="Subject"
           hint={`${subject.trim().length} of ${TEMPLATE_LIMITS.subject} characters. Placeholders and {spintax|variants} work here too.`}
           error={errorFor("subject")}
         >
-          <Input className="font-mono" value={subject} onChange={(e) => setSubject(e.target.value)} onBlur={blur("subject")} />
+          <Input
+            className="font-mono"
+            value={subject}
+            onChange={(e) => setSubject(e.target.value)}
+            onBlur={blur("subject")}
+            readOnly={locked}
+          />
         </Field>
         <Field
           label="Plain-text version"
           hint={`${kb(utf8Bytes(text))} of 20 KB. Sent with every email; most prospects read this one.`}
           error={errorFor("body_text")}
         >
-          <TemplateEditor value={text} onValueChange={setText} onBlur={blur("body_text")} rows={10} />
+          <TemplateEditor value={text} onValueChange={setText} onBlur={blur("body_text")} rows={10} readOnly={locked} />
         </Field>
 
         {withHtml ? (
@@ -168,29 +213,36 @@ export function TemplateForm({
             <Field
               label="HTML version"
               optional
-              hint={`${kb(utf8Bytes(html))} of 20 KB. Links must start with https://, http:// or mailto:. Images, scripts, forms and remote styles are refused because they track opens.`}
+              hint={`${kb(utf8Bytes(html))} of 20 KB. Simple formatting only: p, br, b, strong, i, em, u, lists, headings, blockquote, div, span, tables and links. No images, styles or classes, because they can track opens. Links need https://, http:// or mailto:. Plain text alone usually lands better.`}
               error={errorFor("body_html")}
             >
-              <TemplateEditor value={html} onValueChange={setHtml} onBlur={blur("body_html")} rows={8} />
+              <TemplateEditor value={html} onValueChange={setHtml} onBlur={blur("body_html")} rows={8} readOnly={locked} />
             </Field>
-            <div>
+            <div hidden={locked}>
               <Button variant="ghost" size="sm" icon={<X {...ICON} />} onClick={() => setWithHtml(false)}>
                 Remove HTML version
               </Button>
             </div>
           </div>
-        ) : (
-          <div>
+        ) : locked ? null : (
+          <div className="flex flex-col gap-1">
             <Button variant="ghost" icon={<Plus {...ICON} />} onClick={() => setWithHtml(true)}>
               Add an HTML version
             </Button>
+            <p className="text-xs text-faint">Optional. Plain text alone is usually best for cold email.</p>
           </div>
         )}
 
         <div className="flex flex-wrap items-center gap-2">
-          <Button type="submit" variant="primary" loading={busy}>
-            Save template
-          </Button>
+          {locked ? (
+            <Button variant="primary" icon={<Copy {...ICON} />} loading={duplicating} onClick={duplicate}>
+              Duplicate
+            </Button>
+          ) : (
+            <Button type="submit" variant="primary" loading={busy}>
+              Save template
+            </Button>
+          )}
           {template && (
             <Button asChild variant="ghost">
               <Link href="/campaigns/new">

@@ -4,19 +4,20 @@ import { Stat, StatGroup } from "@/components/ui/stat";
 import { estimateSchedule } from "@/lib/campaign/eta";
 import { MODE_LABEL, dayList, formatLocalDay, formatWhen, tzLabel } from "@/lib/campaign/format";
 import type { CampaignView, ReviewCheck } from "@/lib/campaign/queries";
-import { MIN_GAP_FLOOR_S, dailyCap } from "@/lib/engine/pacing";
+import { MIN_GAP_FLOOR_S } from "@/lib/engine/pacing";
 import { ScheduleButton } from "./schedule-button";
 import { Unresolved } from "./unresolved";
 import { stepHref } from "./wizard-footer";
 
 const MS_PER_DAY = 86_400_000;
 
-function capNote(m: CampaignView["mailbox"], now: Date): string {
+function capNote(m: CampaignView["mailbox"], day: Date): string {
   if (m.status === "paused") return "Mailbox is paused";
   if (m.status === "active") return "Mailbox daily limit";
   if (!m.warmup_started_on) return "Warming up, week 1 of 4";
-  const days = Math.floor((now.getTime() - Date.parse(`${m.warmup_started_on.slice(0, 10)}T00:00:00Z`)) / MS_PER_DAY);
-  return `Warming up, week ${Math.min(4, Math.max(1, Math.floor(days / 7) + 1))} of 4`;
+  const days = Math.floor((day.getTime() - Date.parse(`${m.warmup_started_on.slice(0, 10)}T00:00:00Z`)) / MS_PER_DAY);
+  const week = Math.max(1, Math.floor(days / 7) + 1);
+  return week > 4 ? "Warm-up finished by then" : `Warming up, week ${week} of 4`;
 }
 
 function Row({ label, children, href }: { label: string; children: React.ReactNode; href?: string }) {
@@ -75,14 +76,21 @@ export function ReviewStep({
     <section aria-label="Review" className="flex flex-col gap-6">
       <StatGroup>
         <Stat label="Contacts" value={String(camp.contacts)} sub={plural(camp.contacts)} />
-        <Stat label="Today's cap" value={String(dailyCap(camp.mailbox, now))} sub={capNote(camp.mailbox, now)} />
+        {/* I2: the cap and the day count come from the same estimate, for the same first sending day. */}
+        <Stat
+          label="Cap on start day"
+          value={eta ? String(eta.startDayCap) : "0"}
+          sub={eta ? capNote(camp.mailbox, eta.startDay) : capNote(camp.mailbox, now)}
+        />
         <Stat
           label="Sending days"
           value={eta ? `≈ ${eta.days}` : "—"}
           sub={
             eta && eta.lastDay
-              ? `at up to ${Math.min(eta.perDay, eta.todayCap)} a day at first, ending about ${formatLocalDay(eta.lastDay)}`
-              : "Cannot send until the mailbox is active"
+              ? `${eta.startDayCap} on the first day, ending about ${formatLocalDay(eta.lastDay)}`
+              : eta
+                ? "Nothing to send"
+                : "Cannot send until the mailbox is active"
           }
         />
       </StatGroup>

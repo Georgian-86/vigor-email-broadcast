@@ -8,8 +8,40 @@ const monday = new Date("2026-12-07T08:00:00Z");
 describe("estimateSchedule", () => {
   it("is ceil(n / cap) sending days for a steady cap", () => {
     const e = estimateSchedule({ count: 250, mailbox: active, window: WEEKDAYS, start: monday });
-    expect(e).toMatchObject({ todayCap: 100, days: 3 });
+    expect(e).toMatchObject({ startDayCap: 100, days: 3 });
     expect(e?.lastDay).toBe("2026-12-09");
+  });
+
+  it.each([
+    [1, 1],
+    [99, 1],
+    [100, 1],
+    [101, 2],
+    [250, 3],
+    [500, 5],
+  ])("pins ceil(%i / 100) = %i days for a steady cap of 100", (count, days) => {
+    const all = { ...WEEKDAYS, send_days: [1, 2, 3, 4, 5, 6, 7] };
+    expect(estimateSchedule({ count, mailbox: active, window: all, start: monday })).toMatchObject({
+      startDayCap: 100,
+      days: Math.ceil(count / 100),
+    });
+    expect(Math.ceil(count / 100)).toBe(days);
+  });
+
+  it("takes the start-day cap from the start day, not from today (I2)", () => {
+    // Warm-up began 9 days before "today" (week 2: 40/day). The campaign starts four weeks later,
+    // when the ramp is at 100: the cap shown and the day count must both use 100.
+    const warming = { status: "warming" as const, max_daily: 100, warmup_started_on: "2026-11-27" };
+    const later = new Date("2027-01-04T08:00:00Z");
+    const e = estimateSchedule({ count: 250, mailbox: warming, window: WEEKDAYS, start: later });
+    expect(e).toMatchObject({ startDayCap: 100, days: 3 });
+    expect(e?.startDay.toISOString().slice(0, 10)).toBe("2027-01-04");
+  });
+
+  it("limits the start-day cap by what the window fits", () => {
+    const hour = { ...WEEKDAYS, window_start: "09:00", window_end: "10:00" };
+    const e = estimateSchedule({ count: 5, mailbox: active, window: hour, start: monday, gapSeconds: { min: 90, max: 300 } });
+    expect(e).toMatchObject({ startDayCap: 18, perDay: 18, days: 1 });
   });
 
   it("skips days outside send_days", () => {
@@ -23,7 +55,7 @@ describe("estimateSchedule", () => {
     const all = { ...WEEKDAYS, send_days: [1, 2, 3, 4, 5, 6, 7] };
     // Week 1 is 20/day: 140 in 7 days, then 40/day.
     const e = estimateSchedule({ count: 180, mailbox: warming, window: all, start: monday });
-    expect(e).toMatchObject({ todayCap: 20, days: 8 });
+    expect(e).toMatchObject({ startDayCap: 20, days: 8 });
   });
 
   it("limits a short window by the minimum gap", () => {
@@ -40,6 +72,10 @@ describe("estimateSchedule", () => {
   });
 
   it("is zero days for zero contacts", () => {
-    expect(estimateSchedule({ count: 0, mailbox: active, window: WEEKDAYS, start: monday })).toMatchObject({ days: 0 });
+    expect(estimateSchedule({ count: 0, mailbox: active, window: WEEKDAYS, start: monday })).toMatchObject({
+      days: 0,
+      startDayCap: 100,
+      lastDay: null,
+    });
   });
 });

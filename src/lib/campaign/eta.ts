@@ -2,8 +2,13 @@ import { toZonedTime } from "date-fns-tz";
 import { dailyCap, nextWindowStart, type MailboxPacingInput, type WindowConfig } from "@/lib/engine/pacing";
 
 export type ScheduleEstimate = {
-  /** dailyCap on the first sending day (warm-up ramp applied). */
-  todayCap: number;
+  /**
+   * Sends on the first sending day: dailyCap for that day (warm-up ramp applied), limited by what
+   * the window fits. The Review step shows this and the day count from the same walk (I2).
+   */
+  startDayCap: number;
+  /** The first sending day (UTC midnight of its local date), for labelling the cap. */
+  startDay: Date;
   /** Sends per day that the window allows at the mailbox's average gap. */
   perDay: number;
   /** Sending days needed: ceil(count / cap) for a steady cap. */
@@ -36,8 +41,7 @@ export function estimateSchedule(args: {
 }): ScheduleEstimate | null {
   const { count, mailbox, window } = args;
   const first = nextWindowStart(args.start, window);
-  const todayCap = dailyCap(mailbox, first);
-  if (todayCap <= 0) return null;
+  if (dailyCap(mailbox, first) <= 0) return null;
 
   const gap = args.gapSeconds ? (args.gapSeconds.min + args.gapSeconds.max) / 2 : 0;
   const windowSecs = seconds(window.window_end) - seconds(window.window_start);
@@ -48,15 +52,24 @@ export function estimateSchedule(args: {
   let remaining = count;
   let days = 0;
   let lastDay: string | null = null;
-  for (let offset = 0; remaining > 0 && offset < MAX_DAYS; offset++) {
+  let startDay: Date | null = null;
+  let startDayCap = 0;
+  // Walk until the first sending day is known even when count is 0, so the cap is always shown.
+  for (let offset = 0; (remaining > 0 || !startDay) && offset < MAX_DAYS; offset++) {
     const day = new Date((baseDay + offset) * MS_PER_DAY);
     const iso = day.getUTCDay() === 0 ? 7 : day.getUTCDay();
     if (!window.send_days.includes(iso)) continue;
     const cap = Math.min(dailyCap(mailbox, day), perDay);
     if (cap <= 0) continue;
+    if (!startDay) {
+      startDay = day;
+      startDayCap = cap;
+    }
+    if (remaining <= 0) break;
     remaining -= cap;
     days++;
     lastDay = `${day.getUTCFullYear()}-${pad(day.getUTCMonth() + 1)}-${pad(day.getUTCDate())}`;
   }
-  return { todayCap, perDay: Number.isFinite(perDay) ? perDay : todayCap, days, lastDay };
+  if (!startDay) return null;
+  return { startDayCap, startDay, perDay: Number.isFinite(perDay) ? perDay : startDayCap, days, lastDay };
 }

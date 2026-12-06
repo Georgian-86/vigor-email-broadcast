@@ -19,7 +19,7 @@ export const stepHref = (id: string, step: WizardStep) => `/campaigns/new?id=${i
 /** Sticky Back / Continue bar (design §4 wizard pattern). `children` is the primary action. */
 export function WizardFooter({ back, children }: { back: { href: string; label: string } | null; children: React.ReactNode }) {
   return (
-    <div className="sticky bottom-0 z-10 -mx-4 flex items-center justify-between gap-3 border-t border-border bg-bg px-4 py-4 md:-mx-8 md:px-8">
+    <div data-wizard-footer className="sticky bottom-0 z-10 -mx-4 flex items-center justify-between gap-3 border-t border-border bg-bg px-4 py-4 md:-mx-8 md:px-8">
       {back ? (
         <Button asChild variant="ghost">
           <Link href={back.href}>

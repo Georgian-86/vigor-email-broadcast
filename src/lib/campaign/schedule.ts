@@ -20,6 +20,7 @@ export type CampaignErrorCode =
   | "mailbox_not_owned"
   | "invalid_window"
   | "template_invalid"
+  | "template_not_owned"
   | "attachments_unsupported";
 
 /** Says what happened and what to do (design §5). */
@@ -35,6 +36,7 @@ const COPY: Record<CampaignErrorCode, string> = {
   mailbox_not_owned: "Campaigns send from their owner's own mailbox. Pick a mailbox that belongs to the campaign owner.",
   invalid_window: "The sending window never opens. Check the timezone, the start and end times and the send days.",
   template_invalid: "The template cannot be sent as it is. Open it in Templates and fix the problems shown there.",
+  template_not_owned: "A campaign can only use its owner's templates. Pick one of theirs, or duplicate this one into their account.",
   attachments_unsupported: "Attachments are not supported yet. Remove them, then schedule again.",
 };
 
@@ -153,15 +155,18 @@ export async function scheduleCampaign(
     const attachments = await c.query("select 1 from attachments where campaign_id = $1 limit 1", [camp.id]);
     if (attachments.rowCount) throw new CampaignError("attachments_unsupported");
 
-    // templates RLS: only a template the actor can see counts.
-    const step = await c.query<StepTemplate & { name: string }>(
-      `select t.name, t.subject, t.body_text, t.body_html
+    // templates RLS: only a template the actor can see counts. `for share` orders this against a
+    // concurrent saveTemplate (R28): whichever commits first, the other sees its result.
+    const step = await c.query<StepTemplate & { name: string; owner_id: string }>(
+      `select t.name, t.subject, t.body_text, t.body_html, t.owner_id
          from campaign_steps s join templates t on t.id = s.template_id
-        where s.campaign_id = $1 and s.step_no = 0`,
+        where s.campaign_id = $1 and s.step_no = 0
+          for share of t`,
       [camp.id],
     );
     const tpl = step.rows[0];
     if (!tpl) throw new CampaignError("no_template");
+    if (tpl.owner_id !== camp.owner_id) throw new CampaignError("template_not_owned");
     assertSendableTemplate(tpl);
 
     const startFrom = camp.start_at && camp.start_at > now ? camp.start_at : now;
@@ -189,7 +194,7 @@ export async function scheduleCampaign(
       throw new UnresolvedPlaceholders(check.unresolved.slice(0, UNRESOLVED_EXAMPLES), check.unresolved.length);
     }
     if (check.invalid) throw new CampaignError("template_invalid", "Some placeholders or spintax groups are malformed.");
-    if (check.unsafeHtml) throw new CampaignError("template_invalid", "A spintax choice builds markup that loads remote content.");
+    if (check.unsafeHtml) throw new CampaignError("template_invalid", "A spintax choice or placeholder builds HTML outside the simple formatting allowed (no images, styles or generated tags).");
 
     await leaveUserRole(c);
     let queued = 0;

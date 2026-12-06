@@ -1,5 +1,6 @@
 import { withUser } from "@/lib/db/server";
 import type { Template } from "@/lib/db/types";
+import { liveCampaignCount } from "./save";
 import type { TemplateVarSource } from "./vars";
 
 export type TemplateListRow = Pick<Template, "id" | "name" | "subject" | "created_at"> & {
@@ -23,11 +24,13 @@ export function listTemplates(userId: string): Promise<TemplateListRow[]> {
   });
 }
 
-export function getTemplate(userId: string, id: string): Promise<Template | null> {
+/** A template the actor can see, with how many live campaigns use it (R28: those lock it). */
+export function getTemplate(userId: string, id: string): Promise<(Template & { live_campaigns: number }) | null> {
   if (!UUID.test(id)) return Promise.resolve(null);
   return withUser(userId, async (c) => {
     const { rows } = await c.query<Template>("select * from templates where id = $1", [id]);
-    return rows[0] ?? null;
+    if (!rows[0]) return null;
+    return { ...rows[0], live_campaigns: await liveCampaignCount(c, id) };
   });
 }
 

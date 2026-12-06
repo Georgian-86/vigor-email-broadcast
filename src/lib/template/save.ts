@@ -1,6 +1,7 @@
 import { auditWith } from "@/lib/audit";
+import type { PoolClient } from "pg";
 import { withUser } from "@/lib/db/server";
-import { validateTemplate, type TemplateFieldErrors, type TemplateInput } from "./validate";
+import { TEMPLATE_LIMITS, validateTemplate, type TemplateFieldErrors, type TemplateInput } from "./validate";
 
 export class TemplateValidationError extends Error {
   constructor(readonly errors: TemplateFieldErrors) {
@@ -17,10 +18,33 @@ export class TemplateNotFound extends Error {
   }
 }
 
+/** R28: a template used by a scheduled, running or paused campaign cannot change. */
+export class TemplateLocked extends Error {
+  readonly code = "locked";
+  constructor(readonly liveCampaigns: number) {
+    super(lockedCopy(liveCampaigns));
+    this.name = "TemplateLocked";
+  }
+}
+
+export const lockedCopy = (n: number) =>
+  `Used by ${n} live ${n === 1 ? "campaign" : "campaigns"}. Duplicate it to make changes.`;
+
+/** Live campaigns using a template, as far as the actor can see (owners see their own; admins all). */
+export async function liveCampaignCount(c: PoolClient, templateId: string): Promise<number> {
+  const { rows } = await c.query<{ n: number }>(
+    `select count(distinct ca.id)::int as n
+       from campaign_steps s join campaigns ca on ca.id = s.campaign_id
+      where s.template_id = $1 and ca.status in ('scheduled', 'running', 'paused')`,
+    [templateId],
+  );
+  return rows[0].n;
+}
+
 const UUID = /^[\da-f]{8}(?:\x2d[\da-f]{4}){3}\x2d[\da-f]{12}$/i;
 
 /**
- * Creates (no id) or updates the actor's template under RLS, after the same R25/R26 checks the
+ * Creates (no id) or updates the actor's template under RLS, after the same R25/R27 checks the
  * editor shows live. Audit payload carries ids only.
  */
 export async function saveTemplate(userId: string, input: TemplateInput & { id?: string }): Promise<{ id: string }> {
@@ -31,6 +55,11 @@ export async function saveTemplate(userId: string, input: TemplateInput & { id?:
     let id: string;
     if (input.id) {
       if (!UUID.test(input.id)) throw new TemplateNotFound();
+      // Lock first so a concurrent scheduleCampaign (which reads it `for share`) is ordered with us.
+      const found = await c.query("select id from templates where id = $1 for update", [input.id]);
+      if (!found.rows[0]) throw new TemplateNotFound();
+      const live = await liveCampaignCount(c, input.id);
+      if (live > 0) throw new TemplateLocked(live);
       const res = await c.query<{ id: string }>(
         "update templates set name = $2, subject = $3, body_text = $4, body_html = $5 where id = $1 returning id",
         [input.id, t.name, t.subject, t.body_text, t.body_html],
@@ -46,5 +75,26 @@ export async function saveTemplate(userId: string, input: TemplateInput & { id?:
     }
     await auditWith(c, "template.saved", "template", id, { created: !input.id }, userId);
     return { id };
+  });
+}
+
+/** Copies a template the actor can see into the actor's own templates (R28's way to edit a locked one). */
+export async function duplicateTemplate(userId: string, id: string): Promise<{ id: string }> {
+  if (!UUID.test(id)) throw new TemplateNotFound();
+  return withUser(userId, async (c) => {
+    const src = await c.query<{ name: string; subject: string; body_text: string; body_html: string | null }>(
+      "select name, subject, body_text, body_html from templates where id = $1",
+      [id],
+    );
+    const t = src.rows[0];
+    if (!t) throw new TemplateNotFound();
+    const name = `${t.name} (copy)`.slice(0, TEMPLATE_LIMITS.name);
+    const res = await c.query<{ id: string }>(
+      "insert into templates (owner_id, name, subject, body_text, body_html) values ($1, $2, $3, $4, $5) returning id",
+      [userId, name, t.subject, t.body_text, t.body_html],
+    );
+    const copy = res.rows[0].id;
+    await auditWith(c, "template.saved", "template", copy, { created: true, duplicated_from: id }, userId);
+    return { id: copy };
   });
 }

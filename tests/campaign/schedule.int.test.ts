@@ -255,9 +255,21 @@ describe("scheduleCampaign", () => {
     expect(await messages(c.id)).toEqual([]);
   });
 
-  it("rejects over-cap fields (R25)", async () => {
-    const c = await draft({ subject: "s".repeat(301) });
-    await expect(scheduleCampaign(c.id, rep)).rejects.toMatchObject({ code: "template_invalid" });
+  it("refuses a step template owned by someone other than the campaign owner (R28)", async () => {
+    const c = await draft({ contacts: [{}] });
+    const [t] = await q<{ id: string }>(
+      "insert into templates (owner_id, name, subject, body_text) values ($1, 'Theirs', 'Hi', 'Hello') returning id",
+      [otherRep],
+    );
+    await q("update campaign_steps set template_id = $2 where campaign_id = $1", [c.id, t.id]); // around RLS
+    await expect(scheduleCampaign(c.id, admin)).rejects.toMatchObject({ code: "template_not_owned" });
+    expect(await messages(c.id)).toEqual([]);
+  });
+
+  it("rejects fields validateTemplate refuses (R25), though the database caps lengths too (0006)", async () => {
+    await expect(draft({ subject: "s".repeat(301) })).rejects.toThrow(/templates_subject_len/);
+    const blank = await draft({ text: "   " });
+    await expect(scheduleCampaign(blank.id, rep)).rejects.toMatchObject({ code: "template_invalid" });
   });
 
   it("rejects malformed placeholders the tick would fail on", async () => {
@@ -288,6 +300,28 @@ describe("scheduleCampaign", () => {
   it("refuses a window that can never send", async () => {
     const c = await draft({ window: ["17:00", "09:00"] });
     await expect(scheduleCampaign(c.id, rep)).rejects.toMatchObject({ code: "invalid_window" });
+  });
+});
+
+describe("the tick re-checks the template before sending (R27)", () => {
+  const failedEvents = (id: string) =>
+    q<{ payload: { error: string } }>("select payload from events where type = 'message.failed' and entity_id = $1", [id]);
+
+  it.each([
+    ['<{img|img} s{r|r}c="https://t.example/p.gif">', "a generated tag in the stored source"],
+    ['<p>Hi</p>{<|<}img src="https://t.example/p.gif">', "markup that only appears after spintax"],
+    ['<p style="background:u&#114;l(https://t.example/p.gif)">Hi</p>', "an inline style"],
+  ])("a template changed after scheduling to %s fails the message without calling Gmail (%s)", async (html) => {
+    const c = await draft({ contacts: [{}], html: "<p>Hi {{first_name}}</p>" });
+    await scheduleCampaign(c.id, rep);
+    await q("update templates set body_html = $2 where id = $1", [c.templateId, html]);
+
+    const fake = fakeSender();
+    await runTick(tickDeps(fake.senderFor));
+    expect(fake.sent).toEqual([]);
+    const [m] = await messages(c.id);
+    expect(m).toMatchObject({ status: "failed", error: "template_policy" });
+    expect(await failedEvents(m.id)).toEqual([{ payload: { error: "template_policy" } }]);
   });
 });
 

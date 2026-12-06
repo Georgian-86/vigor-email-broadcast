@@ -21,7 +21,7 @@ export default async function TemplatePage({ params }: { params: Promise<{ id: s
     <>
       <PageHeader
         title={template ? template.name : "New template"}
-        description="Write the plain-text version first. Placeholders like {{first_name|there}} fill in from each contact; the preview uses three of your team's contacts."
+        description="Write the plain-text version first; it is what most prospects read. Placeholders like {{first_name|there}} fill in from each contact, and the preview uses three of your team's contacts."
       />
       <TemplateForm
         template={
@@ -33,6 +33,7 @@ export default async function TemplatePage({ params }: { params: Promise<{ id: s
             body_html: template.body_html,
           }
         }
+        liveCampaigns={template?.live_campaigns ?? 0}
         contacts={contacts}
         sender={sender}
         postalAddress={process.env.COMPANY_POSTAL_ADDRESS?.trim() || null}

@@ -16,10 +16,10 @@ const UUID = /^[\da-f]{8}(?:\x2d[\da-f]{4}){3}\x2d[\da-f]{12}$/i;
 const isId = (v: unknown): v is string => typeof v === "string" && UUID.test(v);
 export const CAMPAIGN_NAME_MAX = 120;
 
-async function lockDraft(c: PoolClient, campaignId: string): Promise<{ id: string }> {
+async function lockDraft(c: PoolClient, campaignId: string): Promise<{ id: string; owner_id: string }> {
   if (!isId(campaignId)) throw new CampaignError("not_found");
-  const { rows } = await c.query<{ id: string; status: string }>(
-    "select id, status from campaigns where id = $1 for update",
+  const { rows } = await c.query<{ id: string; status: string; owner_id: string }>(
+    "select id, status, owner_id from campaigns where id = $1 for update",
     [campaignId],
   );
   if (!rows[0]) throw new CampaignError("not_found");
@@ -84,6 +84,8 @@ export async function setCampaignTemplate(userId: string, campaignId: string, te
       ? await c.query<{ owner_id: string }>("select owner_id from templates where id = $1", [templateId])
       : { rows: [] };
     if (!t.rows[0]) throw new CampaignError("no_template");
+    // R28: an admin editing a rep's draft cannot attach the admin's (or another rep's) template.
+    if (t.rows[0].owner_id !== camp.owner_id) throw new CampaignError("template_not_owned");
     await c.query(
       `insert into campaign_steps (campaign_id, step_no, template_id) values ($1, 0, $2)
        on conflict (campaign_id, step_no) do update set template_id = excluded.template_id`,
