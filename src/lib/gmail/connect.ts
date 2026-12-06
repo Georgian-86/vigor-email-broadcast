@@ -1,0 +1,146 @@
+import { timingSafeEqual } from "node:crypto";
+import type { AuthUser } from "@/lib/auth/require";
+import { withService } from "@/lib/db/server";
+import { GmailConfigError } from "./client";
+import { exchangeCode, verifyGoogleIdToken, type CodeExchange, type IdClaims } from "./oauth";
+import { saveConnection } from "./oauth-store";
+
+type Env = Record<string, string | undefined>;
+
+export const COOKIE_NAME = "__Host-gmail_oauth";
+export const COOKIE_MAX_AGE_S = 600;
+const SEND_SCOPE = "https://www.googleapis.com/auth/gmail.send";
+
+export type ConnectError =
+  | "state"
+  | "denied"
+  | "not_allowed_domain"
+  | "email_mismatch"
+  | "no_mailbox"
+  | "scope_missing"
+  | "no_refresh_token"
+  | "config";
+
+/** Fixed vocabulary of `/?gmail=<result>`; nothing else ever reaches the URL. */
+export type ConnectResult = "connected" | ConnectError | "disconnected" | "forbidden";
+
+export interface ConnectCookie {
+  state: string;
+  code_verifier: string;
+  uid: string;
+  iat: number;
+}
+
+export const encodeCookie = (c: ConnectCookie): string =>
+  Buffer.from(JSON.stringify(c), "utf8").toString("base64url");
+
+function decodeCookie(raw: string | null | undefined): ConnectCookie | undefined {
+  if (!raw) return undefined;
+  try {
+    const c = JSON.parse(Buffer.from(raw, "base64url").toString("utf8")) as Partial<ConnectCookie>;
+    return typeof c.state === "string" && typeof c.code_verifier === "string" &&
+      typeof c.uid === "string" && typeof c.iat === "number"
+      ? (c as ConnectCookie)
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function safeEqual(a: string, b: string): boolean {
+  const x = Buffer.from(a, "utf8");
+  const y = Buffer.from(b, "utf8");
+  return x.length === y.length && timingSafeEqual(x, y);
+}
+
+export interface ConnectDeps {
+  exchange: (code: string, verifier: string) => Promise<CodeExchange>;
+  verifyIdToken: (idToken: string) => Promise<IdClaims>;
+  now: () => Date;
+  env?: Env;
+}
+
+export const defaultDeps = (env: Env = process.env): ConnectDeps => ({
+  exchange: (code, verifier) => exchangeCode(code, verifier, env),
+  verifyIdToken: (t) => verifyGoogleIdToken(t, env),
+  now: () => new Date(),
+  env,
+});
+
+export interface CallbackParams {
+  code?: string | null;
+  state?: string | null;
+  /** Google's `error` query parameter (e.g. access_denied). Its value is never used or echoed. */
+  error?: string | null;
+  cookie?: string | null;
+}
+
+/**
+ * Finishes a connect. Every identity fact comes from the verified id_token (never from the
+ * query string): hd and email must match our domain, the session user's email, and an
+ * admin-registered mailbox that this user owns. Connecting never creates a mailbox row.
+ */
+export async function completeConnect(
+  session: AuthUser,
+  params: CallbackParams,
+  deps: ConnectDeps = defaultDeps(),
+): Promise<"connected" | ConnectError> {
+  const env = deps.env ?? process.env;
+
+  const cookie = decodeCookie(params.cookie);
+  if (!cookie || cookie.uid !== session.id) return "state";
+  const ageMs = deps.now().getTime() - cookie.iat;
+  if (ageMs < 0 || ageMs > COOKIE_MAX_AGE_S * 1000) return "state";
+  if (!params.state || !safeEqual(params.state, cookie.state)) return "state";
+
+  if (params.error || !params.code) return "denied";
+
+  let tokens: CodeExchange;
+  let claims: IdClaims;
+  try {
+    tokens = await deps.exchange(params.code, cookie.code_verifier);
+    claims = await deps.verifyIdToken(tokens.idToken);
+  } catch (err) {
+    return err instanceof GmailConfigError ? "config" : "denied";
+  }
+
+  const domain = (env.ALLOWED_DOMAIN ?? "").trim().toLowerCase();
+  const email = claims.email?.trim().toLowerCase();
+  if (!domain || claims.hd?.trim().toLowerCase() !== domain) return "not_allowed_domain";
+  if (!claims.emailVerified || !email || !email.endsWith(`@${domain}`)) return "email_mismatch";
+  if (email !== session.email.trim().toLowerCase()) return "email_mismatch";
+
+  const mailbox = await withService(async (c) => {
+    const { rows } = await c.query<{ id: string }>(
+      "select id from mailboxes where email = $1 and owner_id = $2",
+      [email, session.id],
+    );
+    return rows[0];
+  });
+  if (!mailbox) return "no_mailbox";
+
+  if (!tokens.scopes.includes(SEND_SCOPE)) return "scope_missing";
+  if (!tokens.refreshToken) return "no_refresh_token";
+  const refreshToken = tokens.refreshToken;
+
+  try {
+    await withService((c) =>
+      saveConnection(c, mailbox.id, email, refreshToken, claims.sub, tokens.scopes, session.id, env),
+    );
+  } catch (err) {
+    if (err instanceof GmailConfigError) return "config";
+    throw err;
+  }
+  return "connected";
+}
+
+/** POST guard for the connect/disconnect routes: Origin must be our own APP_BASE_URL origin. */
+export function sameOriginPost(origin: string | null, env: Env = process.env): boolean {
+  const base = env.APP_BASE_URL?.trim();
+  if (!origin || !base) return false;
+  try {
+    return origin === new URL(base).origin;
+  } catch {
+    return false;
+  }
+}

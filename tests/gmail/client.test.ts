@@ -447,11 +447,14 @@ describe("oauthSenderFor", () => {
   it("disallowed mailbox with sending off -> NotAllowedMailbox, and no fetch is ever made", async () => {
     const f = okFetch();
     const globalFetch = vi.spyOn(globalThis, "fetch");
-    const off = { ...env, SENDING_ENABLED: undefined };
-    expect(() => oauthSenderFor("x@evil.com", allowed, oauthAuth(), off, asFetch(f))).toThrow(NotAllowedMailbox);
-    expect(f).not.toHaveBeenCalled();
-    expect(globalFetch).not.toHaveBeenCalled();
-    globalFetch.mockRestore();
+    try {
+      const off = { ...env, SENDING_ENABLED: undefined };
+      expect(() => oauthSenderFor("x@evil.com", allowed, oauthAuth(), off, asFetch(f))).toThrow(NotAllowedMailbox);
+      expect(f).not.toHaveBeenCalled();
+      expect(globalFetch).not.toHaveBeenCalled();
+    } finally {
+      globalFetch.mockRestore();
+    }
   });
 
   it("an OAuth-shaped error thrown by messages.send is a GmailSendError, never an auth error (at-most-once)", async () => {

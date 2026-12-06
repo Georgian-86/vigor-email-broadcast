@@ -25,6 +25,11 @@ function loadKey(env: Env): Buffer {
   return key;
 }
 
+/** The one AAD for a mailbox's stored token; encrypt (connect) and decrypt (send, disconnect) share it. */
+export function tokenAad(mailboxId: string, email: string): string {
+  return `${mailboxId}:${email.trim().toLowerCase()}`;
+}
+
 /**
  * AES-256-GCM. Envelope: `v1.<iv>.<ciphertext>.<tag>` (base64url). `aad` binds the ciphertext to
  * its row (mailbox_id + ":" + email), so it cannot be moved to another mailbox.

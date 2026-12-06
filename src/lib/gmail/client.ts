@@ -1,6 +1,6 @@
 import { google } from "googleapis";
 import { refreshAccessToken } from "./oauth";
-import { TokenDecryptError, decryptToken } from "./token-crypto";
+import { TokenDecryptError, decryptToken, tokenAad } from "./token-crypto";
 
 export interface Sender {
   /** True when nothing reaches Gmail (dry-run). The engine skips dedupe side effects then (R24). */
@@ -82,6 +82,8 @@ export type MailboxAuth =
       mailboxId: string;
       status: "connected" | "needs_reconnect" | null;
       refreshTokenEnc: string | null;
+      /** oauth_connected_at when loaded: guards a late needs_reconnect write against a newer connect. */
+      connectedAt?: Date | null;
     };
 
 const TOKEN_ENDPOINT = "https://oauth2.googleapis.com/token";
@@ -251,7 +253,7 @@ export function oauthSenderFor(
       // Refresh phase: every failure here is GmailAuthError/GmailConfigError, pre-send (never ambiguous).
       let refreshToken: string;
       try {
-        refreshToken = decryptToken(enc, `${auth.mailboxId}:${mailbox}`, env);
+        refreshToken = decryptToken(enc, tokenAad(auth.mailboxId, mailbox), env);
       } catch (err) {
         if (err instanceof TokenDecryptError) throw new GmailAuthError("token_undecryptable", true);
         throw err;

@@ -1,31 +1,150 @@
 import type { PoolClient } from "pg";
+import { auditWith } from "@/lib/audit";
+import { ForbiddenError, type AuthUser } from "@/lib/auth/require";
+import { withService } from "@/lib/db/server";
 import type { MailboxAuth } from "./client";
+import { revokeToken } from "./oauth";
+import { TokenDecryptError, decryptToken, encryptToken, tokenAad } from "./token-crypto";
+
+type Env = Record<string, string | undefined>;
 
 /**
- * Connection state for every mailbox, keyed by email. The only place that selects
- * `refresh_token_enc`; callers must run it inside `withService` (schema `private` is closed to
- * every other role). The ciphertext goes straight into a MailboxAuth and nowhere else.
+ * Connection state for mailboxes, keyed by email (all of them, or just `only`: a mailbox id or
+ * email). The only place that selects `refresh_token_enc`; callers must run it inside
+ * `withService` (schema `private` is closed to every other role). The ciphertext goes straight
+ * into a MailboxAuth and nowhere else.
  */
-export async function loadAuths(c: PoolClient): Promise<Map<string, MailboxAuth>> {
+export async function loadAuths(
+  c: PoolClient,
+  only?: { mailboxId: string } | { email: string },
+): Promise<Map<string, MailboxAuth>> {
+  const where = !only ? "" : "mailboxId" in only ? "where m.id = $1" : "where m.email = $1";
+  const params = !only ? [] : ["mailboxId" in only ? only.mailboxId : only.email.trim().toLowerCase()];
   const { rows } = await c.query<{
     id: string;
     email: string;
     auth_mode: "dwd" | "oauth";
     oauth_status: "connected" | "needs_reconnect" | null;
+    oauth_connected_at: Date | null;
     refresh_token_enc: string | null;
   }>(
-    `select m.id, m.email, m.auth_mode, m.oauth_status, t.refresh_token_enc
+    `select m.id, m.email, m.auth_mode, m.oauth_status, m.oauth_connected_at, t.refresh_token_enc
        from mailboxes m
-       left join private.mailbox_oauth_tokens t on t.mailbox_id = m.id`,
+       left join private.mailbox_oauth_tokens t on t.mailbox_id = m.id
+       ${where}`,
+    params,
   );
   const auths = new Map<string, MailboxAuth>();
   for (const r of rows) {
     auths.set(
       r.email,
       r.auth_mode === "oauth"
-        ? { mode: "oauth", mailboxId: r.id, status: r.oauth_status, refreshTokenEnc: r.refresh_token_enc }
+        ? {
+            mode: "oauth",
+            mailboxId: r.id,
+            status: r.oauth_status,
+            refreshTokenEnc: r.refresh_token_enc,
+            connectedAt: r.oauth_connected_at,
+          }
         : { mode: "dwd" },
     );
   }
   return auths;
+}
+
+/**
+ * Stores a verified connection for `mailboxId` in the caller's transaction. Encrypts the refresh
+ * token bound to this mailbox, upserts the token row, switches the mailbox to OAuth/connected,
+ * and (first connect only) starts the warm-up clock. The mailbox row is locked, so a concurrent
+ * tick on it skips this turn. The audit row carries ids only: no address, no token.
+ */
+export async function saveConnection(
+  c: PoolClient,
+  mailboxId: string,
+  email: string,
+  refreshToken: string,
+  sub: string,
+  scopes: string[],
+  actorId: string,
+  env: Env = process.env,
+): Promise<void> {
+  const { rows } = await c.query<{ email: string; first_connect: boolean }>(
+    `select m.email,
+            not exists (select 1 from private.mailbox_oauth_tokens t where t.mailbox_id = m.id)
+              and m.status = 'warming'
+              and not exists (select 1 from messages g where g.mailbox_id = m.id
+                               and g.status in ('sent', 'drafted', 'sending', 'unknown')) as first_connect
+       from mailboxes m where m.id = $1 for update`,
+    [mailboxId],
+  );
+  const mb = rows[0];
+  if (!mb || mb.email !== email.trim().toLowerCase()) throw new Error("mailbox_mismatch");
+
+  const enc = encryptToken(refreshToken, tokenAad(mailboxId, mb.email), env);
+  await c.query(
+    `insert into private.mailbox_oauth_tokens (mailbox_id, google_sub, refresh_token_enc, scopes, connected_by)
+     values ($1, $2, $3, $4, $5)
+     on conflict (mailbox_id) do update
+       set google_sub = excluded.google_sub, refresh_token_enc = excluded.refresh_token_enc,
+           scopes = excluded.scopes, connected_by = excluded.connected_by,
+           connected_at = now(), updated_at = now()`,
+    [mailboxId, sub, enc, scopes, actorId],
+  );
+  await c.query(
+    `update mailboxes
+        set auth_mode = 'oauth', oauth_status = 'connected', oauth_error = null, oauth_connected_at = now(),
+            warmup_started_on = case when $2 then (now() at time zone 'UTC')::date else warmup_started_on end
+      where id = $1`,
+    [mailboxId, mb.first_connect],
+  );
+  await auditWith(c, "mailbox.gmail_connected", "mailbox", mailboxId, { warmup_reset: mb.first_connect }, actorId);
+}
+
+export interface DisconnectDeps {
+  env?: Env;
+  /** Defaults to the real best-effort revoke. Must not throw. */
+  revoke?: (refreshToken: string) => Promise<void>;
+}
+
+/**
+ * Owner or admin only. In one transaction: best-effort revoke at Google, delete the token row and
+ * clear the mailbox's OAuth status. The delete happens even if the revoke or the decrypt fails.
+ * Returns false when the mailbox does not exist; throws ForbiddenError for anyone else.
+ */
+export async function disconnectMailbox(
+  actor: AuthUser,
+  mailboxId: string,
+  deps: DisconnectDeps = {},
+): Promise<boolean> {
+  const env = deps.env ?? process.env;
+  const revoke = deps.revoke ?? ((t: string) => revokeToken(t));
+  return withService(async (c) => {
+    const { rows } = await c.query<{ email: string; owner_id: string; refresh_token_enc: string | null }>(
+      `select m.email, m.owner_id, t.refresh_token_enc
+         from mailboxes m left join private.mailbox_oauth_tokens t on t.mailbox_id = m.id
+        where m.id = $1 for update of m`,
+      [mailboxId],
+    );
+    const mb = rows[0];
+    if (!mb) return false;
+    if (mb.owner_id !== actor.id && actor.role !== "admin") throw new ForbiddenError();
+
+    if (mb.refresh_token_enc) {
+      let token: string | undefined;
+      try {
+        token = decryptToken(mb.refresh_token_enc, tokenAad(mailboxId, mb.email), env);
+      } catch (err) {
+        // Undecryptable or key unset: nothing to revoke, but the stored row must still go.
+        if (!(err instanceof TokenDecryptError) && (err as Error).name !== "GmailConfigError") throw err;
+      }
+      if (token) await revoke(token).catch(() => undefined);
+    }
+    await c.query("delete from private.mailbox_oauth_tokens where mailbox_id = $1", [mailboxId]);
+    await c.query(
+      "update mailboxes set oauth_status = null, oauth_error = null, oauth_connected_at = null where id = $1 and auth_mode = 'oauth'",
+      [mailboxId],
+    );
+    await auditWith(c, "mailbox.gmail_disconnected", "mailbox", mailboxId, {}, actor.id);
+    return true;
+  });
 }

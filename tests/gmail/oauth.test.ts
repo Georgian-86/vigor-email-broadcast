@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
 import { GmailAuthError, GmailConfigError } from "@/lib/gmail/client";
-import { refreshAccessToken, revokeToken } from "@/lib/gmail/oauth";
+import { buildAuthUrl, exchangeCode, pkcePair, refreshAccessToken, revokeToken } from "@/lib/gmail/oauth";
 
 const env = { GOOGLE_OAUTH_CLIENT_ID: "cid", GOOGLE_OAUTH_CLIENT_SECRET: "csecret" };
 const SEND = "https://www.googleapis.com/auth/gmail.send";
@@ -93,5 +93,84 @@ describe("revokeToken", () => {
   it("never throws (network error, non-2xx)", async () => {
     await expect(revokeToken("RT", (async () => { throw new Error("boom"); }) as unknown as typeof fetch)).resolves.toBeUndefined();
     await expect(revokeToken("RT", (async () => json(400, { error: "invalid_token" })) as unknown as typeof fetch)).resolves.toBeUndefined();
+  });
+});
+
+describe("buildAuthUrl", () => {
+  const e = {
+    GOOGLE_OAUTH_CLIENT_ID: "cid",
+    APP_BASE_URL: "https://vigor-outreach.example/",
+    ALLOWED_DOMAIN: "vigor.test",
+  };
+  const build = () => new URL(buildAuthUrl({ state: "ST", codeChallenge: "CH", loginHint: "maya@vigor.test", env: e }));
+
+  it("auth URL contains offline, consent, S256, login_hint, hd, exact scopes, redirect from APP_BASE_URL not request host", () => {
+    const u = build();
+    expect(u.origin + u.pathname).toBe("https://accounts.google.com/o/oauth2/v2/auth");
+    const p = u.searchParams;
+    expect(p.get("client_id")).toBe("cid");
+    expect(p.get("response_type")).toBe("code");
+    expect(p.get("access_type")).toBe("offline");
+    expect(p.get("prompt")).toBe("consent");
+    expect(p.get("code_challenge")).toBe("CH");
+    expect(p.get("code_challenge_method")).toBe("S256");
+    expect(p.get("state")).toBe("ST");
+    expect(p.get("login_hint")).toBe("maya@vigor.test");
+    expect(p.get("hd")).toBe("vigor.test");
+    expect(p.get("scope")).toBe(`openid email ${SEND}`);
+    expect(p.get("redirect_uri")).toBe("https://vigor-outreach.example/api/gmail/callback");
+    expect(p.get("include_granted_scopes")).toBeNull();
+  });
+
+  it("missing client id or APP_BASE_URL is a config error", () => {
+    expect(() => buildAuthUrl({ state: "s", codeChallenge: "c", loginHint: "a@b.c", env: { ...e, GOOGLE_OAUTH_CLIENT_ID: "" } })).toThrow(GmailConfigError);
+    expect(() => buildAuthUrl({ state: "s", codeChallenge: "c", loginHint: "a@b.c", env: { ...e, APP_BASE_URL: undefined } })).toThrow(GmailConfigError);
+  });
+});
+
+describe("pkcePair", () => {
+  it("challenge is base64url sha256 of the verifier; pairs are random", async () => {
+    const { createHash } = await import("node:crypto");
+    const a = pkcePair();
+    expect(a.challenge).toBe(createHash("sha256").update(a.verifier).digest("base64url"));
+    expect(a.verifier.length).toBeGreaterThanOrEqual(43);
+    expect(pkcePair().verifier).not.toBe(a.verifier);
+  });
+});
+
+describe("exchangeCode", () => {
+  const e = { GOOGLE_OAUTH_CLIENT_ID: "cid", GOOGLE_OAUTH_CLIENT_SECRET: "cs", APP_BASE_URL: "https://app.test" };
+
+  it("posts the authorization_code grant with PKCE verifier and returns tokens + scopes", async () => {
+    const f = vi.fn(async () => json(200, { access_token: "AT", refresh_token: "RT", id_token: "IDT", scope: `openid email ${SEND}` }));
+    const r = await exchangeCode("CODE", "VER", e, f as unknown as typeof fetch);
+    expect(r).toEqual({ idToken: "IDT", refreshToken: "RT", scopes: ["openid", "email", SEND] });
+    const [url, init] = f.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("https://oauth2.googleapis.com/token");
+    const b = new URLSearchParams(init.body as string);
+    expect(b.get("grant_type")).toBe("authorization_code");
+    expect(b.get("code")).toBe("CODE");
+    expect(b.get("code_verifier")).toBe("VER");
+    expect(b.get("redirect_uri")).toBe("https://app.test/api/gmail/callback");
+    expect(b.get("client_secret")).toBe("cs");
+  });
+
+  it("no refresh_token comes back as undefined", async () => {
+    const f = vi.fn(async () => json(200, { id_token: "IDT", scope: SEND }));
+    expect((await exchangeCode("C", "V", e, f as unknown as typeof fetch)).refreshToken).toBeUndefined();
+  });
+
+  it("failures carry the OAuth code only, never the code or secret", async () => {
+    const f = (async () => json(400, { error: "invalid_grant", error_description: "CODE-LEAK" })) as unknown as typeof fetch;
+    const err = await exchangeCode("CODE-LEAK", "V", e, f).catch((x) => x);
+    expect(err).toBeInstanceOf(GmailAuthError);
+    expect(err.oauthError).toBe("invalid_grant");
+    expect(JSON.stringify([err.message, err.oauthError])).not.toContain("CODE-LEAK");
+    const net = await exchangeCode("C", "V", e, (async () => { throw new Error("CODE-LEAK"); }) as unknown as typeof fetch).catch((x) => x);
+    expect(net.message).not.toContain("CODE-LEAK");
+  });
+
+  it("missing client secret is a config error", async () => {
+    await expect(exchangeCode("C", "V", { ...e, GOOGLE_OAUTH_CLIENT_SECRET: "" }, vi.fn() as unknown as typeof fetch)).rejects.toBeInstanceOf(GmailConfigError);
   });
 });

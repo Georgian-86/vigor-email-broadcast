@@ -80,6 +80,9 @@ async function supabaseSessionUser(): Promise<SessionUser | null> {
   return data.user;
 }
 
+/** Current user or null (no redirect), for routes that must clean up before leaving. */
+export const currentUser = (): Promise<AuthUser | null> => resolveUser(supabaseSessionUser);
+
 /** Current user, or redirect to /login. */
 export async function requireUser(): Promise<AuthUser> {
   const user = await resolveUser(supabaseSessionUser);
