@@ -1,0 +1,358 @@
+import type { Pool } from "pg";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import type { Sender } from "@/lib/gmail/client";
+import { runTick, type TickDeps } from "@/lib/engine/tick";
+import {
+  CampaignError,
+  UnresolvedPlaceholders,
+  cancelCampaign,
+  pauseCampaign,
+  resumeCampaign,
+  scheduleCampaign,
+} from "@/lib/campaign/schedule";
+import { closeDb, createMailbox, createUser, resetDb } from "../helpers/db";
+
+const ENV = {
+  ALLOWED_DOMAIN: "vigor.test",
+  APP_BASE_URL: "https://test.invalid",
+  COMPANY_POSTAL_ADDRESS: "Vigor Launchpad, 1 Main St, Springfield",
+  UNSUBSCRIBE_SECRET: "u".repeat(32),
+  SENDING_ENABLED: "true",
+};
+const ALL_DAYS = [1, 2, 3, 4, 5, 6, 7];
+
+let pool: Pool;
+let rep: string;
+let otherRep: string;
+let admin: string;
+let mailbox: string;
+let otherMailbox: string;
+
+const q = async <T = Record<string, unknown>>(sql: string, params: unknown[] = []) =>
+  (await pool.query(sql, params)).rows as T[];
+
+function fakeSender() {
+  const sent: string[] = [];
+  const senderFor = (mb: string): Sender => ({
+    dryRun: false,
+    async send() {
+      sent.push(mb);
+      return { id: `gm_${sent.length}`, threadId: `th_${sent.length}` };
+    },
+    async createDraft() {
+      sent.push(mb);
+      return { id: `dr_${sent.length}`, messageId: `gm_${sent.length}`, threadId: `th_${sent.length}` };
+    },
+  });
+  return { sent, senderFor };
+}
+const tickDeps = (senderFor: TickDeps["senderFor"]): TickDeps => ({
+  senderFor,
+  now: () => new Date(),
+  rng: () => 0.5,
+  env: ENV,
+});
+
+let seq = 0;
+/** A draft campaign with a step-0 template and `contacts` linked contacts (all-day window, every day). */
+async function draft(
+  opts: {
+    owner?: string;
+    mailboxId?: string;
+    contacts?: { company?: string | null; first_name?: string | null }[];
+    subject?: string;
+    text?: string;
+    html?: string | null;
+    startAt?: Date | null;
+    window?: [string, string];
+    sendDays?: number[];
+    status?: string;
+  } = {},
+) {
+  const owner = opts.owner ?? rep;
+  const [c] = await q<{ id: string }>(
+    `insert into campaigns (owner_id, mailbox_id, name, mode, status, timezone, window_start, window_end, send_days, start_at)
+     values ($1, $2, 'Q1 agencies', 'send', $3, 'UTC', $4, $5, $6, $7) returning id`,
+    [
+      owner,
+      opts.mailboxId ?? mailbox,
+      opts.status ?? "draft",
+      opts.window?.[0] ?? "00:00",
+      opts.window?.[1] ?? "23:59:59",
+      opts.sendDays ?? ALL_DAYS,
+      opts.startAt === undefined ? null : opts.startAt,
+    ],
+  );
+  const [t] = await q<{ id: string }>(
+    "insert into templates (owner_id, name, subject, body_text, body_html) values ($1, 'Intro', $2, $3, $4) returning id",
+    [
+      owner,
+      opts.subject ?? "Hello {{first_name}}",
+      opts.text ?? "Hi {{first_name}}, a note about {{company}}.",
+      opts.html ?? null,
+    ],
+  );
+  await q("insert into campaign_steps (campaign_id, step_no, template_id) values ($1, 0, $2)", [c.id, t.id]);
+  const emails: string[] = [];
+  for (const contact of opts.contacts ?? [{}, {}, {}]) {
+    const email = `p${seq++}@prospect-${seq}.example`;
+    emails.push(email);
+    const [co] = await q<{ id: string }>(
+      "insert into contacts (email, first_name, company) values ($1, $2, $3) returning id",
+      [email, contact.first_name === undefined ? "ines" : contact.first_name, contact.company === undefined ? "Halyard" : contact.company],
+    );
+    await q("insert into campaign_contacts (campaign_id, contact_id) values ($1, $2)", [c.id, co.id]);
+  }
+  return { id: c.id, templateId: t.id, emails };
+}
+
+const messages = (campaignId: string) =>
+  q<{ id: string; status: string; due_at: Date; step_no: number; mailbox_id: string; error: string | null }>(
+    `select m.* from messages m join campaign_contacts cc on cc.id = m.campaign_contact_id
+      where cc.campaign_id = $1 order by m.created_at`,
+    [campaignId],
+  );
+const status = async (id: string) => (await q<{ status: string }>("select status from campaigns where id = $1", [id]))[0].status;
+
+beforeAll(async () => {
+  pool = await resetDb();
+});
+afterAll(async () => {
+  const { getPool } = await import("@/lib/db/server");
+  await getPool().end();
+  await closeDb();
+});
+beforeEach(async () => {
+  await pool.query(
+    `delete from events; delete from suppressions; delete from messages; delete from campaign_contacts;
+     delete from campaign_steps; delete from attachments; delete from templates; delete from campaigns;
+     delete from contacts; delete from mailboxes; delete from profiles; delete from auth.users`,
+  );
+  rep = await createUser("rita@vigor.test");
+  otherRep = await createUser("omar@vigor.test");
+  admin = await createUser("ada@vigor.test", "admin");
+  await pool.query("update profiles set full_name = initcap(split_part(email, '@', 1))");
+  mailbox = await createMailbox(rep, { email: "rita@vigor.test" });
+  otherMailbox = await createMailbox(otherRep, { email: "omar@vigor.test" });
+});
+
+describe("scheduleCampaign", () => {
+  it("throws UnresolvedPlaceholders when a row is missing company and has no fallback", async () => {
+    const c = await draft({ contacts: [{}, { company: null }, { company: "  " }] });
+    const err = await scheduleCampaign(c.id, rep).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(UnresolvedPlaceholders);
+    const u = err as UnresolvedPlaceholders;
+    expect(u.total).toBe(2);
+    expect(u.rows).toEqual([
+      { email: c.emails[1], missing: ["company"] },
+      { email: c.emails[2], missing: ["company"] },
+    ]);
+    // Nothing was queued and the campaign is still a draft (one transaction).
+    expect(await messages(c.id)).toEqual([]);
+    expect(await status(c.id)).toBe("draft");
+  });
+
+  it("reports at most 10 example rows but the full total", async () => {
+    const c = await draft({ contacts: Array.from({ length: 12 }, () => ({ company: null })) });
+    const err = (await scheduleCampaign(c.id, rep).catch((e: unknown) => e)) as UnresolvedPlaceholders;
+    expect(err.rows).toHaveLength(10);
+    expect(err.total).toBe(12);
+  });
+
+  it("checks the html part too, and a fallback resolves a missing field", async () => {
+    const c = await draft({
+      contacts: [{ company: null }],
+      text: "Hi {{first_name}}, about {{company|your team}}.",
+      html: "<p>Hi {{first_name}} at {{company}}</p>",
+    });
+    const err = (await scheduleCampaign(c.id, rep).catch((e: unknown) => e)) as UnresolvedPlaceholders;
+    expect(err).toBeInstanceOf(UnresolvedPlaceholders);
+    expect(err.rows[0].missing).toEqual(["company"]);
+
+    await q("update templates set body_html = '<p>Hi {{first_name}} at {{company|your team}}</p>' where id = $1", [
+      c.templateId,
+    ]);
+    expect(await scheduleCampaign(c.id, rep)).toEqual({ queued: 1 });
+  });
+
+  it("queues one step-0 message per contact, due no earlier than start_at, and audits", async () => {
+    const startAt = new Date(Date.now() + 3 * 86_400_000);
+    const c = await draft({ startAt });
+    expect(await scheduleCampaign(c.id, rep)).toEqual({ queued: 3 });
+    const rows = await messages(c.id);
+    expect(rows).toHaveLength(3);
+    for (const m of rows) {
+      expect(m).toMatchObject({ status: "queued", step_no: 0, mailbox_id: mailbox });
+      expect(m.due_at.getTime()).toBeGreaterThanOrEqual(startAt.getTime());
+    }
+    expect(await status(c.id)).toBe("scheduled");
+    const ev = await q<{ actor_id: string; payload: Record<string, unknown> }>(
+      "select actor_id, payload from events where type = 'campaign.scheduled' and entity_id = $1",
+      [c.id],
+    );
+    expect(ev).toEqual([{ actor_id: rep, payload: { queued: 3, contacts: 3 } }]);
+  });
+
+  it("moves due_at to the next sending window", async () => {
+    // Window 09:00-10:00 UTC on Mondays only; start on a Tuesday afternoon.
+    const startAt = new Date("2030-01-01T15:00:00Z"); // Tuesday
+    const c = await draft({ startAt, window: ["09:00", "10:00"], sendDays: [1], contacts: [{}] });
+    await scheduleCampaign(c.id, rep, new Date("2029-12-30T00:00:00Z"));
+    const [m] = await messages(c.id);
+    expect(m.due_at.toISOString()).toBe("2030-01-07T09:00:00.000Z");
+  });
+
+  it("uses now when start_at is empty or in the past", async () => {
+    const now = new Date();
+    const c = await draft({ startAt: new Date(now.getTime() - 86_400_000), contacts: [{}] });
+    await scheduleCampaign(c.id, rep, now);
+    const [m] = await messages(c.id);
+    expect(m.due_at.getTime()).toBeGreaterThanOrEqual(now.getTime() - 1000);
+  });
+
+  it("is idempotent: scheduling again does not duplicate messages", async () => {
+    const c = await draft();
+    await scheduleCampaign(c.id, rep);
+    expect(await scheduleCampaign(c.id, rep)).toEqual({ queued: 0 });
+    expect(await messages(c.id)).toHaveLength(3);
+    const results = await Promise.all([scheduleCampaign(c.id, rep), scheduleCampaign(c.id, rep)]);
+    expect(results).toEqual([{ queued: 0 }, { queued: 0 }]);
+    expect(await messages(c.id)).toHaveLength(3);
+  });
+
+  it("concurrent first schedules queue each contact once", async () => {
+    const c = await draft();
+    const results = await Promise.all([scheduleCampaign(c.id, rep), scheduleCampaign(c.id, rep)]);
+    expect(results.map((r) => r.queued).sort()).toEqual([0, 3]);
+    expect(await messages(c.id)).toHaveLength(3);
+  });
+
+  it("a rep cannot schedule on another rep's mailbox (RLS error)", async () => {
+    const c = await draft({ mailboxId: otherMailbox });
+    await expect(scheduleCampaign(c.id, rep)).rejects.toThrow(/row-level security/);
+    expect(await messages(c.id)).toEqual([]);
+    expect(await status(c.id)).toBe("draft");
+  });
+
+  it("a rep cannot schedule another rep's campaign", async () => {
+    const c = await draft({ owner: otherRep, mailboxId: otherMailbox });
+    await expect(scheduleCampaign(c.id, rep)).rejects.toMatchObject({ code: "not_found" });
+    expect(await messages(c.id)).toEqual([]);
+  });
+
+  it("an admin schedules a rep's campaign, but only on the owner's own mailbox", async () => {
+    const ok = await draft({ contacts: [{}] });
+    expect(await scheduleCampaign(ok.id, admin)).toEqual({ queued: 1 });
+    const crossed = await draft({ mailboxId: otherMailbox, contacts: [{}] });
+    await expect(scheduleCampaign(crossed.id, admin)).rejects.toMatchObject({ code: "mailbox_not_owned" });
+  });
+
+  it("rejects tracking markup in the html part (R26), even if saved around the editor", async () => {
+    const c = await draft({ html: '<p>Hi {{first_name}}</p><img src="https://t.example/p.gif">' });
+    await expect(scheduleCampaign(c.id, rep)).rejects.toMatchObject({ code: "template_invalid" });
+    const spun = await draft({ html: "<p>Hi</p><{im|im}g src=x>" });
+    await expect(scheduleCampaign(spun.id, rep)).rejects.toMatchObject({ code: "template_invalid" });
+    expect(await messages(c.id)).toEqual([]);
+  });
+
+  it("rejects over-cap fields (R25)", async () => {
+    const c = await draft({ subject: "s".repeat(301) });
+    await expect(scheduleCampaign(c.id, rep)).rejects.toMatchObject({ code: "template_invalid" });
+  });
+
+  it("rejects malformed placeholders the tick would fail on", async () => {
+    const c = await draft({ text: "Hi {{first name}}" });
+    await expect(scheduleCampaign(c.id, rep)).rejects.toMatchObject({ code: "template_invalid" });
+  });
+
+  it("refuses campaigns with no contacts, no template, attachments or a non-draft status", async () => {
+    const empty = await draft({ contacts: [] });
+    await expect(scheduleCampaign(empty.id, rep)).rejects.toMatchObject({ code: "no_contacts" });
+
+    const noStep = await draft();
+    await q("delete from campaign_steps where campaign_id = $1", [noStep.id]);
+    await expect(scheduleCampaign(noStep.id, rep)).rejects.toMatchObject({ code: "no_template" });
+
+    const attached = await draft();
+    await q(
+      "insert into attachments (campaign_id, storage_path, filename, mime, size_bytes) values ($1, 'x', 'deck.pdf', 'application/pdf', 1)",
+      [attached.id],
+    );
+    await expect(scheduleCampaign(attached.id, rep)).rejects.toMatchObject({ code: "attachments_unsupported" });
+
+    const done = await draft({ status: "cancelled" });
+    await expect(scheduleCampaign(done.id, rep)).rejects.toMatchObject({ code: "not_schedulable" });
+    expect(new CampaignError("not_found").message).toMatch(/not found/i);
+  });
+
+  it("refuses a window that can never send", async () => {
+    const c = await draft({ window: ["17:00", "09:00"] });
+    await expect(scheduleCampaign(c.id, rep)).rejects.toMatchObject({ code: "invalid_window" });
+  });
+});
+
+describe("pause, resume and cancel", () => {
+  it("pause stops the tick from sending; resume lets it send", async () => {
+    const c = await draft({ contacts: [{}] });
+    await scheduleCampaign(c.id, rep);
+    await pauseCampaign(c.id, rep);
+    expect(await status(c.id)).toBe("paused");
+
+    const fake = fakeSender();
+    await runTick(tickDeps(fake.senderFor));
+    expect(fake.sent).toEqual([]);
+    expect((await messages(c.id))[0].status).toBe("queued");
+
+    await resumeCampaign(c.id, rep);
+    expect(await status(c.id)).toBe("scheduled");
+    await runTick(tickDeps(fake.senderFor));
+    expect(fake.sent).toEqual(["rita@vigor.test"]);
+    expect((await messages(c.id))[0].status).toBe("sent");
+    expect(await status(c.id)).toBe("running");
+  });
+
+  it("resume returns a campaign that already sent to running", async () => {
+    const c = await draft({ contacts: [{}, {}] });
+    await scheduleCampaign(c.id, rep);
+    const fake = fakeSender();
+    await runTick(tickDeps(fake.senderFor));
+    await pauseCampaign(c.id, rep);
+    await resumeCampaign(c.id, rep);
+    expect(await status(c.id)).toBe("running");
+  });
+
+  it("cancel sets every queued message to cancelled and leaves sent ones alone", async () => {
+    const c = await draft({ contacts: [{}, {}, {}] });
+    await scheduleCampaign(c.id, rep);
+    await runTick(tickDeps(fakeSender().senderFor)); // sends one
+    expect(await cancelCampaign(c.id, rep)).toEqual({ cancelled: 2 });
+    const rows = await messages(c.id);
+    expect(rows.map((m) => m.status).sort()).toEqual(["cancelled", "cancelled", "sent"]);
+    expect(rows.filter((m) => m.status === "cancelled").every((m) => m.error === "campaign_cancelled")).toBe(true);
+    expect(await status(c.id)).toBe("cancelled");
+    const types = await q<{ type: string }>("select type from events where entity_id = $1 order by created_at", [c.id]);
+    expect(types.map((t) => t.type)).toEqual(expect.arrayContaining(["campaign.scheduled", "campaign.cancelled"]));
+  });
+
+  it("only the owner or an admin can pause, resume or cancel", async () => {
+    const c = await draft({ contacts: [{}] });
+    await scheduleCampaign(c.id, rep);
+    await expect(pauseCampaign(c.id, otherRep)).rejects.toMatchObject({ code: "not_found" });
+    await expect(cancelCampaign(c.id, otherRep)).rejects.toMatchObject({ code: "not_found" });
+    expect(await status(c.id)).toBe("scheduled");
+    expect((await messages(c.id))[0].status).toBe("queued");
+
+    await pauseCampaign(c.id, admin);
+    await expect(resumeCampaign(c.id, otherRep)).rejects.toMatchObject({ code: "not_found" });
+    await resumeCampaign(c.id, admin);
+    expect(await cancelCampaign(c.id, admin)).toEqual({ cancelled: 1 });
+  });
+
+  it("refuses transitions that make no sense", async () => {
+    const c = await draft({ contacts: [{}] });
+    await expect(pauseCampaign(c.id, rep)).rejects.toMatchObject({ code: "not_pausable" });
+    await expect(resumeCampaign(c.id, rep)).rejects.toMatchObject({ code: "not_resumable" });
+    await cancelCampaign(c.id, rep);
+    await expect(cancelCampaign(c.id, rep)).rejects.toMatchObject({ code: "not_cancellable" });
+  });
+});

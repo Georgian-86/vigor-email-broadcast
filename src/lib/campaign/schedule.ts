@@ -1,0 +1,259 @@
+import { randomUUID } from "node:crypto";
+import type { PoolClient } from "pg";
+import { auditWith } from "@/lib/audit";
+import { leaveUserRole, withUser } from "@/lib/db/server";
+import { nextWindowStart, type WindowConfig } from "@/lib/engine/pacing";
+import { htmlPolicyViolations } from "@/lib/template/html-policy";
+import { renderTemplate } from "@/lib/template/render";
+import { validateTemplate, type TemplateInput } from "@/lib/template/validate";
+import { templateVars, type TemplateVarSource } from "@/lib/template/vars";
+
+export type CampaignErrorCode =
+  | "not_found"
+  | "not_draft"
+  | "not_schedulable"
+  | "not_pausable"
+  | "not_resumable"
+  | "not_cancellable"
+  | "no_contacts"
+  | "no_template"
+  | "mailbox_not_owned"
+  | "invalid_window"
+  | "template_invalid"
+  | "attachments_unsupported";
+
+/** Says what happened and what to do (design §5). */
+const COPY: Record<CampaignErrorCode, string> = {
+  not_found: "Campaign not found. It may have been removed, or it belongs to someone else.",
+  not_draft: "This campaign is no longer a draft, so its setup cannot change.",
+  not_schedulable: "This campaign is already running or finished, so it cannot be scheduled again.",
+  not_pausable: "Only a scheduled or running campaign can be paused.",
+  not_resumable: "Only a paused campaign can be resumed.",
+  not_cancellable: "This campaign has already finished or been cancelled.",
+  no_contacts: "Add at least one contact before scheduling.",
+  no_template: "Choose one of your templates before scheduling.",
+  mailbox_not_owned: "Campaigns send from their owner's own mailbox. Pick a mailbox that belongs to the campaign owner.",
+  invalid_window: "The sending window never opens. Check the timezone, the start and end times and the send days.",
+  template_invalid: "The template cannot be sent as it is. Open it in Templates and fix the problems shown there.",
+  attachments_unsupported: "Attachments are not supported yet. Remove them, then schedule again.",
+};
+
+export class CampaignError extends Error {
+  constructor(
+    readonly code: CampaignErrorCode,
+    readonly detail?: string,
+  ) {
+    super(detail ? `${COPY[code]} ${detail}` : COPY[code]);
+    this.name = "CampaignError";
+  }
+}
+
+export type UnresolvedRow = { email: string; missing: string[] };
+
+/** Some selected contacts would render with an empty placeholder (no value, no fallback). */
+export class UnresolvedPlaceholders extends Error {
+  constructor(
+    /** Up to 10 example rows. */
+    readonly rows: UnresolvedRow[],
+    readonly total: number,
+  ) {
+    super(`${total} ${total === 1 ? "contact is" : "contacts are"} missing a value the template needs.`);
+    this.name = "UnresolvedPlaceholders";
+  }
+}
+
+export const UNRESOLVED_EXAMPLES = 10;
+
+type StepTemplate = { subject: string; body_text: string; body_html: string | null };
+export type RenderRow = TemplateVarSource & { seed: string };
+
+/**
+ * Renders subject, text and (if present) html exactly as the tick does, with each row's seed.
+ * Returns rows with missing values, rows whose spintax produced malformed tokens, and rows whose
+ * rendered html breaks the no-tracking policy (spintax can assemble a tag from pieces).
+ */
+export function checkRender(tpl: StepTemplate, rows: RenderRow[]) {
+  const unresolved: UnresolvedRow[] = [];
+  let invalid = 0;
+  let unsafeHtml = 0;
+  for (const row of rows) {
+    const vars = templateVars(row);
+    const opts = { seed: row.seed };
+    const parts = [renderTemplate(tpl.subject, vars, opts), renderTemplate(tpl.body_text, vars, opts)];
+    if (tpl.body_html !== null) {
+      const html = renderTemplate(tpl.body_html, vars, { ...opts, escape: "html" });
+      parts.push(html);
+      if (htmlPolicyViolations(html.output).length) unsafeHtml++;
+    }
+    const missing = [...new Set(parts.flatMap((p) => p.missing))].sort();
+    if (missing.length) unresolved.push({ email: row.email, missing });
+    if (parts.some((p) => p.invalid.length)) invalid++;
+  }
+  return { unresolved, invalid, unsafeHtml };
+}
+
+/** R25 caps and R26 policy on the stored template, as at save time. */
+export function assertSendableTemplate(tpl: StepTemplate & { name?: string }): void {
+  const input: TemplateInput = { name: tpl.name ?? "template", ...tpl };
+  const v = validateTemplate(input);
+  if (!v.ok) throw new CampaignError("template_invalid", Object.values(v.errors).join(" "));
+}
+
+type CampaignRow = WindowConfig & {
+  id: string;
+  owner_id: string;
+  mailbox_id: string;
+  status: string;
+  start_at: Date | null;
+};
+
+async function lockCampaign(c: PoolClient, campaignId: string): Promise<CampaignRow> {
+  // RLS: a rep only sees their own campaigns; admins see all. Invisible = not found.
+  const { rows } = await c.query<CampaignRow>(
+    `select id, owner_id, mailbox_id, status, timezone, window_start::text as window_start,
+            window_end::text as window_end, send_days, start_at
+       from campaigns where id = $1 for update`,
+    [campaignId],
+  );
+  if (!rows[0]) throw new CampaignError("not_found");
+  return rows[0];
+}
+
+const UUID = /^[\da-f]{8}(?:\x2d[\da-f]{4}){3}\x2d[\da-f]{12}$/i;
+const assertId = (id: string) => {
+  if (typeof id !== "string" || !UUID.test(id)) throw new CampaignError("not_found");
+};
+
+/**
+ * Queues step 0 for every active contact of a draft (or already scheduled) campaign, in one
+ * transaction. Validates first: template caps and policy (R25, R26), the sending window, and that
+ * every contact renders with no missing placeholder. Messages get their ids here, so the check
+ * uses the same spintax seed the tick will. Idempotent: contacts that already have a step-0
+ * message are skipped (unique (campaign_contact_id, step_no)), and the campaign row lock
+ * serialises concurrent calls.
+ */
+export async function scheduleCampaign(
+  campaignId: string,
+  userId: string,
+  now: Date = new Date(),
+): Promise<{ queued: number }> {
+  assertId(campaignId);
+  return withUser(userId, async (c) => {
+    const camp = await lockCampaign(c, campaignId);
+    if (camp.status !== "draft" && camp.status !== "scheduled") throw new CampaignError("not_schedulable");
+
+    // campaigns_all with_check: the campaign's mailbox must be the actor's own (or the actor is an
+    // admin). A rep pointing a campaign at a teammate's mailbox fails here with an RLS error.
+    await c.query("update campaigns set status = 'scheduled' where id = $1", [camp.id]);
+
+    // Admins pass RLS on any mailbox; a campaign still only sends from its owner's mailbox.
+    const mb = await c.query<{ owner_id: string }>("select owner_id from mailboxes where id = $1", [camp.mailbox_id]);
+    if (mb.rows[0]?.owner_id !== camp.owner_id) throw new CampaignError("mailbox_not_owned");
+
+    const attachments = await c.query("select 1 from attachments where campaign_id = $1 limit 1", [camp.id]);
+    if (attachments.rowCount) throw new CampaignError("attachments_unsupported");
+
+    // templates RLS: only a template the actor can see counts.
+    const step = await c.query<StepTemplate & { name: string }>(
+      `select t.name, t.subject, t.body_text, t.body_html
+         from campaign_steps s join templates t on t.id = s.template_id
+        where s.campaign_id = $1 and s.step_no = 0`,
+      [camp.id],
+    );
+    const tpl = step.rows[0];
+    if (!tpl) throw new CampaignError("no_template");
+    assertSendableTemplate(tpl);
+
+    const startFrom = camp.start_at && camp.start_at > now ? camp.start_at : now;
+    let dueAt: Date;
+    try {
+      dueAt = nextWindowStart(startFrom, camp);
+    } catch {
+      throw new CampaignError("invalid_window");
+    }
+
+    const { rows } = await c.query<TemplateVarSource & { cc_id: string; queued: boolean }>(
+      `select cc.id as cc_id, cc.vars as cc_vars, co.email, co.first_name, co.last_name, co.company,
+              co.domain, co.custom,
+              exists (select 1 from messages m where m.campaign_contact_id = cc.id and m.step_no = 0) as queued
+         from campaign_contacts cc join contacts co on co.id = cc.contact_id
+        where cc.campaign_id = $1 and cc.status = 'active'
+        order by cc.created_at, co.email`,
+      [camp.id],
+    );
+    if (rows.length === 0) throw new CampaignError("no_contacts");
+
+    const pending = rows.filter((r) => !r.queued).map((r) => ({ ...r, seed: randomUUID() }));
+    const check = checkRender(tpl, pending);
+    if (check.unresolved.length) {
+      throw new UnresolvedPlaceholders(check.unresolved.slice(0, UNRESOLVED_EXAMPLES), check.unresolved.length);
+    }
+    if (check.invalid) throw new CampaignError("template_invalid", "Some placeholders or spintax groups are malformed.");
+    if (check.unsafeHtml) throw new CampaignError("template_invalid", "A spintax choice builds markup that loads remote content.");
+
+    await leaveUserRole(c);
+    let queued = 0;
+    if (pending.length) {
+      const res = await c.query(
+        `insert into messages (id, campaign_contact_id, step_no, mailbox_id, due_at)
+         select unnest($1::uuid[]), unnest($2::uuid[]), 0, $3, $4
+         on conflict (campaign_contact_id, step_no) do nothing`,
+        [pending.map((p) => p.seed), pending.map((p) => p.cc_id), camp.mailbox_id, dueAt],
+      );
+      queued = res.rowCount ?? 0;
+    }
+    await auditWith(c, "campaign.scheduled", "campaign", camp.id, { queued, contacts: rows.length }, userId);
+    return { queued };
+  });
+}
+
+/** Scheduled or running → paused. The tick's claim skips paused campaigns (R4). */
+export async function pauseCampaign(campaignId: string, userId: string): Promise<void> {
+  assertId(campaignId);
+  await withUser(userId, async (c) => {
+    const camp = await lockCampaign(c, campaignId);
+    if (camp.status !== "scheduled" && camp.status !== "running") throw new CampaignError("not_pausable");
+    await c.query("update campaigns set status = 'paused' where id = $1", [camp.id]);
+    await auditWith(c, "campaign.paused", "campaign", camp.id, { from: camp.status }, userId);
+  });
+}
+
+/** Paused → running if anything was already handed to Gmail, else scheduled. */
+export async function resumeCampaign(campaignId: string, userId: string): Promise<void> {
+  assertId(campaignId);
+  await withUser(userId, async (c) => {
+    const camp = await lockCampaign(c, campaignId);
+    if (camp.status !== "paused") throw new CampaignError("not_resumable");
+    const started = await c.query(
+      `select 1 from messages m join campaign_contacts cc on cc.id = m.campaign_contact_id
+        where cc.campaign_id = $1 and m.status in ('sending', 'sent', 'drafted', 'unknown') limit 1`,
+      [camp.id],
+    );
+    const to = started.rowCount ? "running" : "scheduled";
+    await c.query("update campaigns set status = $2 where id = $1", [camp.id, to]);
+    await auditWith(c, "campaign.resumed", "campaign", camp.id, { to }, userId);
+  });
+}
+
+/**
+ * Cancels the campaign and every queued message. Messages already `sending` are left to the
+ * tick (at-most-once: they may have reached Gmail); sent and drafted ones are history.
+ */
+export async function cancelCampaign(campaignId: string, userId: string): Promise<{ cancelled: number }> {
+  assertId(campaignId);
+  return withUser(userId, async (c) => {
+    const camp = await lockCampaign(c, campaignId);
+    if (camp.status === "completed" || camp.status === "cancelled") throw new CampaignError("not_cancellable");
+    await c.query("update campaigns set status = 'cancelled' where id = $1", [camp.id]);
+    await leaveUserRole(c);
+    const res = await c.query(
+      `update messages m set status = 'cancelled', error = 'campaign_cancelled'
+         from campaign_contacts cc
+        where cc.id = m.campaign_contact_id and cc.campaign_id = $1 and m.status = 'queued'`,
+      [camp.id],
+    );
+    const cancelled = res.rowCount ?? 0;
+    await auditWith(c, "campaign.cancelled", "campaign", camp.id, { from: camp.status, cancelled }, userId);
+    return { cancelled };
+  });
+}

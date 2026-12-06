@@ -49,3 +49,12 @@ export function withUser<T>(userId: string, fn: (c: PoolClient) => Promise<T>): 
     );
   });
 }
+
+/**
+ * Inside withUser: drops back to the connection's own privileges for the rest of the
+ * transaction. Only after the caller has proved access under RLS, e.g. to write the `messages`
+ * of a campaign the rep owns (messages are service-written, Task 2 ruling).
+ */
+export async function leaveUserRole(c: PoolClient): Promise<void> {
+  await c.query("reset role");
+}

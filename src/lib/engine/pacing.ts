@@ -5,6 +5,8 @@ export const RAMP = [20, 40, 70, 100] as const;
 /** No mailbox may ever send more than this per day, whatever the row says. */
 export const MAILBOX_HARD_CAP = 100;
 export const DOMAIN_DAILY_CAP_DEFAULT = 500;
+/** CLAUDE.md invariant: gaps are 90-300 s; a mailbox row can only widen the floor. */
+export const MIN_GAP_FLOOR_S = 90;
 
 const MS_PER_DAY = 86_400_000;
 const MAX_LOOKAHEAD_DAYS = 8;

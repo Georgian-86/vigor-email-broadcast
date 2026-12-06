@@ -8,6 +8,7 @@ import {
   isWithinWindow,
   nextGapSeconds,
   nextWindowStart,
+  MIN_GAP_FLOOR_S,
   type MailboxPacingInput,
   type WindowConfig,
 } from "@/lib/engine/pacing";
@@ -23,6 +24,7 @@ import {
 import { buildMime, MimeError } from "@/lib/gmail/mime";
 import { suppressionCandidates } from "@/lib/suppression/match";
 import { renderTemplate } from "@/lib/template/render";
+import { templateVars } from "@/lib/template/vars";
 import { makeUnsubToken, unsubscribeSecret } from "@/lib/unsubscribe/token";
 
 /**
@@ -74,8 +76,6 @@ const STALE_SENDING_MINUTES = 10;
 const DEFAULT_DEADLINE_MS = 40_000;
 const RETRY_DELAY_MS = 5 * 60_000;
 const MAX_ATTEMPTS = 3;
-/** CLAUDE.md invariant: 90-300 s random gaps. Mailbox settings may only widen this. */
-const MIN_GAP_FLOOR_S = 90;
 const RATE_LIMIT_REASONS = new Set(["rateLimitExceeded", "userRateLimitExceeded", "dailyLimitExceeded"]);
 const DOMAIN_CAP_LOCK = "domain_cap";
 
@@ -476,23 +476,6 @@ async function prepare(
       sender,
     },
   };
-}
-
-/** Contact columns, then contact.custom, then campaign_contacts.vars (most specific wins). */
-function templateVars(ctx: MessageContext): Record<string, string | undefined> {
-  const vars: Record<string, string | undefined> = {
-    email: ctx.email,
-    first_name: ctx.first_name ?? undefined,
-    last_name: ctx.last_name ?? undefined,
-    company: ctx.company ?? undefined,
-    domain: ctx.domain ?? undefined,
-  };
-  for (const src of [ctx.custom, ctx.cc_vars]) {
-    for (const [k, v] of Object.entries(src ?? {})) {
-      if (typeof v === "string" || typeof v === "number" || typeof v === "boolean") vars[k] = String(v);
-    }
-  }
-  return vars;
 }
 
 type Outcome =
