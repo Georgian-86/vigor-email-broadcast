@@ -397,13 +397,49 @@ Also rotate `CRON_SECRET` the same way if it ever leaks: change Vercel `CRON_SEC
 
 ---
 
-## 11. Quick reference
+## 11. Connect my Gmail (per-user OAuth, interim until domain-wide delegation)
+
+Use this while the Workspace admin has not granted domain-wide delegation (Step 1). Each rep connects their own mailbox with one click. It is send-only: campaigns must use **Send automatically** (draft mode is refused for these mailboxes) and replies are not synced yet. Everything else, caps, warm-up, gaps, unsubscribe headers, is unchanged.
+
+**Per person, once**
+1. An admin: Admin -> Mailboxes -> Add mailbox. Address, owner, status **Warming up**, Auth **Connect Gmail (owner)**.
+2. The owner: Overview -> **My Gmail** -> **Connect Gmail**. On Google's screen sign in with the same work account and tick "Send email on your behalf". Overview then says "Gmail connected".
+3. Admin -> Mailboxes -> **Test connection**.
+
+Connecting never creates a mailbox; the address must already be added by an admin, and the Google account must match it exactly.
+
+**If a mailbox shows Needs reconnect.** Google stopped accepting the connection (the person removed access at myaccount.google.com/permissions, changed their password under some policies, or a Workspace rule blocks the app). Nothing is lost and nothing is sent twice: queued emails for that mailbox wait and other mailboxes keep sending. The owner clicks **Reconnect Gmail** on Overview. If it fails again with "admin policy", a Workspace admin must allow the app under Security -> API controls -> App access control.
+
+**Disconnect.** The owner (or an admin, from the mailbox row) clicks Disconnect. This revokes the grant at Google and deletes the stored token. The person may be asked to approve again at their next sign-in.
+
+**Rotating `GMAIL_TOKEN_ENC_KEY`** (or if it leaked). Do section 8 step 4 first if a leak is suspected. Generate a new key and put it into Vercel Production, then redeploy. All stored tokens stop working: every OAuth mailbox shows Needs reconnect and each owner clicks Reconnect Gmail. There is no other migration. Generate the key without displaying it: `openssl rand -base64 32` straight into the Vercel prompt, never into chat or a ticket.
+
+**Go-live for testing (first real send from the production app)**
+1. Merge the branch to `main`; Production deploys with `SENDING_ENABLED=false`.
+2. Google Cloud console -> the existing Web OAuth client -> Authorised redirect URIs: add `https://vigor-outreach.vercel.app/api/gmail/callback` and keep the Supabase `.../auth/v1/callback`. Confirm the Gmail API is enabled, the consent screen is *Internal*, and `gmail.send` is in its scope list.
+3. Vercel -> Production env (Sensitive): `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`. Not in Preview.
+4. Vercel Production: `APP_BASE_URL=https://vigor-outreach.vercel.app`; confirm `SENDING_ENABLED=false`, `ALLOWED_DOMAIN`, `UNSUBSCRIBE_SECRET`, `COMPANY_POSTAL_ADDRESS`, `DATABASE_URL`, `DATABASE_CA_CERT` exist.
+5. Create `CRON_SECRET` and `GMAIL_TOKEN_ENC_KEY` without showing them: generate into a private file (`umask 077; openssl rand -hex 32 > cron_secret; openssl rand -base64 32 > token_key`), pipe each into `vercel env add NAME production --sensitive < file`, load `cron_secret` into the Supabase Vault as `cron_secret` with the value passed as a psql variable read from the file (never typed inline), then `shred -u` both files. Verify by name only.
+6. Supabase: apply pending migrations `0001` to `0008` in order. Before 0004 create the Vault secret `app_base_url` = `https://vigor-outreach.vercel.app`. Ensure `app_settings.allowed_domain` is the company domain, the `engine-tick` cron job is active, and the Data API does not expose `public` or `private` (Step 2).
+7. Supabase Auth -> URL Configuration: Site URL `https://vigor-outreach.vercel.app`; Redirect URLs include `https://vigor-outreach.vercel.app/auth/callback`; remove stale preview URLs.
+8. Redeploy Production. Check: `POST /api/engine/tick` without auth returns 401, and `net._http_response` shows 200 with `"aborted":"config"` each minute until the secrets are in. Make sure Vercel Deployment Protection does not cover the production domain, or the scheduler gets 401.
+9. Sign in on the production domain, confirm your role is admin, add your own mailbox (Warming up, Connect Gmail), then Connect Gmail on Overview. Check `oauth_status='connected'`, `warmup_started_on` is today and there is exactly one token row (never select the token column). Make sure no other mailboxes or scheduled campaigns exist.
+10. Test connection with sending off: "dry run". Set `SENDING_ENABLED=true` (Production), redeploy, Test connection again: a real "connection test" mail arrives in your inbox.
+11. Safe first test: import 2 or 3 contacts that are your own addresses (a personal Gmail, an Outlook address, a mail-tester.com address), a template with signature, campaign mode **Send automatically**, inside the window. Day 1 cap is 20; three messages take about 5 to 15 minutes. Check inbox placement, Show original shows SPF, DKIM and DMARC PASS, the List-Unsubscribe header is shown, the plain-text part and postal address are present, one-click unsubscribe adds a suppression, and the campaign ends with 0 failed and 0 unknown. Do this only after the DNS checks in Step 1 pass.
+12. Afterwards set `SENDING_ENABLED=false` and redeploy until the next deliberate test: the cron runs every minute. The test contacts are now in the 90-day cooldown, which is expected.
+
+Never paste tokens, keys or client secrets into chat, tickets or shell history. Messages and logs for this feature carry error codes only.
+
+---
+
+## 12. Quick reference
 
 | Thing | Where |
 |---|---|
 | Tick endpoint | `POST $APP/api/engine/tick` (Bearer `CRON_SECRET`) |
 | Unsubscribe | `GET/POST $APP/u/<token>`; confirm page `/u/<token>/confirm` |
 | Admin pages | `/admin/mailboxes`, `/admin/suppressions` |
+| Gmail connect | Overview -> My Gmail; routes `/api/gmail/connect`, `/callback`, `/disconnect` (section 11) |
 | Message statuses | `queued`, `sending`, `sent`, `drafted`, `failed`, `cancelled`, `unknown` |
 | Mailbox statuses | `warming`, `active`, `paused` |
 | Audit trail | table `events` (`type`, `entity`, `entity_id`, `payload`) |
