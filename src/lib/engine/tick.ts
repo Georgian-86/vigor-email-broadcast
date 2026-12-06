@@ -8,7 +8,7 @@ import {
   isWithinWindow,
   nextGapSeconds,
   nextWindowStart,
-  MIN_GAP_FLOOR_S,
+  gapBounds,
   type MailboxPacingInput,
   type WindowConfig,
 } from "@/lib/engine/pacing";
@@ -488,8 +488,8 @@ async function prepare(
   }
 
   // Reserve the gap and commit `sending` before Gmail is called.
-  const lo = Math.max(mb.min_gap_s, MIN_GAP_FLOOR_S);
-  const gapS = nextGapSeconds(lo, Math.max(mb.max_gap_s, lo), deps.rng);
+  const { lo, hi } = gapBounds(mb.min_gap_s, mb.max_gap_s);
+  const gapS = nextGapSeconds(lo, hi, deps.rng);
   await c.query("update mailboxes set next_send_at = $2 where id = $1", [
     mb.id,
     new Date(now.getTime() + gapS * 1000),

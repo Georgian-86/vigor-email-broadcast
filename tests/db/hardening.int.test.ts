@@ -118,3 +118,16 @@ describe("RLS requires a profile row", () => {
     });
   });
 });
+
+describe("mailbox gap bounds (Minor 3)", () => {
+  it("rejects max_gap_s above 300", async () => {
+    await pool.query("insert into app_settings (allowed_domain) values ('vigor.test')");
+    const { rows } = await signUp("maya@vigor.test");
+    await expect(
+      pool.query("insert into mailboxes (email, owner_id, max_gap_s) values ('maya@vigor.test', $1, 301)", [rows[0].id]),
+    ).rejects.toThrow(/check constraint/);
+    await pool.query("insert into mailboxes (email, owner_id, max_gap_s) values ('maya@vigor.test', $1, 300)", [
+      rows[0].id,
+    ]);
+  });
+});

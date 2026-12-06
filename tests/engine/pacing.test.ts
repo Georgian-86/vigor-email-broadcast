@@ -8,6 +8,8 @@ import {
   domainCapFromEnv,
   isWithinWindow,
   nextGapSeconds,
+  gapBounds,
+  MAX_GAP_CEIL_S,
   nextWindowStart,
 } from "@/lib/engine/pacing";
 
@@ -256,5 +258,31 @@ describe("domainCapFromEnv", () => {
   });
   it("defaults to process.env", () => {
     expect(domainCapFromEnv()).toBeGreaterThan(0);
+  });
+});
+
+describe("gapBounds (final review Minor 3: gaps stay within 90-300 s)", () => {
+  it("passes a normal range through", () => {
+    expect(gapBounds(90, 300)).toEqual({ lo: 90, hi: 300 });
+    expect(gapBounds(120, 200)).toEqual({ lo: 120, hi: 200 });
+  });
+  it("raises the lower bound to the 90 s floor", () => {
+    expect(gapBounds(0, 300)).toEqual({ lo: 90, hi: 300 });
+    expect(gapBounds(0, 10)).toEqual({ lo: 90, hi: 90 });
+  });
+  it("clamps the upper bound (and a too-high lower bound) to 300 s", () => {
+    expect(MAX_GAP_CEIL_S).toBe(300);
+    expect(gapBounds(90, 3600)).toEqual({ lo: 90, hi: 300 });
+    expect(gapBounds(600, 900)).toEqual({ lo: 300, hi: 300 });
+  });
+  it("every drawn gap is within [90, 300]", () => {
+    for (const [min, max] of [[0, 0], [0, 10_000], [500, 10_000], [90, 300]]) {
+      const { lo, hi } = gapBounds(min, max);
+      for (const r of [0, 0.5, 0.999999]) {
+        const g = nextGapSeconds(lo, hi, () => r);
+        expect(g).toBeGreaterThanOrEqual(90);
+        expect(g).toBeLessThanOrEqual(300);
+      }
+    }
   });
 });

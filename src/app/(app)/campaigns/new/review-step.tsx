@@ -4,7 +4,7 @@ import { Stat, StatGroup } from "@/components/ui/stat";
 import { estimateSchedule } from "@/lib/campaign/eta";
 import { MODE_LABEL, dayList, formatLocalDay, formatWhen, tzLabel } from "@/lib/campaign/format";
 import type { CampaignView, ReviewCheck } from "@/lib/campaign/queries";
-import { MIN_GAP_FLOOR_S } from "@/lib/engine/pacing";
+import { gapBounds } from "@/lib/engine/pacing";
 import { ScheduleButton } from "./schedule-button";
 import { Unresolved } from "./unresolved";
 import { stepHref } from "./wizard-footer";
@@ -57,13 +57,13 @@ export function ReviewStep({
   const start = camp.start_at && camp.start_at > now ? camp.start_at : now;
   let eta: ReturnType<typeof estimateSchedule> = null;
   try {
-    const lo = Math.max(camp.mailbox.min_gap_s, MIN_GAP_FLOOR_S);
+    const { lo, hi } = gapBounds(camp.mailbox.min_gap_s, camp.mailbox.max_gap_s);
     eta = estimateSchedule({
       count: camp.contacts,
       mailbox: camp.mailbox,
       window,
       start,
-      gapSeconds: { min: lo, max: Math.max(camp.mailbox.max_gap_s, lo) },
+      gapSeconds: { min: lo, max: hi },
     });
   } catch {
     eta = null;

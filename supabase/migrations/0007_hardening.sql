@@ -137,3 +137,8 @@ create policy events_select on events for select to authenticated
   using ((select has_profile()) and (actor_id = auth.uid() or is_admin()));
 create policy events_insert on events for insert to authenticated
   with check ((select has_profile()) and actor_id = auth.uid());
+
+-- 5. Minor 3: the random send gap never exceeds 300 s (invariant 90-300 s); the engine clamps too.
+-- One statement so the existing max_gap_s >= min_gap_s check holds for every row.
+update mailboxes set max_gap_s = 300, min_gap_s = least(min_gap_s, 300) where max_gap_s > 300;
+alter table mailboxes add constraint mailboxes_max_gap_le_300 check (max_gap_s <= 300);

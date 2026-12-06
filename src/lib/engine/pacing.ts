@@ -7,6 +7,15 @@ export const MAILBOX_HARD_CAP = 100;
 export const DOMAIN_DAILY_CAP_DEFAULT = 500;
 /** CLAUDE.md invariant: gaps are 90-300 s; a mailbox row can only widen the floor. */
 export const MIN_GAP_FLOOR_S = 90;
+/** Upper bound of the random gap (invariant: 90-300 s). Also a DB check on mailboxes.max_gap_s (0007). */
+export const MAX_GAP_CEIL_S = 300;
+
+/** The mailbox's gap range clamped to [MIN_GAP_FLOOR_S, MAX_GAP_CEIL_S], with lo <= hi. */
+export function gapBounds(minGapS: number, maxGapS: number): { lo: number; hi: number } {
+  const lo = Math.min(Math.max(minGapS, MIN_GAP_FLOOR_S), MAX_GAP_CEIL_S);
+  const hi = Math.min(Math.max(maxGapS, lo), MAX_GAP_CEIL_S);
+  return { lo, hi };
+}
 
 const MS_PER_DAY = 86_400_000;
 const MAX_LOOKAHEAD_DAYS = 8;
