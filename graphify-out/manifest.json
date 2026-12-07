@@ -840,9 +840,9 @@
     "semantic_hash": ""
   },
   "src/lib/gmail/mime.ts": {
-    "mtime": 1796633619.3877022,
-    "seen": 1796634520.8522878,
-    "ast_hash": "790570661d0617b55ef326f73d5fcae8",
+    "mtime": 1796634811.2053382,
+    "seen": 1796634926.1536167,
+    "ast_hash": "306e8f7a312400984cd093343997079f",
     "semantic_hash": ""
   },
   "tests/gmail/client.test.ts": {
@@ -852,9 +852,9 @@
     "semantic_hash": ""
   },
   "tests/gmail/mime.test.ts": {
-    "mtime": 1796633852.9758768,
-    "seen": 1796634520.8533428,
-    "ast_hash": "a014f4942afab92f733f8d1487aab662",
+    "mtime": 1796634807.040635,
+    "seen": 1796634926.1546106,
+    "ast_hash": "200a35a52037cb01a334584a8d0cf8fb",
     "semantic_hash": ""
   },
   "e2e/unsubscribe.spec.ts": {
@@ -1164,9 +1164,9 @@
     "semantic_hash": ""
   },
   "src/components/ui/email-preview.tsx": {
-    "mtime": 1796634053.4410434,
-    "seen": 1796634520.8515038,
-    "ast_hash": "4707b2708ce0da5ad3008d763275e24b",
+    "mtime": 1796634817.0516973,
+    "seen": 1796634926.152592,
+    "ast_hash": "5d97f854b3cfdbd74f9f4166a3abf555",
     "semantic_hash": ""
   },
   "src/components/ui/template-editor.tsx": {
@@ -1818,15 +1818,15 @@
     "semantic_hash": ""
   },
   "src/lib/gmail/signature-policy.ts": {
-    "mtime": 1796633783.21492,
-    "seen": 1796634520.8523388,
-    "ast_hash": "1425b28d04d3e0c1940b584b21271f6e",
+    "mtime": 1796634794.175952,
+    "seen": 1796634926.1537025,
+    "ast_hash": "b7f72f17d2bf74b801f14e10fced44d4",
     "semantic_hash": ""
   },
   "src/lib/gmail/signature.ts": {
-    "mtime": 1796633805.0739613,
-    "seen": 1796634520.8523405,
-    "ast_hash": "fe8ade2e0c1ace61774ad2fbe7e37203",
+    "mtime": 1796634750.3130474,
+    "seen": 1796634926.1537037,
+    "ast_hash": "2ba0323ef2b8ee274f50ea39cd2436b4",
     "semantic_hash": ""
   },
   "tests/gmail/signature-copy.test.ts": {
@@ -1836,15 +1836,15 @@
     "semantic_hash": ""
   },
   "tests/gmail/signature-no-retry.test.ts": {
-    "mtime": 1796633795.4939015,
-    "seen": 1796634520.8534033,
-    "ast_hash": "767a7107068fb7f256b5cf0cde365cbf",
+    "mtime": 1796634740.9664273,
+    "seen": 1796634926.1546993,
+    "ast_hash": "ac52681c31c2122fb9032c56eec453bc",
     "semantic_hash": ""
   },
   "tests/gmail/signature-policy.test.ts": {
-    "mtime": 1796633783.2151825,
-    "seen": 1796634520.853405,
-    "ast_hash": "6589d4c1c502b47ddf7afcd3a3f91c89",
+    "mtime": 1796634800.9034264,
+    "seen": 1796634926.1547003,
+    "ast_hash": "57e09a69ef4f3d3a52b5c3496c810880",
     "semantic_hash": ""
   },
   "tests/gmail/signature.int.test.ts": {
