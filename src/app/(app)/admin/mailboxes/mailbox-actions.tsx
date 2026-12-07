@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { useRouter } from "next/navigation";
-import { Plus, Send } from "lucide-react";
+import { Pause, Play, Plus, Send } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Callout } from "@/components/ui/callout";
 import {
@@ -19,9 +19,10 @@ import { Field } from "@/components/ui/field";
 import { ICON } from "@/components/ui/icon";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
+import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/components/ui/toast";
 import type { MailboxAuthMode, MailboxStatus } from "@/lib/db/types";
-import { addMailboxAction, testMailboxAction } from "./actions";
+import { addMailboxAction, setMailboxStatusAction, testMailboxAction } from "./actions";
 
 /** Runs the connection test and reports the readable result inline (the row stays put). */
 export function TestMailboxButton({ id }: { id: string }) {
@@ -180,6 +181,104 @@ export function AddMailboxDialog({
             </DialogClose>
             <Button type="submit" variant="primary" loading={busy}>
               Add mailbox
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/**
+ * Pause a mailbox, or resume a paused one. A reason is required and goes into the audit log.
+ * Resuming after the circuit breaker tripped starts its count afresh.
+ */
+export function MailboxStatusDialog({
+  id,
+  email,
+  status,
+  pausedReason,
+}: {
+  id: string;
+  email: string;
+  status: MailboxStatus;
+  pausedReason: string | null;
+}) {
+  const router = useRouter();
+  const toast = useToast();
+  const paused = status === "paused";
+  const breaker = paused && (pausedReason ?? "").startsWith("breaker:");
+  const [open, setOpen] = React.useState(false);
+  const [target, setTarget] = React.useState<MailboxStatus>(paused ? "warming" : "paused");
+  const [reason, setReason] = React.useState("");
+  const [errors, setErrors] = React.useState<Record<string, string>>({});
+  const [error, setError] = React.useState<string | null>(null);
+  const [busy, setBusy] = React.useState(false);
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    setErrors({});
+    try {
+      const res = await setMailboxStatusAction(id, { status: target, reason });
+      if (res.ok) {
+        toast({ title: paused ? "Mailbox resumed" : "Mailbox paused", tone: "success" });
+        setOpen(false);
+        setReason("");
+        router.refresh();
+      } else {
+        setErrors(res.errors ?? {});
+        if (!res.errors) setError(res.error ?? "Could not change the status.");
+      }
+    } catch {
+      setError("We could not change the status. Try again in a moment.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger asChild>
+        <Button size="sm" icon={paused ? <Play {...ICON} /> : <Pause {...ICON} />}>
+          {paused ? "Resume" : "Pause"}
+        </Button>
+      </DialogTrigger>
+      <DialogContent>
+        <form onSubmit={submit} noValidate className="flex flex-col gap-6">
+          <DialogHeader>
+            <DialogTitle>{paused ? "Resume mailbox" : "Pause mailbox"}</DialogTitle>
+            <DialogDescription className="font-mono">{email}</DialogDescription>
+          </DialogHeader>
+          {breaker && (
+            <Callout tone="warning" title="Paused by the bounce circuit breaker">
+              Too many hard bounces. Remove or fix the bad list first. Resuming starts the bounce count afresh.
+            </Callout>
+          )}
+          {error && (
+            <Callout tone="danger" title="Not changed">
+              {error}
+            </Callout>
+          )}
+          {paused && (
+            <Field label="Resume as" error={errors.status}>
+              <Select
+                value={target}
+                onValueChange={(v) => setTarget(v as MailboxStatus)}
+                options={STATUS_OPTIONS.filter((o) => o.value !== "paused")}
+              />
+            </Field>
+          )}
+          <Field label="Reason" hint="Recorded in the audit log. No email addresses." error={errors.reason}>
+            <Textarea value={reason} onChange={(e) => setReason(e.target.value)} rows={3} maxLength={300} />
+          </Field>
+          <DialogFooter>
+            <DialogClose asChild>
+              <Button type="button">Cancel</Button>
+            </DialogClose>
+            <Button type="submit" variant={paused ? "primary" : "danger"} loading={busy}>
+              {paused ? "Resume mailbox" : "Pause mailbox"}
             </Button>
           </DialogFooter>
         </form>

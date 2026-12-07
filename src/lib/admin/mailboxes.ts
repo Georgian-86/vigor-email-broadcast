@@ -218,3 +218,53 @@ export async function testMailbox(
     return { ok: false, error: readable(err) };
   }
 }
+
+export interface SetStatusInput {
+  status: MailboxStatus;
+  /** Why (PRD R4/R14: overrides are logged with a reason). No addresses: it goes into the audit log. */
+  reason: string;
+}
+
+/**
+ * Pauses or resumes a mailbox. Admin only, reason required, audited with the actor. Resuming a
+ * mailbox the circuit breaker paused also resets the breaker window (Phase 2 S10), so bounces
+ * from before the fix cannot trip it again at once.
+ */
+export async function setMailboxStatus(actor: AuthUser, id: string, input: SetStatusInput): Promise<void> {
+  assertAdmin(actor);
+  const reason = String(input?.reason ?? "").trim();
+  const errors: Record<string, string> = {};
+  if (!UUID.test(String(id))) errors.id = "Mailbox not found.";
+  if (!STATUSES.includes(input?.status)) errors.status = "Choose warming, active or paused.";
+  if (reason.length < 5) errors.reason = "Say briefly why (at least 5 characters).";
+  else if (reason.length > 300) errors.reason = "Keep the reason under 300 characters.";
+  else if (reason.includes("@")) errors.reason = "Leave email addresses out of the reason; it goes into the audit log.";
+  if (Object.keys(errors).length) throw new AdminValidationError(errors);
+
+  await withService(async (c) => {
+    const { rows } = await c.query<{ status: MailboxStatus; paused_reason: string | null }>(
+      "select status, paused_reason from mailboxes where id = $1 for update",
+      [id],
+    );
+    const cur = rows[0];
+    if (!cur) throw new AdminValidationError({ id: "Mailbox not found." });
+    if (cur.status === input.status) return;
+    const resetBreaker = cur.status === "paused" && (cur.paused_reason ?? "").startsWith("breaker:");
+    await c.query(
+      `update mailboxes set status = $2,
+              paused_reason = case when $2 = 'paused' then 'manual' else null end,
+              breaker_reset_at = case when $3 then now() else breaker_reset_at end,
+              warmup_started_on = case when $2 = 'warming' and warmup_started_on is null then current_date else warmup_started_on end
+        where id = $1`,
+      [id, input.status, resetBreaker],
+    );
+    await auditWith(
+      c,
+      "mailbox.status_changed",
+      "mailbox",
+      id,
+      { from: cur.status, to: input.status, reason, ...(resetBreaker ? { breaker_reset: true } : {}) },
+      actor.id,
+    );
+  });
+}

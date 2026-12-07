@@ -8,7 +8,7 @@ import { Badge } from "@/components/ui/badge";
 import { requireAdminPage } from "@/lib/auth/require";
 import { listMailboxes, listOwners } from "@/lib/admin/queries";
 import { dailyCap } from "@/lib/engine/pacing";
-import { AddMailboxDialog, TestMailboxButton } from "./mailbox-actions";
+import { AddMailboxDialog, MailboxStatusDialog, TestMailboxButton } from "./mailbox-actions";
 import { DisconnectGmailButton } from "../../disconnect-gmail-button";
 import { liveSendingEnabled } from "@/lib/gmail/client";
 
@@ -19,6 +19,25 @@ const STATUS = {
   active: { label: "Active", tone: "success" },
   paused: { label: "Paused", tone: "danger" },
 } as const;
+
+const PAUSE_REASON: Record<string, string> = {
+  "breaker:3_of_50": "Circuit breaker: 3 hard bounces in the last 50 sends",
+  "breaker:rate_7d": "Circuit breaker: bounce rate over 3% in 7 days",
+  manual: "Paused by an admin",
+};
+
+/** Reply/bounce sync health. In production a mailbox whose sync is over an hour old does not send. */
+function SyncLine({ lastSyncedAt, error, now }: { lastSyncedAt: Date | null; error: string | null; now: Date }) {
+  const mins = lastSyncedAt ? Math.floor((now.getTime() - lastSyncedAt.getTime()) / 60_000) : null;
+  const stale = mins === null || mins > 60;
+  const when = mins === null ? "never" : mins < 1 ? "just now" : mins < 120 ? `${mins} min ago` : `${Math.floor(mins / 60)} h ago`;
+  return (
+    <span className={stale || error ? "text-xs text-danger" : "text-xs text-faint"}>
+      Synced {when}
+      {error ? ` · error ${error}` : ""}
+    </span>
+  );
+}
 
 export default async function MailboxesPage() {
   await requireAdminPage();
@@ -73,7 +92,13 @@ export default async function MailboxesPage() {
                   </TableCell>
                   <TableCell className="max-w-56 truncate text-muted max-md:hidden">{m.owner_email}</TableCell>
                   <TableCell>
-                    <Badge tone={s.tone}>{s.label}</Badge>
+                    <div className="flex flex-col items-start gap-1">
+                      <Badge tone={s.tone}>{s.label}</Badge>
+                      {m.status === "paused" && m.paused_reason && (
+                        <span className="text-xs text-muted">{PAUSE_REASON[m.paused_reason] ?? m.paused_reason}</span>
+                      )}
+                      <SyncLine lastSyncedAt={m.last_synced_at} error={m.sync_error} now={now} />
+                    </div>
                   </TableCell>
                   <TableCell className="max-md:hidden">
                     {m.auth_mode === "dwd" ? (
@@ -91,6 +116,7 @@ export default async function MailboxesPage() {
                   </TableCell>
                   <TableCell className="text-right whitespace-nowrap">
                     {m.auth_mode === "oauth" && m.oauth_status && <DisconnectGmailButton id={m.id} email={m.email} size="sm" />}
+                    <MailboxStatusDialog id={m.id} email={m.email} status={m.status} pausedReason={m.paused_reason} />
                     <TestMailboxButton id={m.id} />
                   </TableCell>
                 </TableRow>

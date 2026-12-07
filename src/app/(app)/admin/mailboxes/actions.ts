@@ -2,7 +2,14 @@
 
 import { revalidatePath } from "next/cache";
 import { ForbiddenError, requireAdmin } from "@/lib/auth/require";
-import { AdminValidationError, addMailbox, testMailbox, type AddMailboxInput } from "@/lib/admin/mailboxes";
+import {
+  AdminValidationError,
+  addMailbox,
+  setMailboxStatus,
+  testMailbox,
+  type AddMailboxInput,
+  type SetStatusInput,
+} from "@/lib/admin/mailboxes";
 
 export type AddMailboxResult =
   | { ok: true; id: string }
@@ -39,5 +46,19 @@ export async function testMailboxAction(id: string): Promise<{ ok: boolean; erro
   } catch (e) {
     if (e instanceof ForbiddenError) return { ok: false, error: FORBIDDEN.error };
     return { ok: false, error: "The connection test could not run. Try again in a moment." };
+  }
+}
+
+export async function setMailboxStatusAction(id: string, input: SetStatusInput): Promise<AddMailboxResult> {
+  try {
+    const admin = await requireAdmin();
+    await setMailboxStatus(admin, String(id ?? ""), { status: input?.status, reason: String(input?.reason ?? "") });
+    revalidatePath("/admin/mailboxes");
+    return { ok: true, id: String(id) };
+  } catch (e) {
+    if (e instanceof ForbiddenError) return FORBIDDEN;
+    if (e instanceof AdminValidationError) return { ok: false, errors: e.errors };
+    console.error("set mailbox status failed", e instanceof Error ? e.name : "unknown");
+    return { ok: false, error: "We could not change the status. Try again in a moment." };
   }
 }
