@@ -3,7 +3,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ICON } from "@/components/ui/icon";
 import { DisconnectGmailButton } from "./disconnect-gmail-button";
-import type { MyGmailMailbox } from "@/lib/gmail/my-gmail";
+import { reconnectReason, type MyGmailMailbox } from "@/lib/gmail/my-gmail";
 
 const dateFmt = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
 
@@ -45,10 +45,10 @@ export function MyGmailCard({ mailboxes }: { mailboxes: MyGmailMailbox[] }) {
               </div>
               <p className="max-w-prose text-sm text-muted">
                 {state === "connected"
-                  ? `Connected since ${m.oauth_connected_at ? dateFmt.format(m.oauth_connected_at) : "today"}. Campaigns send or create Gmail drafts from this mailbox; Vigor Outreach cannot read your inbox.`
+                  ? `Connected since ${m.oauth_connected_at ? dateFmt.format(m.oauth_connected_at) : "today"}. Campaigns send or create Gmail drafts from this mailbox. Vigor Outreach reads only what it needs to stop outreach: replies in threads it started, bounce notices and unsubscribe requests.`
                   : state === "needs_reconnect"
-                    ? "Google stopped accepting the connection to this mailbox, so sending from it is on hold. Nothing is lost: queued emails wait until you reconnect."
-                    : "Connect this mailbox to Google so campaigns can send or create drafts from it. You will be asked to allow sending and managing drafts only."}
+                    ? reconnectReason(m.oauth_error)
+                    : "Connect this mailbox to Google so campaigns can send or create drafts from it. You will be asked to allow sending, managing drafts and reading mail, which is used only to spot replies, bounces and unsubscribe requests."}
               </p>
             </div>
             <div className="flex shrink-0 items-center gap-2">

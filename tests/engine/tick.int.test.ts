@@ -833,6 +833,8 @@ describe("fix round 1", () => {
 
   it("R24: VERCEL_ENV=production with SENDING_ENABLED=true runs normally", async () => {
     await seed();
+    // Live mode also needs a fresh reply/bounce sync (Phase 2 S2).
+    await pool.query("update mailboxes set last_synced_at = now() where id = $1", [mailboxId]);
     const r = await runTick(deps(fakeSender().senderFor, { env: { ...ENV, VERCEL_ENV: "production" } }));
     expect(r).toMatchObject({ sent: 1 });
     expect(r.aborted).toBeUndefined();
@@ -1377,5 +1379,81 @@ describe("Phase 2 Task 0: OAuth 4xx rejection is mailbox-scoped", () => {
     await runTick(deps(f.senderFor));
     expect((await msg(s.messageId)).status).toBe("queued");
     expect((await q<{ oauth_status: string }>("select oauth_status from mailboxes where id = $1", [mailboxId]))[0].oauth_status).toBe("connected");
+  });
+});
+
+describe("Phase 2 Task 2: read scope and sync freshness gate (live mode only)", () => {
+  const SEND = "https://www.googleapis.com/auth/gmail.send";
+  const COMPOSE = "https://www.googleapis.com/auth/gmail.compose";
+  const READ = "https://www.googleapis.com/auth/gmail.readonly";
+  const LIVE = { ...ENV, VERCEL_ENV: "production" };
+  const makeOauth = async (scopes: string[]) => {
+    await pool.query(
+      "update mailboxes set auth_mode = 'oauth', oauth_status = 'connected', oauth_connected_at = now() where id = $1",
+      [mailboxId],
+    );
+    await pool.query(
+      `insert into private.mailbox_oauth_tokens (mailbox_id, google_sub, refresh_token_enc, scopes, connected_by)
+       values ($1, 'sub-1', 'v1.x.y.z', $3, $2)`,
+      [mailboxId, ownerId, scopes],
+    );
+  };
+  const synced = (ago: string | null) =>
+    pool.query(`update mailboxes set last_synced_at = ${ago === null ? "null" : `now() - interval '${ago}'`} where id = $1`, [
+      mailboxId,
+    ]);
+  const mbState = async () =>
+    (
+      await q<{ oauth_status: string | null; oauth_error: string | null }>(
+        "select oauth_status, oauth_error from mailboxes where id = $1",
+        [mailboxId],
+      )
+    )[0];
+
+  it("live: an oauth mailbox without gmail.readonly is parked read_scope_missing, nothing claimed", async () => {
+    await makeOauth(["openid", "email", SEND, COMPOSE]);
+    await synced("1 minute");
+    const s = await seed();
+    const f = fakeSender();
+    const r = await runTick(deps(f.senderFor, { env: LIVE }));
+    expect(r.skipped.read_scope_missing).toBe(1);
+    expect(r.processed).toBe(0);
+    expect(f.calls).toHaveLength(0);
+    expect(await msg(s.messageId)).toMatchObject({ status: "queued", claimed_at: null });
+    expect(await mbState()).toEqual({ oauth_status: "needs_reconnect", oauth_error: "read_scope_missing" });
+    expect((await events("mailbox.needs_reconnect"))[0].payload).toEqual({ oauth_error: "read_scope_missing" });
+  });
+
+  it("live: never synced -> sync_stale skip; synced 5 min ago -> sends", async () => {
+    await makeOauth(["openid", "email", SEND, COMPOSE, READ]);
+    await synced(null);
+    const s = await seed();
+    const f = fakeSender();
+    let r = await runTick(deps(f.senderFor, { env: LIVE }));
+    expect(r.skipped.sync_stale).toBe(1);
+    expect(f.calls).toHaveLength(0);
+    expect((await msg(s.messageId)).status).toBe("queued");
+    await synced("5 minutes");
+    r = await runTick(deps(f.senderFor, { env: LIVE }));
+    expect(r.sent).toBe(1);
+  });
+
+  it("live: a DWD mailbox last synced 61 minutes ago is sync_stale", async () => {
+    await synced("61 minutes");
+    await seed();
+    const f = fakeSender();
+    const r = await runTick(deps(f.senderFor, { env: LIVE }));
+    expect(r.skipped.sync_stale).toBe(1);
+    expect(f.calls).toHaveLength(0);
+  });
+
+  it("not live (dev/preview): neither gate applies", async () => {
+    await makeOauth(["openid", "email", SEND, COMPOSE]);
+    await synced(null);
+    await seed();
+    const f = fakeSender();
+    const r = await runTick(deps(f.senderFor));
+    expect(r.sent).toBe(1);
+    expect((await mbState()).oauth_status).toBe("connected");
   });
 });

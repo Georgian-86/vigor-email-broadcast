@@ -20,11 +20,12 @@ import {
   MailboxNotConnected,
   NotAllowedMailbox,
   SendingDisabled,
+  liveSendingEnabled,
   type MailboxAuth,
   type Sender,
 } from "@/lib/gmail/client";
 import { buildMime, MimeError } from "@/lib/gmail/mime";
-import { COMPOSE_SCOPE } from "@/lib/gmail/oauth";
+import { COMPOSE_SCOPE, READ_SCOPE } from "@/lib/gmail/oauth";
 import { suppressionCandidates } from "@/lib/suppression/match";
 import { renderTemplate } from "@/lib/template/render";
 import { templateVars } from "@/lib/template/vars";
@@ -51,7 +52,9 @@ export type SkipReason =
   | "gap"
   | "empty"
   | "deadline"
-  | "not_connected";
+  | "not_connected"
+  | "read_scope_missing"
+  | "sync_stale";
 
 export type AbortReason = "config" | "auth" | "gmail_unavailable";
 
@@ -94,6 +97,8 @@ const RETRY_DELAY_MS = 5 * 60_000;
 const MAX_ATTEMPTS = 3;
 const RATE_LIMIT_REASONS = new Set(["rateLimitExceeded", "userRateLimitExceeded", "dailyLimitExceeded"]);
 const DOMAIN_CAP_LOCK = "domain_cap";
+/** S2: in live mode a mailbox whose sync is older than this may not send (the breaker would be blind). */
+const SYNC_FRESH_MS = 60 * 60_000;
 
 interface Config {
   allowedDomain: string;
@@ -104,6 +109,8 @@ interface Config {
   /** SENDING_ENABLED !== 'true': the dry-run sender is in use (outside production it always is). */
   dryRun: boolean;
   production: boolean;
+  /** Real Gmail: SENDING_ENABLED and production (liveSendingEnabled). */
+  live: boolean;
 }
 
 /** Validated once per tick; throws (naming the variable) before anything is claimed. */
@@ -133,6 +140,7 @@ function loadConfig(env: Env): Config {
     domainCap: domainCapFromEnv(env),
     dryRun: env.SENDING_ENABLED !== "true",
     production: env.VERCEL_ENV === "production",
+    live: liveSendingEnabled(env),
   };
 }
 
@@ -148,7 +156,19 @@ function emptyResult(): TickResult {
     requeued: 0,
     staleMarkedUnknown: 0,
     errored: 0,
-    skipped: { paused: 0, locked: 0, not_allowed: 0, cap: 0, domain_cap: 0, gap: 0, empty: 0, deadline: 0, not_connected: 0 },
+    skipped: {
+      paused: 0,
+      locked: 0,
+      not_allowed: 0,
+      cap: 0,
+      domain_cap: 0,
+      gap: 0,
+      empty: 0,
+      deadline: 0,
+      not_connected: 0,
+      read_scope_missing: 0,
+      sync_stale: 0,
+    },
   };
 }
 
@@ -165,6 +185,7 @@ interface MailboxRow extends MailboxPacingInput {
   has_token: boolean;
   /** Scopes granted at the stored OAuth connect (null without a token row). */
   oauth_scopes: string[] | null;
+  last_synced_at: Date | null;
 }
 
 interface ClaimedRow {
@@ -314,7 +335,7 @@ async function prepare(
   const { rows: mbRows } = await c.query<MailboxRow>(
     `select m.id, m.email, m.status, m.max_daily, m.warmup_started_on::text as warmup_started_on,
             m.min_gap_s, m.max_gap_s, m.next_send_at, p.full_name as owner_full_name,
-            m.auth_mode, m.oauth_status, m.oauth_connected_at,
+            m.auth_mode, m.oauth_status, m.oauth_connected_at, m.last_synced_at,
             exists (select 1 from private.mailbox_oauth_tokens t where t.mailbox_id = m.id) as has_token,
             (select t.scopes from private.mailbox_oauth_tokens t where t.mailbox_id = m.id) as oauth_scopes
        from mailboxes m join profiles p on p.id = m.owner_id
@@ -336,6 +357,17 @@ async function prepare(
   const loaded = deps.authFor?.(mb.email);
   if (deps.authFor && (loaded?.mode ?? "dwd") !== mb.auth_mode) return { kind: "skip", reason: "not_connected" };
   const oauthConnectedAt = loaded?.mode === "oauth" ? (loaded.connectedAt ?? null) : mb.oauth_connected_at;
+
+  // Live only (sync runs only in production): no sending without reply/bounce detection (S1, S2).
+  if (cfg.live) {
+    if (mb.auth_mode === "oauth" && !mb.oauth_scopes?.includes(READ_SCOPE)) {
+      await parkForReconnect(c, mb.id, "read_scope_missing", oauthConnectedAt);
+      return { kind: "skip", reason: "read_scope_missing" };
+    }
+    if (!mb.last_synced_at || deps.now().getTime() - mb.last_synced_at.getTime() > SYNC_FRESH_MS) {
+      return { kind: "skip", reason: "sync_stale" };
+    }
+  }
 
   // Transaction-scoped, so it is safe behind the pooler. Serialises the domain-cap check.
   await c.query("select pg_advisory_xact_lock(hashtext($1))", [DOMAIN_CAP_LOCK]);

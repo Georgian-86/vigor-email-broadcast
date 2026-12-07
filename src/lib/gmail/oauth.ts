@@ -8,6 +8,8 @@ const TOKEN_URL = "https://oauth2.googleapis.com/token";
 const REVOKE_URL = "https://oauth2.googleapis.com/revoke";
 export const SEND_SCOPE = "https://www.googleapis.com/auth/gmail.send";
 export const COMPOSE_SCOPE = "https://www.googleapis.com/auth/gmail.compose";
+/** Reply and bounce sync (Phase 2): list and read inbound mail. Restricted scope, Internal consent screen. */
+export const READ_SCOPE = "https://www.googleapis.com/auth/gmail.readonly";
 const AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
 const TIMEOUT_MS = 10_000;
 
@@ -83,10 +85,11 @@ export async function revokeToken(refreshToken: string, fetchImpl: typeof fetch 
 }
 
 /**
- * Exactly what an OAuth mailbox needs: identity for the id_token, sending, and Gmail drafts
- * (gmail.compose, a Restricted scope: fine while the consent screen is Internal). No read scope.
+ * Exactly what an OAuth mailbox needs: identity for the id_token, sending, Gmail drafts
+ * (gmail.compose) and reading replies and bounces (gmail.readonly). Both Gmail scopes beyond send
+ * are Restricted: fine while the consent screen is Internal.
  */
-export const CONNECT_SCOPES = ["openid", "email", SEND_SCOPE, COMPOSE_SCOPE];
+export const CONNECT_SCOPES = ["openid", "email", SEND_SCOPE, COMPOSE_SCOPE, READ_SCOPE];
 
 /** Always built from APP_BASE_URL, never from the request host (Ruling 12). */
 export function redirectUri(env: Env = process.env): string {

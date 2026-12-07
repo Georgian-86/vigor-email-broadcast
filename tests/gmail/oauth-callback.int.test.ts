@@ -10,6 +10,7 @@ import { closeDb, createCampaignWithMessage, createMailbox, createUser, resetDb 
 
 const SEND = "https://www.googleapis.com/auth/gmail.send";
 const COMPOSE = "https://www.googleapis.com/auth/gmail.compose";
+const READ = "https://www.googleapis.com/auth/gmail.readonly";
 const DOMAIN = "vigor.test";
 const ENV = {
   ALLOWED_DOMAIN: DOMAIN,
@@ -42,7 +43,7 @@ function deps(o: Over = {}): ConnectDeps & { exchange: ReturnType<typeof vi.fn> 
   const exchange = vi.fn(async () => ({
     idToken: IDTOK,
     refreshToken: "refreshToken" in (o.tokens ?? {}) ? o.tokens!.refreshToken : REFRESH,
-    scopes: o.tokens?.scopes ?? ["openid", "email", SEND, COMPOSE],
+    scopes: o.tokens?.scopes ?? ["openid", "email", SEND, COMPOSE, READ],
   }));
   return {
     exchange,
@@ -142,9 +143,10 @@ describe("completeConnect", () => {
   });
 
   it.each([
-    ["gmail.send", ["openid", "email", COMPOSE]],
-    ["gmail.compose", ["openid", "email", SEND]],
-    ["both Gmail scopes", ["openid", "email"]],
+    ["gmail.send", ["openid", "email", COMPOSE, READ]],
+    ["gmail.compose", ["openid", "email", SEND, READ]],
+    ["gmail.readonly", ["openid", "email", SEND, COMPOSE]],
+    ["every Gmail scope", ["openid", "email"]],
   ])("granted scope lacks %s → scope_missing, nothing stored", async (_n, scopes) => {
     expect(await completeConnect(rep, params(), deps({ tokens: { scopes } }))).toBe("scope_missing");
     expect(await tokenRows()).toHaveLength(0);
@@ -204,11 +206,11 @@ describe("completeConnect", () => {
     expect(row.refresh_token_enc).not.toBe(REFRESH);
     expect(decryptToken(row.refresh_token_enc, tokenAad(mailboxId, rep.email), ENV)).toBe(REFRESH);
     expect(() => decryptToken(row.refresh_token_enc, tokenAad(mailboxId, "x@vigor.test"), ENV)).toThrow();
-    expect(row).toMatchObject({ google_sub: "g-sub-1", scopes: ["openid", "email", SEND, COMPOSE], connected_by: repId });
+    expect(row).toMatchObject({ google_sub: "g-sub-1", scopes: ["openid", "email", SEND, COMPOSE, READ], connected_by: repId });
     expect(await mailbox()).toMatchObject({ auth_mode: "oauth", oauth_status: "connected", oauth_error: null });
     // The engine's loader sees it as connected.
     const auth = (await loadAuthsViaService()).get(rep.email);
-    expect(auth).toMatchObject({ mode: "oauth", status: "connected", mailboxId, scopes: ["openid", "email", SEND, COMPOSE] });
+    expect(auth).toMatchObject({ mode: "oauth", status: "connected", mailboxId, scopes: ["openid", "email", SEND, COMPOSE, READ] });
   });
 
   it("a DWD mailbox cannot be connected by its owner: no_mailbox, nothing stored", async () => {

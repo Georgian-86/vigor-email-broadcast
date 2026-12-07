@@ -54,7 +54,8 @@ export function gmailNotice(value: unknown, mailbox?: string | null): GmailNotic
       return {
         tone: "danger",
         title: "A Gmail permission was not ticked",
-        body: "Connect again and tick both \"Send email on your behalf\" and \"Manage drafts and send emails\" on Google's screen.",
+        body:
+          "Connect again and tick all three: \"Send email on your behalf\", \"Manage drafts and send emails\" and \"View your email messages and settings\" on Google's screen.",
       };
     case "no_refresh_token":
       return {
