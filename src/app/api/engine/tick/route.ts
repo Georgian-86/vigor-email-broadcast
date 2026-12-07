@@ -1,5 +1,5 @@
-import { createHash, timingSafeEqual } from "node:crypto";
 import { withService } from "@/lib/db/server";
+import { cronAuthorised as authorised, cronJson as json } from "@/lib/engine/cron-auth";
 import { runTick } from "@/lib/engine/tick";
 import { senderFromEnv } from "@/lib/gmail/client";
 import { loadAuths } from "@/lib/gmail/oauth-store";
@@ -7,20 +7,6 @@ import { loadAuths } from "@/lib/gmail/oauth-store";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
-
-const json = (body: unknown, status: number) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: { "content-type": "application/json", "cache-control": "no-store" },
-  });
-
-const digest = (s: string) => createHash("sha256").update(s, "utf8").digest();
-
-/** Constant-time bearer check: comparing fixed-length digests hides the secret's length too. */
-function authorised(header: string | null, secret: string): boolean {
-  const m = /^Bearer (.+)$/.exec(header ?? "");
-  return m !== null && timingSafeEqual(digest(m[1]), digest(secret));
-}
 
 /** Called every minute by pg_cron (migration 0004_cron.sql). Returns the PII-free TickResult. */
 export async function POST(req: Request): Promise<Response> {
