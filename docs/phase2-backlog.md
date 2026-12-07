@@ -54,3 +54,8 @@ Minor findings that Phase 1 reviewers raised and deliberately deferred. Items fi
 - Docs: a mailbox connected before gmail.compose keeps sending only until its first draft-mode message parks it as needs_reconnect; after that all its sending waits for Reconnect. Fix wording in runbook §11 and the plan amendment.
 - Overview card: show a specific line for `oauth_error = 'insufficient_scope'` ("Reconnect and tick both permissions").
 - tests/gmail/oauth-callback.int.test.ts scope_missing cases: also assert no row in private.mailbox_oauth_tokens.
+
+## From Task 10 re-review (signature)
+- signature-policy invisibleColor misses CSS Color 4 space-separated rgb()/hsl() (e.g. `rgb(255 255 255)`); split on /[,/\s]+/ or drop non-comma syntax.
+- Signature import for DWD mailboxes (sendAs.get via service account).
+- Server-side link limit at schedule time (currently warn-only in editor/wizard).
