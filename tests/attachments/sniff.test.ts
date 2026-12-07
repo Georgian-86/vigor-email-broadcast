@@ -26,6 +26,16 @@ describe("contentMatches", () => {
     expect(await contentMatches(xlsx, DOCX_MIME)).toBe(false);
   });
 
+  it("rejects a macro-enabled document renamed to .docx", async () => {
+    const vba = await docx({ "[Content_Types].xml": "<Types/>", "word/document.xml": "<w:document/>", "word/vbaProject.bin": "x" });
+    const declared = await docx({
+      "[Content_Types].xml": '<Types><Override ContentType="application/vnd.ms-word.document.macroEnabled.main+xml"/></Types>',
+      "word/document.xml": "<w:document/>",
+    });
+    expect(await contentMatches(vba, DOCX_MIME)).toBe(false);
+    expect(await contentMatches(declared, DOCX_MIME)).toBe(false);
+  });
+
   it("rejects a truncated or corrupt ZIP without throwing", async () => {
     const good = await docx();
     expect(await contentMatches(good.subarray(0, 20), DOCX_MIME)).toBe(false);

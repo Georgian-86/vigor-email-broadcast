@@ -4,7 +4,7 @@ import type { AttachmentMime } from "./limits";
 
 /**
  * Checks that the bytes really are the declared type (magic bytes; DOCX = a safe ZIP holding
- * word/document.xml). Fails closed: unreadable or ambiguous content is not a match.
+ * word/document.xml and no macros). Fails closed: unreadable or ambiguous content is not a match.
  */
 export async function contentMatches(buf: Buffer, mime: AttachmentMime): Promise<boolean> {
   switch (mime) {
@@ -19,7 +19,11 @@ export async function contentMatches(buf: Buffer, mime: AttachmentMime): Promise
       try {
         await assertSafeZip(buf);
         const zip = await JSZip.loadAsync(buf);
-        return zip.file("word/document.xml") !== null && zip.file("[Content_Types].xml") !== null;
+        const types = zip.file("[Content_Types].xml");
+        if (!types || zip.file("word/document.xml") === null) return false;
+        // A macro-enabled document (.docm) renamed to .docx: never send macros.
+        if (zip.file(/vbaProject\.bin$/i).length > 0) return false;
+        return !/macroEnabled/i.test(await types.async("string"));
       } catch {
         return false;
       }

@@ -190,7 +190,7 @@ describe("confirmAttachment", () => {
     expect(store.objects.has(up.path)).toBe(true);
   });
 
-  it("confirming another rep's campaign is not_found and deletes the object", async () => {
+  it("confirming another rep's campaign is not_found, reads nothing and deletes nothing", async () => {
     const theirs = await campaign(other);
     const store = memoryStore();
     const up = await requestAttachmentUpload(other, theirs, { filename: "a.pdf", mime: "application/pdf", size: PDF.length }, store);
@@ -199,6 +199,7 @@ describe("confirmAttachment", () => {
       "not_found",
     );
     expect(await q("select * from attachments")).toHaveLength(0);
+    expect(store.objects.has(up.path)).toBe(true);
   });
 
   it("a second confirm of the same path does not create a second row", async () => {
@@ -212,6 +213,21 @@ describe("confirmAttachment", () => {
       "upload_missing",
     );
     expect(await listAttachments(rep, id)).toHaveLength(1);
+    // The object the first row uses must survive the duplicate confirm.
+    expect(store.objects.has(up.path)).toBe(true);
+  });
+
+  it("a confirm after scheduling keeps the object of an already-recorded attachment", async () => {
+    const id = await campaign();
+    const store = memoryStore();
+    const up = await requestAttachmentUpload(rep, id, { filename: "a.pdf", mime: "application/pdf", size: PDF.length }, store);
+    store.objects.set(up.path, PDF);
+    await confirmAttachment(rep, id, { path: up.path, filename: "a.pdf", mime: "application/pdf" }, store);
+    await q("update campaigns set status = 'scheduled' where id = $1", [id]);
+    expect(await code(confirmAttachment(rep, id, { path: up.path, filename: "a.pdf", mime: "application/pdf" }, store))).toBe(
+      "not_draft",
+    );
+    expect(store.objects.has(up.path)).toBe(true);
   });
 
   it("a campaign scheduled between request and confirm refuses the file", async () => {
@@ -257,11 +273,59 @@ describe("removeAttachment / listAttachments", () => {
   });
 });
 
-describe("0011 schema", () => {
+describe("0011/0012 schema", () => {
+  const asRep = async (sql: string, params: unknown[]) => {
+    const c = await pool.connect();
+    try {
+      await c.query("begin");
+      await c.query("select set_config('request.jwt.claims', $1, true)", [JSON.stringify({ sub: rep, role: "authenticated" })]);
+      await c.query("set local role authenticated");
+      return await c.query(sql, params);
+    } finally {
+      await c.query("rollback");
+      c.release();
+    }
+  };
+  const valid = (id: string) => `${id}/0f8fad5b-d9cb-469f-a165-70867728950e`;
+  const ins = "insert into attachments (campaign_id, storage_path, filename, mime, size_bytes) values ($1, $2, 'a.pdf', 'application/pdf', $3)";
+
   it("storage_path is unique", async () => {
     const id = await campaign();
-    const ins = "insert into attachments (campaign_id, storage_path, filename, mime, size_bytes) values ($1, 'p/x', 'a.pdf', 'application/pdf', 1)";
-    await q(ins, [id]);
-    await expect(q(ins, [id])).rejects.toMatchObject({ code: "23505" });
+    await q(ins, [id, valid(id), 1]);
+    await expect(q(ins, [id, valid(id), 1])).rejects.toMatchObject({ code: "23505" });
+  });
+
+  it.each([
+    ["a path outside the campaign", (id: string) => [id, `other/${valid(id).split("/")[1]}`, 1]],
+    ["a path that is not <campaign>/<uuid>", (id: string) => [id, `${id}/x`, 1]],
+    ["an empty file", (id: string) => [id, valid(id), 0]],
+    ["a file over 10 MB", (id: string) => [id, valid(id), 10 * 1024 * 1024 + 1]],
+  ])("rejects %s", async (_l, args) => {
+    const id = await campaign();
+    await expect(q(ins, args(id))).rejects.toMatchObject({ code: "23514" });
+  });
+
+  it("rejects a type outside the allowlist", async () => {
+    const id = await campaign();
+    await expect(
+      q("insert into attachments (campaign_id, storage_path, filename, mime, size_bytes) values ($1, $2, 'a.html', 'text/html', 1)", [id, valid(id)]),
+    ).rejects.toMatchObject({ code: "23514" });
+  });
+
+  it("a rep cannot write attachment rows directly, even on their own draft (C1)", async () => {
+    const id = await campaign();
+    await expect(asRep(ins, [id, valid(id), 1])).rejects.toMatchObject({ code: "42501" });
+    await q(ins, [id, valid(id), 1]);
+    await expect(asRep("update attachments set size_bytes = 2", [])).rejects.toMatchObject({ code: "42501" });
+    await expect(asRep("delete from attachments", [])).rejects.toMatchObject({ code: "42501" });
+    expect((await asRep("select id from attachments where campaign_id = $1", [id])).rowCount).toBe(1);
+  });
+
+  it("a campaign cannot return to draft once it has left it (M6)", async () => {
+    const id = await campaign(rep, "scheduled");
+    await expect(q("update campaigns set status = 'draft' where id = $1", [id])).rejects.toMatchObject({ code: "23514" });
+    await q("update campaigns set status = 'paused' where id = $1", [id]);
+    const draftId = await campaign();
+    await q("update campaigns set status = 'draft', name = 'x' where id = $1", [draftId]);
   });
 });

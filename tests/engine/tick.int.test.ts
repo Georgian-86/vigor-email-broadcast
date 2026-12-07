@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { Pool } from "pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { google } from "googleapis";
@@ -789,7 +790,7 @@ describe("fix round 1", () => {
 
   describe("attachments (Phase 2 A5)", () => {
     const PDF = Buffer.from("%PDF-1.7\nfake pdf bytes\n%%EOF\n", "latin1");
-    async function attach(campaignId: string, path = `${campaignId}/a1`, filename = "Vigor overview.pdf") {
+    async function attach(campaignId: string, path = `${campaignId}/${randomUUID()}`, filename = "Vigor overview.pdf") {
       await pool.query(
         "insert into attachments (campaign_id, storage_path, filename, mime, size_bytes) values ($1, $2, $3, 'application/pdf', $4)",
         [campaignId, path, filename, PDF.length],
@@ -856,6 +857,19 @@ describe("fix round 1", () => {
       expect(retries.map((e) => e.payload.reason)).toEqual(["attachment_unavailable", "attachment_unavailable"]);
       expect(JSON.stringify(retries)).not.toContain("overview");
       expect((await events("message.failed"))[0].payload).toMatchObject({ error: "attachment_unavailable" });
+    });
+
+    it.each([
+      ["a different size than recorded", Buffer.concat([PDF, Buffer.from("extra")]), "size_mismatch"],
+      ["bytes that are not a PDF", Buffer.alloc(PDF.length, 0x41), "content_mismatch"],
+    ])("an object with %s is never sent", async (_l, bytes, code) => {
+      const s = await seed();
+      const path = await attach(s.campaignId);
+      const f = fakeSender();
+      await runTick(deps(f.senderFor, { attachments: memoryStore({ [path]: bytes }) }));
+      expect(f.calls).toHaveLength(0);
+      expect(await msg(s.messageId)).toMatchObject({ status: "queued", attempt: 1 });
+      expect((await events("message.retry"))[0].payload).toMatchObject({ reason: "attachment_unavailable", code });
     });
 
     it("no attachment store configured is the same as an unavailable file", async () => {

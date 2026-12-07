@@ -34,7 +34,8 @@ export function ScheduleButton({
   const [unresolved, setUnresolved] = React.useState<{ rows: UnresolvedRow[]; total: number } | null>(null);
   const [acknowledged, setAcknowledged] = React.useState(false);
   const ackId = React.useId();
-  const needsAck = attachments > 0;
+  const [serverAsksAck, setServerAsksAck] = React.useState(false);
+  const needsAck = attachments > 0 || serverAsksAck;
 
   async function schedule() {
     setBusy(true);
@@ -48,6 +49,7 @@ export function ScheduleButton({
         return;
       }
       if ("unresolved" in res) setUnresolved(res.unresolved);
+      else if ("needsAck" in res) setServerAsksAck(true);
       else setError(res.error);
     } catch {
       setError("We could not schedule the campaign. Nothing was queued. Try again in a moment.");
@@ -59,7 +61,9 @@ export function ScheduleButton({
   return (
     <>
       {needsAck && (
-        <Callout className="max-w-3xl" tone="warning" title={`This campaign sends ${attachments === 1 ? "an attachment" : `${attachments} attachments`}`}>
+        <Callout className="max-w-3xl" tone="warning" title={
+            attachments > 1 ? `This campaign sends ${attachments} attachments` : "This campaign sends attachments"
+          }>
           <div className="flex flex-col gap-3">
             <p>
               Cold emails with files are more likely to be filtered as spam, which can hurt every email sent from

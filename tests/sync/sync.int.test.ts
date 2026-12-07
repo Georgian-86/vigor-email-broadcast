@@ -380,21 +380,18 @@ describe("cursor, budget, lease and errors", () => {
 describe("review fixes", () => {
   const otherDsn = async (s: Awaited<ReturnType<typeof sentTo>>) =>
     dsn("gmail-hard.eml").replaceAll("nobody@example.org", s.email).replace("0f8fad5b-d9cb-469f-a165-70867728950e", s.messageId);
-  const throwing = (base: MailboxReader, when: (q: string) => boolean): MailboxReader => ({
-    ...base,
-    list: async (qs, max) => {
-      if (when(qs)) throw new ReaderError("503");
-      return base.list(qs, max);
-    },
-  });
-
   it("I2: a mid-mailbox error still evaluates the breaker for bounces already recorded", async () => {
     const a = await sentTo();
     const b = await sentTo();
     const c = await sentTo();
     await pool.query("update messages set bounced_at = now() where id = any($1::uuid[])", [[a.messageId, b.messageId]]);
-    const f = fakeReader([{ id: "b1", threadId: "x", from: "mailer-daemon@googlemail.com", raw: await otherDsn(c) }]);
-    const r = await runSync(deps(throwing(f.reader, (qs) => qs.startsWith("subject:"))));
+    const f = fakeReader([
+      { id: "b1", threadId: "x", from: "mailer-daemon@googlemail.com", raw: await otherDsn(c) },
+      { id: "r1", threadId: a.thread, from: a.email, text: "hi" },
+    ]);
+    // Fails on the reply fetch, after the bounce pass has committed its effects.
+    const broken: MailboxReader = { ...f.reader, full: async () => { throw new ReaderError("503"); } };
+    const r = await runSync(deps(broken));
     expect(r).toMatchObject({ hardBounces: 1, errored: 1, tripped: 1 });
     expect(await mailbox()).toMatchObject({ status: "paused", paused_reason: "breaker:3_of_50", sync_error: "503" });
   });
@@ -405,6 +402,31 @@ describe("review fixes", () => {
     const r = await runSync(deps(f.reader));
     expect(r).toMatchObject({ incomplete: 1, synced: 0, replies: 1 });
     expect(await mailbox()).toMatchObject({ last_synced_at: null, sync_error: "list_truncated" });
+  });
+
+  it("I3: a crowded window is walked from its old end and the cursor catches up run by run", async () => {
+    const now = new Date("2026-12-07T12:00:00Z");
+    const seen: string[] = [];
+    // More than LIST_MAX messages in any window longer than a day.
+    const crowded: MailboxReader = {
+      ...fakeReader([]).reader,
+      list: async (qs) => {
+        seen.push(qs);
+        const after = Number(/after:(\d+)/.exec(qs)?.[1]) * 1000;
+        const before = /before:(\d+)/.exec(qs) ? Number(/before:(\d+)/.exec(qs)?.[1]) * 1000 : now.getTime();
+        return { refs: [], truncated: before - after > 86_400_000 };
+      },
+    };
+    let r = await runSync(deps(crowded, { now: () => now }));
+    expect(r).toMatchObject({ synced: 1, incomplete: 0 });
+    const first = (await mailbox()).last_synced_at!;
+    expect(first.getTime()).toBeLessThan(now.getTime());
+    expect(first.getTime()).toBeGreaterThan(now.getTime() - 7 * 86_400_000);
+    expect(seen.some((x) => x.includes("before:"))).toBe(true);
+    r = await runSync(deps(crowded, { now: () => now }));
+    const second = (await mailbox()).last_synced_at!;
+    expect(second.getTime()).toBeGreaterThan(first.getTime());
+    expect((await mailbox()).sync_error).toBeNull();
   });
 
   it("I4: the run deadline also stops work inside a mailbox", async () => {

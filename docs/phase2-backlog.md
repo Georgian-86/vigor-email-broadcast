@@ -57,8 +57,8 @@ Minor findings that Phase 1 reviewers raised and deliberately deferred. Items fi
 
 ## From Phase 2 (sync and attachments)
 - Follow-up steps (`step_no > 0`) are still failed closed in the tick; enqueue them now that reply/bounce sync exists.
-- Orphaned uploads: an upload requested but never confirmed leaves an object with no row. Add a daily cleanup (runbook §9 has the query).
+- Orphaned uploads: an upload requested but never confirmed leaves an object with no row. Add a daily cleanup (runbook §9 has the query) (attachments review M2).
 - Admins can still write `breaker_reset_at`, `bounced_at`, `status` and sync columns directly through PostgREST under the admin write policies, bypassing the audited `setMailboxStatus`. Consider column-level revokes (sync review M8).
 - Sync route test covers zero mailboxes only; add one that runs `readerFor` with the allowlist and a not-allowed mailbox through the route.
-- A mailbox whose inbox permanently holds more than 2 000 inbound messages in the window stays `list_truncated` (and so `sync_stale`, not sending). Narrow pass (c) further (per-thread queries) if this happens in practice.
+- A mailbox with more than 2 000 inbound messages within 3 hours stays `list_truncated` (and so `sync_stale`, not sending). Narrow pass (c) further (per-thread queries) if this ever happens in practice.
 - Attachment sends outside production use the same Storage path; without `SUPABASE_SERVICE_ROLE_KEY` they fail `attachment_unavailable` after three attempts (dry run too).

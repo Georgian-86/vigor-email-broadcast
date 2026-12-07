@@ -123,6 +123,9 @@ export function textOf(payload: gmail_v1.Schema$MessagePart | undefined): string
   return text.slice(0, TEXT_CAP);
 }
 
+/** Per Gmail request: one hung call must not eat the whole sync run (gaxios has no default). */
+export const READ_TIMEOUT_MS = 10_000;
+
 function codePoint(n: number): string {
   return Number.isInteger(n) && n > 0 && n <= 0x10ffff && (n < 0xd800 || n > 0xdfff) ? String.fromCodePoint(n) : " ";
 }
@@ -134,6 +137,10 @@ export function makeReader(api: () => Promise<gmail_v1.Gmail>, mailboxScoped: bo
     if (err instanceof GmailAuthError) throw new ReaderAuthError(err.oauthError, err.mailboxScoped);
     const oauth = oauthErrorOf(err);
     if (oauth) throw new ReaderAuthError(oauth, mailboxScoped);
+    const e = err as { code?: unknown; name?: unknown };
+    if (e?.name === "AbortError" || e?.name === "TimeoutError" || e?.code === "ETIMEDOUT" || e?.code === "ECONNABORTED") {
+      throw new ReaderError("timeout");
+    }
     const status = statusOf(err);
     // Token exchanged fine, so a Gmail 401/403 concerns this one mailbox (suspended user, Gmail
     // off, scope revoked), under delegation too. Token-endpoint codes keep the caller's scope.
@@ -144,12 +151,15 @@ export function makeReader(api: () => Promise<gmail_v1.Gmail>, mailboxScoped: bo
   const get = async (id: string, format: "metadata" | "full" | "raw") => {
     try {
       const gmail = await api();
-      const res = await gmail.users.messages.get({
-        userId: "me",
-        id,
-        format,
-        ...(format === "metadata" ? { metadataHeaders: META_HEADERS } : {}),
-      });
+      const res = await gmail.users.messages.get(
+        {
+          userId: "me",
+          id,
+          format,
+          ...(format === "metadata" ? { metadataHeaders: META_HEADERS } : {}),
+        },
+        { timeout: READ_TIMEOUT_MS },
+      );
       return res.data;
     } catch (err) {
       return fail(err);
@@ -163,12 +173,15 @@ export function makeReader(api: () => Promise<gmail_v1.Gmail>, mailboxScoped: bo
       try {
         const gmail = await api();
         do {
-          const res = await gmail.users.messages.list({
-            userId: "me",
-            q,
-            maxResults: Math.min(500, max - refs.length),
-            ...(pageToken ? { pageToken } : {}),
-          });
+          const res = await gmail.users.messages.list(
+            {
+              userId: "me",
+              q,
+              maxResults: Math.min(500, max - refs.length),
+              ...(pageToken ? { pageToken } : {}),
+            },
+            { timeout: READ_TIMEOUT_MS },
+          );
           for (const m of res.data.messages ?? []) {
             if (m.id && m.threadId) refs.push({ id: m.id, threadId: m.threadId });
           }

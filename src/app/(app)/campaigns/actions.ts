@@ -96,7 +96,9 @@ export async function saveScheduleAction(id: string, input: ScheduleInput): Prom
 export type ScheduleResult =
   | { ok: true; queued: number }
   | Failure
-  | { ok: false; error: string; unresolved: { rows: UnresolvedRow[]; total: number } };
+  | { ok: false; error: string; unresolved: { rows: UnresolvedRow[]; total: number } }
+  /** Attachments exist (perhaps added since the page loaded): ask for the acknowledgement. */
+  | { ok: false; error: string; needsAck: true };
 
 export async function scheduleAction(id: string, opts: { attachmentsAcknowledged?: boolean } = {}): Promise<ScheduleResult> {
   const user = await requireUser();
@@ -107,6 +109,9 @@ export async function scheduleAction(id: string, opts: { attachmentsAcknowledged
   } catch (e) {
     if (e instanceof UnresolvedPlaceholders) {
       return { ok: false, error: e.message, unresolved: { rows: e.rows, total: e.total } };
+    }
+    if (e instanceof CampaignError && e.code === "attachments_unacknowledged") {
+      return { ok: false, error: e.message, needsAck: true };
     }
     const r = await run("schedule", () => Promise.reject(e));
     return r as Failure;

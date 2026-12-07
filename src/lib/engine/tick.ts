@@ -26,6 +26,8 @@ import {
 } from "@/lib/gmail/client";
 import { buildMime, MimeError } from "@/lib/gmail/mime";
 import { AttachmentStoreError, DOWNLOAD_TIMEOUT_MS, type AttachmentStore } from "@/lib/attachments/store";
+import { isAttachmentMime } from "@/lib/attachments/limits";
+import { contentMatches } from "@/lib/attachments/sniff";
 import { COMPOSE_SCOPE, READ_SCOPE } from "@/lib/gmail/oauth";
 import { suppressionCandidates } from "@/lib/suppression/match";
 import { renderTemplate } from "@/lib/template/render";
@@ -227,6 +229,7 @@ interface AttachmentRef {
   storage_path: string;
   filename: string;
   mime: string;
+  size_bytes: number;
 }
 
 /** Everything the post-commit phase needs; ids only, plus the ready-to-send MIME. */
@@ -562,7 +565,7 @@ async function prepare(
   // for that, so the message waits for the next tick instead (nothing claimed for good).
   const attachments = (
     await c.query<AttachmentRef>(
-      "select storage_path, filename, mime from attachments where campaign_id = $1 order by created_at, id",
+      "select storage_path, filename, mime, size_bytes::float8 as size_bytes from attachments where campaign_id = $1 order by created_at, id",
       [ctx.campaign_id],
     )
   ).rows;
@@ -726,7 +729,13 @@ async function withAttachments(job: SendJob, store: AttachmentStore | undefined)
   for (const a of job.attachments) {
     const left = until - Date.now();
     if (left <= 0) throw new AttachmentStoreError("timeout");
-    files.push({ filename: a.filename, contentType: a.mime, content: await store.download(a.storage_path, left) });
+    const content = await store.download(a.storage_path, left);
+    // Only the bytes confirmAttachment checked may go out (plan A4): same size, same type.
+    if (content.length !== a.size_bytes) throw new AttachmentStoreError("size_mismatch");
+    if (!isAttachmentMime(a.mime) || !(await contentMatches(content, a.mime))) {
+      throw new AttachmentStoreError("content_mismatch");
+    }
+    files.push({ filename: a.filename, contentType: a.mime, content });
   }
   return buildMime({ ...job.mimeInput, attachments: files });
 }

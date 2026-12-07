@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { PoolClient } from "pg";
 import { auditWith } from "@/lib/audit";
-import { withUser } from "@/lib/db/server";
+import { leaveUserRole, withService, withUser } from "@/lib/db/server";
 import {
   MAX_ATTACHMENTS,
   MAX_ATTACHMENT_TOTAL_BYTES,
@@ -115,9 +115,19 @@ export async function requestAttachmentUpload(
   return { path, ...signed };
 }
 
+/** True when an attachments row already uses this object (it must then never be deleted). */
+async function referenced(path: string): Promise<boolean> {
+  return withService(async (c) => {
+    const { rowCount } = await c.query("select 1 from attachments where storage_path = $1", [path]);
+    return (rowCount ?? 0) > 0;
+  });
+}
+
 /**
- * Step 2: after the browser upload. Reads the object back, checks its real size and content,
- * then records it under the campaign lock (limits re-checked). Any failure deletes the object.
+ * Step 2: after the browser upload. Checks the campaign is the user's draft first (nothing is
+ * read or deleted for anyone else), reads the object back, checks its real size and content,
+ * then records it under the campaign lock (limits re-checked). Rows are written by the app, not
+ * the rep's role (0012). On failure the object is deleted, unless a row already uses it.
  */
 export async function confirmAttachment(
   userId: string,
@@ -130,6 +140,10 @@ export async function confirmAttachment(
   if (!UUID.test(String(campaignId)) || dir !== campaignId || !UUID.test(name ?? "") || rest.length) {
     throw new AttachmentError("bad_path");
   }
+  // Ownership before any Storage access: another user learns nothing and deletes nothing.
+  const visible = await withUser(userId, async (c) => (await c.query("select 1 from campaigns where id = $1", [campaignId])).rowCount);
+  if (!visible) throw new AttachmentError("not_found");
+
   const filename = String(file?.filename ?? "").trim();
   try {
     checkDeclared(filename, String(file?.mime ?? ""));
@@ -149,6 +163,8 @@ export async function confirmAttachment(
       const cur = await existing(c, campaignId);
       if (cur.count >= MAX_ATTACHMENTS) throw new AttachmentError("too_many");
       if (cur.total + bytes.length > MAX_ATTACHMENT_TOTAL_BYTES) throw new AttachmentError("too_large");
+      // Checked as the user above (same transaction, campaign row locked); written as the app.
+      await leaveUserRole(c);
       const { rows } = await c.query<AttachmentRow>(
         `insert into attachments (campaign_id, storage_path, filename, mime, size_bytes)
          values ($1, $2, $3, $4, $5)
@@ -159,9 +175,10 @@ export async function confirmAttachment(
       return rows[0];
     });
   } catch (err) {
-    await store.remove([path]);
+    // A duplicate or late confirm must not delete the object an existing row points to.
+    const inUse = await referenced(path).catch(() => true);
+    if (!inUse) await store.remove([path]);
     if (err instanceof AttachmentError) throw err;
-    // A second confirm of the same path hits the unique index: treat it as a stale upload.
     if ((err as { code?: string })?.code === "23505") throw new AttachmentError("upload_missing");
     throw err;
   }
@@ -177,10 +194,12 @@ export async function removeAttachment(
   const path = await withUser(userId, async (c) => {
     await lockDraft(c, campaignId);
     const { rows } = await c.query<{ storage_path: string }>(
-      "delete from attachments where id = $1 and campaign_id = $2 returning storage_path",
+      "select storage_path from attachments where id = $1 and campaign_id = $2",
       [attachmentId, campaignId],
     );
     if (!rows[0]) throw new AttachmentError("not_found");
+    await leaveUserRole(c);
+    await c.query("delete from attachments where id = $1", [attachmentId]);
     await auditWith(c, "attachment.removed", "campaign", campaignId, { attachment_id: attachmentId }, userId);
     return rows[0].storage_path;
   });

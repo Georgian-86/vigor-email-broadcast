@@ -55,6 +55,8 @@ const LEASE_MINUTES = 5;
 const LOOKBACK_OVERLAP_MS = 60 * 60_000;
 const MAX_LOOKBACK_MS = 7 * 86_400_000;
 const LIST_MAX = 2000;
+/** Narrowest window a crowded mailbox is walked in; must exceed LOOKBACK_OVERLAP_MS to progress. */
+const MIN_SLICE_MS = 3 * 60 * 60_000;
 const BOUNCE_MATCH_DAYS = 30;
 const PRUNE_DAYS = 30;
 
@@ -183,8 +185,10 @@ interface MailboxRow {
 interface MailboxOutcome {
   /** Every inbound message in the window was handled: the cursor may advance. */
   complete: boolean;
-  /** A list hit LIST_MAX: older messages in the window were not seen. */
+  /** Even the narrowest window held more than LIST_MAX messages: older ones were not seen. */
   truncated: boolean;
+  /** Everything before this was handled (when complete): the new last_synced_at. */
+  cursor: Date;
 }
 
 /** Records a DSN (S6). Shared by the bounce pass and in-thread reports the bounce query missed. */
@@ -231,9 +235,8 @@ async function syncMailbox(
   const startedAt = deps.now();
   const floor = startedAt.getTime() - MAX_LOOKBACK_MS;
   const from = mb.last_synced_at ? Math.max(mb.last_synced_at.getTime() - LOOKBACK_OVERLAP_MS, floor) : floor;
-  const after = ` after:${Math.floor(from / 1000)}`;
   let budget = deps.getBudget ?? 100;
-  const out: MailboxOutcome = { complete: true, truncated: false };
+  const out: MailboxOutcome = { complete: true, truncated: false, cursor: startedAt };
   const spend = () => {
     if (budget <= 0 || Date.now() >= deadlineAt) {
       out.complete = false;
@@ -242,18 +245,36 @@ async function syncMailbox(
     budget--;
     return true;
   };
-  const list = async (q: string) => {
-    const r = await reader.list(q, LIST_MAX);
-    if (r.truncated) {
-      out.truncated = true;
-      out.complete = false;
-    }
-    return r.refs;
-  };
   const ownDomain = (header: string | undefined) => (addressOf(header) ?? "").endsWith(`@${domain}`);
 
+  // The window. Gmail lists newest first, so a list cut off at LIST_MAX would miss the oldest
+  // messages: narrow the window from its old end (halving, down to MIN_SLICE_MS) until every list
+  // fits, and move the cursor only to the end of that window. A crowded mailbox catches up over
+  // several runs instead of stalling.
+  let end = startedAt.getTime();
+  let narrowed = false;
+  let lists: { bounces: InboundRef[]; unsubs: InboundRef[]; inbound: InboundRef[] };
+  for (;;) {
+    const range = ` after:${Math.floor(from / 1000)}${narrowed ? ` before:${Math.floor(end / 1000)}` : ""}`;
+    const [b, u, i] = [
+      await reader.list(`from:(mailer-daemon OR postmaster)${range}`, LIST_MAX),
+      await reader.list(`subject:unsubscribe -from:me${range}`, LIST_MAX),
+      await reader.list(`-from:me -in:sent -in:drafts${range}`, LIST_MAX),
+    ];
+    lists = { bounces: b.refs, unsubs: u.refs, inbound: i.refs };
+    if (!b.truncated && !u.truncated && !i.truncated) break;
+    if (end - from <= MIN_SLICE_MS || Date.now() >= deadlineAt) {
+      out.truncated = true;
+      out.complete = false;
+      break; // what was listed is still processed; the cursor stays put
+    }
+    end = from + Math.floor((end - from) / 2);
+    narrowed = true;
+  }
+  out.cursor = new Date(end);
+
   // (a) Bounces.
-  for (const ref of await unprocessed(mb.id, await list(`from:(mailer-daemon OR postmaster)${after}`))) {
+  for (const ref of await unprocessed(mb.id, lists.bounces)) {
     if (!spend()) break;
     const raw = await reader.raw(ref.id);
     await withService((c) => handleBounce(c, mb, ref, raw, domain, deps.now(), res));
@@ -261,7 +282,7 @@ async function syncMailbox(
 
   // (b) mailto: List-Unsubscribe requests, honoured only from a contact this mailbox emailed. A hit
   // inside a thread we started is a reply whose subject mentions the word: pass (c) owns it.
-  const unsubRefs = await unprocessed(mb.id, await list(`subject:unsubscribe -from:me${after}`));
+  const unsubRefs = await unprocessed(mb.id, lists.unsubs);
   const unsubOwned = await threadOwners(mb.id, [...new Set(unsubRefs.map((r) => r.threadId))]);
   for (const ref of unsubRefs.filter((r) => !unsubOwned.has(r.threadId))) {
     if (!spend()) break;
@@ -289,7 +310,7 @@ async function syncMailbox(
   }
 
   // (c) Replies: only threads this mailbox started are fetched.
-  const inbound = await list(`-from:me -in:sent -in:drafts${after}`);
+  const inbound = lists.inbound;
   const byThread = await threadOwners(mb.id, [...new Set(inbound.map((r) => r.threadId))]);
   for (const ref of await unprocessed(mb.id, inbound.filter((r) => byThread.has(r.threadId)))) {
     if (!spend()) break;
@@ -434,7 +455,7 @@ export async function runSync(deps: SyncDeps): Promise<SyncResult> {
       const out = await syncMailbox(mb, reader, deps, domain, deadlineAt, res);
       await withService(async (c) => {
         if (out.complete) {
-          await c.query("update mailboxes set last_synced_at = $2, sync_error = null where id = $1", [mb.id, deps.now()]);
+          await c.query("update mailboxes set last_synced_at = $2, sync_error = null where id = $1", [mb.id, out.cursor]);
           res.synced++;
         } else {
           res.incomplete++;

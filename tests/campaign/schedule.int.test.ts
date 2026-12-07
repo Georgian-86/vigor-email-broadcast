@@ -306,8 +306,8 @@ describe("scheduleCampaign", () => {
 
     const attached = await draft();
     await q(
-      "insert into attachments (campaign_id, storage_path, filename, mime, size_bytes) values ($1, 'x', 'deck.pdf', 'application/pdf', 1)",
-      [attached.id],
+      "insert into attachments (campaign_id, storage_path, filename, mime, size_bytes) values ($1, $2, 'deck.pdf', 'application/pdf', 1)",
+      [attached.id, `${attached.id}/0f8fad5b-d9cb-469f-a165-70867728950e`],
     );
     await expect(scheduleCampaign(attached.id, rep)).rejects.toMatchObject({ code: "attachments_unacknowledged" });
     await expect(scheduleCampaign(attached.id, rep, new Date(), { attachmentsAcknowledged: false })).rejects.toMatchObject({

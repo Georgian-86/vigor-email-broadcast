@@ -363,7 +363,7 @@ The sync job (`engine-sync`, every 10 minutes, production only) reads each mailb
 - **Bounces** (5.x.x) suppress the address (reason Bounce), mark the contact *bounced* and feed the circuit breaker. Soft bounces (4.x.x) are only logged.
 - **mailto unsubscribes** (subject "unsubscribe" from someone this mailbox emailed) suppress the address.
 
-Admin -> Mailboxes shows each mailbox's last sync and any sync error code. Codes: `list_truncated` (more than 2 000 messages in the window: the cursor waits; usually clears as runs catch up, or ask the rep to archive bulk mail), `gmail_401`/`gmail_403` (access lost: OAuth mailboxes show Needs reconnect), a number such as `503` (Gmail error; retried next run).
+Admin -> Mailboxes shows each mailbox's last sync and any sync error code. Codes: `list_truncated` (more than 2 000 inbound messages within 3 hours: the cursor waits; ask the rep to filter bulk mail out of the inbox), `timeout` (a Gmail read took over 10 s; retried next run), `gmail_401`/`gmail_403` (access lost: OAuth mailboxes show Needs reconnect), a number such as `503` (Gmail error; retried next run).
 
 **Sync must be fresh for sending.** In production a mailbox whose last successful sync is older than 60 minutes does not send (skip reason `sync_stale`), because bounces would go unseen. If every mailbox stops, check `net._http_response` for the `engine-sync` calls and Vercel logs for `sync.mailbox_error`.
 
@@ -457,7 +457,7 @@ Never paste tokens, keys or client secrets into chat, tickets or shell history. 
 
 Order matters: apply the migrations before the code is deployed (previews share the database too).
 
-1. Supabase: apply `0009_sync.sql`, `0010_sync_cron.sql`, `0011_attachments.sql` in order. Verify: `select jobname, schedule, active from cron.job;` lists `engine-sync` (`3-59/10 * * * *`); `select id, public, file_size_limit from storage.buckets where id = 'attachments';` returns one private row with 10485760. 0009 revokes default Data API grants on future objects: any later migration must grant what it needs explicitly.
+1. Supabase: apply `0009_sync.sql`, `0010_sync_cron.sql`, `0011_attachments.sql`, `0012_attachments_hardening.sql` in order. Verify: `select jobname, schedule, active from cron.job;` lists `engine-sync` (`3-59/10 * * * *`); `select id, public, file_size_limit from storage.buckets where id = 'attachments';` returns one private row with 10485760. 0009 revokes default Data API grants on future objects: any later migration must grant what it needs explicitly.
 2. Google Cloud -> OAuth consent screen: add `gmail.readonly` to the scopes (Restricted scope; fine while Internal). Domain-wide delegation, if used, already lists `gmail.readonly`.
 3. Vercel Production env: `SUPABASE_SERVICE_ROLE_KEY` (Sensitive; Storage signing and reads). Not in Preview.
 4. Deploy. Check `POST /api/engine/sync` without auth returns 401. With the bearer it returns `200` and a result; outside production it answers `{"skipped":"not_production"}`. Sync runs even while `SENDING_ENABLED=false`.

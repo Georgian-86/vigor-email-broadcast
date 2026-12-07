@@ -41,15 +41,20 @@ export function supabaseStore(env: Env = process.env): AttachmentStore {
       return { signedUrl: data.signedUrl, token: data.token };
     },
     async download(path, timeoutMs = DOWNLOAD_TIMEOUT_MS) {
-      const timer = new Promise<never>((_, reject) =>
-        setTimeout(() => reject(new AttachmentStoreError("timeout")), timeoutMs).unref?.(),
-      );
-      const fetchIt = (async () => {
-        const { data, error } = await client().download(path);
+      // Aborts the request itself on timeout, so a hung download does not keep running.
+      const ac = new AbortController();
+      const timer = setTimeout(() => ac.abort(), timeoutMs);
+      try {
+        const { data, error } = await client().download(path, {}, { signal: ac.signal });
+        if (ac.signal.aborted) throw new AttachmentStoreError("timeout");
         if (error || !data) throw new AttachmentStoreError("download_failed");
         return Buffer.from(await data.arrayBuffer());
-      })();
-      return Promise.race([fetchIt, timer]);
+      } catch (err) {
+        if (err instanceof AttachmentStoreError) throw err;
+        throw new AttachmentStoreError(ac.signal.aborted ? "timeout" : "download_failed");
+      } finally {
+        clearTimeout(timer);
+      }
     },
     async remove(paths) {
       if (!paths.length) return;

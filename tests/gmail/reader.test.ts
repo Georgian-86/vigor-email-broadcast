@@ -98,6 +98,21 @@ describe("makeReader", () => {
     await expect(makeReader(f.api, false).list("q", 10)).rejects.toMatchObject({ code: "unauthorized_client", mailboxScoped: false });
   });
 
+  it("every Gmail read carries a request timeout; a timeout is ReaderError('timeout')", async () => {
+    const f = fakeApi({
+      list: async () => ({ data: { messages: [] } }),
+      get: async () => {
+        throw Object.assign(new Error("timeout of 10000ms exceeded"), { code: "ECONNABORTED" });
+      },
+    });
+    const r = makeReader(f.api, true);
+    await r.list("q", 10);
+    expect(f.list.mock.calls[0][1]).toEqual({ timeout: 10_000 });
+    const err = await r.full("m").catch((e: unknown) => e);
+    expect(err).toEqual(new ReaderError("timeout"));
+    expect(f.get.mock.calls[0][1]).toEqual({ timeout: 10_000 });
+  });
+
   it("5xx is a ReaderError carrying the status only (no message text)", async () => {
     const f = fakeApi({ get: async () => { throw httpError(503); } });
     const err = await makeReader(f.api, true).raw("m").catch((e: unknown) => e);
