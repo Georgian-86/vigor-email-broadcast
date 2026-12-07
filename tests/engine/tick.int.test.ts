@@ -6,6 +6,7 @@ import { nextWindowStart } from "@/lib/engine/pacing";
 import { runTick, type TickDeps } from "@/lib/engine/tick";
 import { POST } from "@/app/api/engine/tick/route";
 import { isPublicPath } from "@/lib/auth/paths";
+import { memoryStore } from "@/lib/attachments/store";
 import { closeDb, createCampaignWithMessage, createMailbox, createUser, resetDb } from "../helpers/db";
 
 const ENV = {
@@ -22,7 +23,7 @@ let ownerId: string;
 let mailboxId: string;
 let mailboxEmail: string;
 
-type Call = { kind: "send" | "draft"; mailbox: string; raw: string; threadId?: string };
+type Call = { kind: "send" | "draft"; mailbox: string; raw: string; threadId?: string; media?: boolean };
 
 /** Records every call; `fail` (if set) is thrown instead of returning ids. */
 function fakeSender(opts: { dryRun?: boolean } = {}) {
@@ -31,14 +32,14 @@ function fakeSender(opts: { dryRun?: boolean } = {}) {
   const state: { fail?: () => Error } = {};
   const senderFor = (mailbox: string): Sender => ({
     dryRun: opts.dryRun ?? false,
-    async send(raw, threadId) {
-      calls.push({ kind: "send", mailbox, raw, threadId });
+    async send(raw, threadId, o) {
+      calls.push({ kind: "send", mailbox, raw, threadId, ...(o?.media ? { media: true } : {}) });
       if (state.fail) throw state.fail();
       n++;
       return { id: `gm_${n}`, threadId: `th_${n}` };
     },
-    async createDraft(raw, threadId) {
-      calls.push({ kind: "draft", mailbox, raw, threadId });
+    async createDraft(raw, threadId, o) {
+      calls.push({ kind: "draft", mailbox, raw, threadId, ...(o?.media ? { media: true } : {}) });
       if (state.fail) throw state.fail();
       n++;
       return { id: `dr_${n}`, messageId: `gm_${n}`, threadId: `th_${n}` };
@@ -786,17 +787,113 @@ describe("fix round 1", () => {
     expect(await msg(b.messageId)).toMatchObject({ status: "cancelled", error: "cooldown" });
   });
 
-  it("R23: a campaign with attachments fails closed", async () => {
-    const s = await seed();
-    await pool.query(
-      "insert into attachments (campaign_id, storage_path, filename, mime, size_bytes) values ($1, 'p', 'f.pdf', 'application/pdf', 10)",
-      [s.campaignId],
-    );
-    const f = fakeSender();
-    const r = await runTick(deps(f.senderFor));
-    expect(f.calls).toHaveLength(0);
-    expect(r.failed).toBe(1);
-    expect(await msg(s.messageId)).toMatchObject({ status: "failed", error: "attachments_unsupported_phase1" });
+  describe("attachments (Phase 2 A5)", () => {
+    const PDF = Buffer.from("%PDF-1.7\nfake pdf bytes\n%%EOF\n", "latin1");
+    async function attach(campaignId: string, path = `${campaignId}/a1`, filename = "Vigor overview.pdf") {
+      await pool.query(
+        "insert into attachments (campaign_id, storage_path, filename, mime, size_bytes) values ($1, $2, $3, 'application/pdf', $4)",
+        [campaignId, path, filename, PDF.length],
+      );
+      return path;
+    }
+
+    it("downloads after T1 and sends one MIME with the file, via media upload", async () => {
+      const s = await seed();
+      const path = await attach(s.campaignId);
+      const store = memoryStore({ [path]: PDF });
+      const f = fakeSender();
+      const r = await runTick(deps(f.senderFor, { attachments: store }));
+      expect(r.sent).toBe(1);
+      expect(f.calls).toHaveLength(1);
+      expect(f.calls[0].media).toBe(true);
+      const mime = decodeMime(f.calls[0].raw);
+      expect(mime).toMatch(/Content-Disposition: attachment; filename="Vigor overview.pdf"/);
+      expect(mime).toContain(PDF.toString("base64").slice(0, 20));
+      // Invariants still hold with attachments: unsubscribe headers, plain text, postal address.
+      expect(mime).toMatch(/List-Unsubscribe: .*<https:\/\/test\.invalid\/u\//);
+      expect(mime).toMatch(/List-Unsubscribe-Post: List-Unsubscribe=One-Click/);
+      expect(mime).toMatch(/Content-Type: text\/plain/);
+      expect(mime).toContain(ENV.COMPANY_POSTAL_ADDRESS);
+      expect(await msg(s.messageId)).toMatchObject({ status: "sent" });
+    });
+
+    it("a message without attachments is still sent inline (no media upload)", async () => {
+      await seed();
+      const f = fakeSender();
+      await runTick(deps(f.senderFor, { attachments: memoryStore() }));
+      expect(f.calls[0].media).toBeUndefined();
+    });
+
+    it("drafts with attachments use media upload too", async () => {
+      const s = await seed({ mode: "draft" });
+      const path = await attach(s.campaignId);
+      const f = fakeSender();
+      const r = await runTick(deps(f.senderFor, { attachments: memoryStore({ [path]: PDF }) }));
+      expect(r.drafted).toBe(1);
+      expect(f.calls[0]).toMatchObject({ kind: "draft", media: true });
+    });
+
+    it("a failed download never calls Gmail: retried in 5 min, then failed on the 3rd attempt", async () => {
+      const s = await seed();
+      await attach(s.campaignId);
+      const store = memoryStore(); // object missing
+      const f = fakeSender();
+      for (let i = 1; i <= 3; i++) {
+        await pool.query("update messages set due_at = now() - interval '1 minute' where id = $1", [s.messageId]);
+        await pool.query("update mailboxes set next_send_at = null");
+        const before = Date.now();
+        await runTick(deps(f.senderFor, { attachments: store }));
+        const m = await msg(s.messageId);
+        if (i < 3) {
+          expect(m).toMatchObject({ status: "queued", attempt: i, claimed_at: null });
+          expect((m.due_at as Date).getTime()).toBeGreaterThanOrEqual(before + 5 * 60_000 - 1000);
+        } else {
+          expect(m).toMatchObject({ status: "failed", attempt: 3, error: "attachment_unavailable" });
+        }
+      }
+      expect(f.calls).toHaveLength(0);
+      const retries = await events("message.retry");
+      expect(retries.map((e) => e.payload.reason)).toEqual(["attachment_unavailable", "attachment_unavailable"]);
+      expect(JSON.stringify(retries)).not.toContain("overview");
+      expect((await events("message.failed"))[0].payload).toMatchObject({ error: "attachment_unavailable" });
+    });
+
+    it("no attachment store configured is the same as an unavailable file", async () => {
+      const s = await seed();
+      await attach(s.campaignId);
+      const f = fakeSender();
+      await runTick(deps(f.senderFor));
+      expect(f.calls).toHaveLength(0);
+      expect(await msg(s.messageId)).toMatchObject({ status: "queued", attempt: 1 });
+    });
+
+    it("late in the tick an attachment send is deferred, unclaimed, before any download", async () => {
+      const s = await seed();
+      const path = await attach(s.campaignId);
+      const store = memoryStore({ [path]: PDF });
+      let downloads = 0;
+      const counting = { ...store, download: async (p: string) => (downloads++, store.download(p)) };
+      const f = fakeSender();
+      const r = await runTick(deps(f.senderFor, { attachments: counting, attachmentStartMs: 0 }));
+      expect(r.deferred).toBe(1);
+      expect(downloads).toBe(0);
+      expect(f.calls).toHaveLength(0);
+      expect(await msg(s.messageId)).toMatchObject({ status: "queued", attempt: 0, claimed_at: null });
+      expect((await events("message.deferred"))[0].payload).toMatchObject({ reason: "attachment_deadline" });
+    });
+
+    it("a suppressed contact is cancelled before any attachment is fetched", async () => {
+      const s = await seed();
+      const path = await attach(s.campaignId);
+      const email = (await q<{ email: string }>("select email from contacts where id = $1", [s.contactId]))[0].email;
+      await pool.query("insert into suppressions (kind, value, reason) values ('email', $1, 'manual')", [email]);
+      const store = memoryStore({ [path]: PDF });
+      let downloads = 0;
+      const counting = { ...store, download: async (p: string) => (downloads++, store.download(p)) };
+      await runTick(deps(fakeSender().senderFor, { attachments: counting }));
+      expect(downloads).toBe(0);
+      expect((await msg(s.messageId)).status).toBe("cancelled");
+    });
   });
 
   it("R24: a dry-run sender records sent but leaves contact dedupe fields untouched", async () => {

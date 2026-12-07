@@ -25,6 +25,7 @@ import {
   type Sender,
 } from "@/lib/gmail/client";
 import { buildMime, MimeError } from "@/lib/gmail/mime";
+import { AttachmentStoreError, DOWNLOAD_TIMEOUT_MS, type AttachmentStore } from "@/lib/attachments/store";
 import { COMPOSE_SCOPE, READ_SCOPE } from "@/lib/gmail/oauth";
 import { suppressionCandidates } from "@/lib/suppression/match";
 import { renderTemplate } from "@/lib/template/render";
@@ -89,12 +90,17 @@ export interface TickDeps {
   env?: Env;
   /** Stop starting new mailboxes after this many ms of wall time (default 40 s). */
   deadlineMs?: number;
+  /** Where attachment bytes live (private Storage in production). Absent: attachment sends cannot go. */
+  attachments?: AttachmentStore;
+  /** Do not start an attachment send after this many ms of tick time (default 20 s; plan A5). */
+  attachmentStartMs?: number;
 }
 
 const STALE_SENDING_MINUTES = 10;
 const DEFAULT_DEADLINE_MS = 40_000;
 const RETRY_DELAY_MS = 5 * 60_000;
 const MAX_ATTEMPTS = 3;
+const ATTACHMENT_START_MS = 20_000;
 const RATE_LIMIT_REASONS = new Set(["rateLimitExceeded", "userRateLimitExceeded", "dailyLimitExceeded"]);
 const DOMAIN_CAP_LOCK = "domain_cap";
 /** S2: in live mode a mailbox whose sync is older than this may not send (the breaker would be blind). */
@@ -215,6 +221,14 @@ interface MessageContext extends WindowConfig {
   body_html_tpl: string | null;
 }
 
+type MimeInput = Parameters<typeof buildMime>[0];
+
+interface AttachmentRef {
+  storage_path: string;
+  filename: string;
+  mime: string;
+}
+
 /** Everything the post-commit phase needs; ids only, plus the ready-to-send MIME. */
 interface SendJob {
   messageId: string;
@@ -225,7 +239,10 @@ interface SendJob {
   campaignOwnerId: string;
   mode: "draft" | "send";
   attempt: number;
+  /** MIME without attachments (validated in T1); rebuilt with the files after download. */
   raw: string;
+  mimeInput: MimeInput;
+  attachments: AttachmentRef[];
   sender: Sender;
   /** oauth_connected_at the sender's grant was loaded under; a newer connect must not be overwritten. */
   oauthConnectedAt: Date | null;
@@ -281,7 +298,7 @@ export async function runTick(deps: TickDeps): Promise<TickResult> {
     // leaves the row `sending`, which the sweeper turns into `unknown`. Neither is retried here.
     let stage: "prepare" | "deliver" = "prepare";
     try {
-      const phase1 = await withService((c) => prepare(c, mb.id, deps, cfg, result));
+      const phase1 = await withService((c) => prepare(c, mb.id, deps, cfg, result, started));
       if (phase1.kind === "skip") {
         result.skipped[phase1.reason]++;
         continue;
@@ -330,6 +347,7 @@ async function prepare(
   deps: TickDeps,
   cfg: Config,
   result: TickResult,
+  tickStarted: number,
 ): Promise<Phase1> {
   // Row lock serialises overlapping ticks on this mailbox; a locked row means another tick has it.
   const { rows: mbRows } = await c.query<MailboxRow>(
@@ -459,9 +477,6 @@ async function prepare(
   if (ctx.campaign_status !== "scheduled" && ctx.campaign_status !== "running") {
     return defer("campaign_paused", null);
   }
-  // R23: attachments are Phase 2; never send a campaign without the files it promises.
-  const att = await c.query("select 1 from attachments where campaign_id = $1 limit 1", [ctx.campaign_id]);
-  if (att.rowCount) return fail("attachments_unsupported_phase1");
   // Drafts need gmail.compose. A connection made before it was requested cannot draft: park the
   // mailbox for reconnect and release the message (nothing reached Gmail); send mode is unaffected.
   if (mb.auth_mode === "oauth" && ctx.mode === "draft" && !mb.oauth_scopes?.includes(COMPOSE_SCOPE)) {
@@ -543,21 +558,34 @@ async function prepare(
   // Spintax can assemble markup the stored source does not show ("<{img|img}"): check the output.
   if (html && htmlPolicyViolations(html.output).length) return fail("template_policy");
 
+  // Plan A5: files are fetched after T1, before Gmail. Late in the tick there may be no time left
+  // for that, so the message waits for the next tick instead (nothing claimed for good).
+  const attachments = (
+    await c.query<AttachmentRef>(
+      "select storage_path, filename, mime from attachments where campaign_id = $1 order by created_at, id",
+      [ctx.campaign_id],
+    )
+  ).rows;
+  if (attachments.length && Date.now() - tickStarted >= (deps.attachmentStartMs ?? ATTACHMENT_START_MS)) {
+    return defer("attachment_deadline", null);
+  }
+
   const rfc822 = `<${messageId}@${cfg.allowedDomain}>`;
   const renderedSubject = subject.output.trim();
+  const mimeInput: MimeInput = {
+    from: { name: fromName, email: mb.email },
+    to: ctx.email,
+    subject: renderedSubject,
+    text: text.output,
+    ...(html ? { html: html.output } : {}),
+    unsubscribeUrl: `${cfg.appBaseUrl}/u/${makeUnsubToken(ctx.email, cfg.unsubSecret)}`,
+    unsubscribeMailto: `mailto:${mb.email}?subject=unsubscribe`,
+    postalAddress: cfg.postalAddress,
+    messageId: rfc822,
+  };
   let raw: string;
   try {
-    raw = await buildMime({
-      from: { name: fromName, email: mb.email },
-      to: ctx.email,
-      subject: renderedSubject,
-      text: text.output,
-      ...(html ? { html: html.output } : {}),
-      unsubscribeUrl: `${cfg.appBaseUrl}/u/${makeUnsubToken(ctx.email, cfg.unsubSecret)}`,
-      unsubscribeMailto: `mailto:${mb.email}?subject=unsubscribe`,
-      postalAddress: cfg.postalAddress,
-      messageId: rfc822,
-    });
+    raw = await buildMime(mimeInput);
   } catch (err) {
     if (err instanceof MimeError) return fail(`mime_invalid:${err.message}`);
     throw err;
@@ -589,6 +617,8 @@ async function prepare(
       mode: ctx.mode,
       attempt: claimed.attempt,
       raw,
+      mimeInput,
+      attachments,
       sender,
       oauthConnectedAt,
       authMode: mb.auth_mode,
@@ -647,13 +677,26 @@ async function deliver(
   cfg: Config,
   result: TickResult,
 ): Promise<AbortReason | undefined> {
+  let raw = job.raw;
+  if (job.attachments.length) {
+    try {
+      raw = await withAttachments(job, deps.attachments);
+    } catch (err) {
+      // Nothing reached Gmail: release for a later attempt (codes only, never names or paths).
+      const code = err instanceof AttachmentStoreError ? err.code : err instanceof MimeError ? "mime_invalid" : "error";
+      await withService((c) => releaseAttachmentFailure(c, job, deps.now(), code, result));
+      return undefined;
+    }
+  }
+  const sendOpts = job.attachments.length ? { media: true } : undefined;
+
   let outcome: Outcome;
   try {
     if (job.mode === "draft") {
-      const d = await job.sender.createDraft(job.raw);
+      const d = await job.sender.createDraft(raw, undefined, sendOpts);
       outcome = { kind: "ok", id: d.messageId, threadId: d.threadId, draftId: d.id };
     } else {
-      const s = await job.sender.send(job.raw);
+      const s = await job.sender.send(raw, undefined, sendOpts);
       outcome = { kind: "ok", id: s.id, threadId: s.threadId };
     }
   } catch (err) {
@@ -673,6 +716,51 @@ async function deliver(
     });
     throw err;
   }
+}
+
+/** Downloads every file within one shared timeout and rebuilds the MIME with them. */
+async function withAttachments(job: SendJob, store: AttachmentStore | undefined): Promise<string> {
+  if (!store) throw new AttachmentStoreError("not_configured");
+  const until = Date.now() + DOWNLOAD_TIMEOUT_MS;
+  const files: NonNullable<MimeInput["attachments"]> = [];
+  for (const a of job.attachments) {
+    const left = until - Date.now();
+    if (left <= 0) throw new AttachmentStoreError("timeout");
+    files.push({ filename: a.filename, contentType: a.mime, content: await store.download(a.storage_path, left) });
+  }
+  return buildMime({ ...job.mimeInput, attachments: files });
+}
+
+/**
+ * Plan A5: an attachment could not be fetched before the Gmail call, so nothing was sent. Retried
+ * in 5 minutes with attempt+1; the third failure is final (`attachment_unavailable`).
+ */
+async function releaseAttachmentFailure(
+  c: PoolClient,
+  job: SendJob,
+  now: Date,
+  code: string,
+  result: TickResult,
+): Promise<void> {
+  const id = job.messageId;
+  const attempt = job.attempt + 1;
+  if (attempt >= MAX_ATTEMPTS) {
+    await c.query(
+      "update messages set status = 'failed', attempt = $2, error = 'attachment_unavailable' where id = $1 and status = 'sending'",
+      [id, attempt],
+    );
+    await auditWith(c, "message.failed", "message", id, { error: "attachment_unavailable", code, attempt });
+    result.failed++;
+    return;
+  }
+  const retryAt = new Date(now.getTime() + RETRY_DELAY_MS);
+  await c.query(
+    `update messages set status = 'queued', claimed_at = null, attempt = $2, due_at = $3
+      where id = $1 and status = 'sending'`,
+    [id, attempt, retryAt],
+  );
+  await auditWith(c, "message.retry", "message", id, { reason: "attachment_unavailable", code, attempt, due_at: retryAt });
+  result.requeued++;
 }
 
 /** T2. Status updates are guarded by `status in ('sending','unknown')` so a late result still wins over the sweeper. */

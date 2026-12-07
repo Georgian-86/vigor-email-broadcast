@@ -1,6 +1,7 @@
 import { withService } from "@/lib/db/server";
 import { cronAuthorised as authorised, cronJson as json } from "@/lib/engine/cron-auth";
 import { runTick } from "@/lib/engine/tick";
+import { supabaseStore } from "@/lib/attachments/store";
 import { senderFromEnv } from "@/lib/gmail/client";
 import { loadAuths } from "@/lib/gmail/oauth-store";
 
@@ -27,6 +28,7 @@ export async function POST(req: Request): Promise<Response> {
       authFor: (email) => auths.get(email),
       now: () => new Date(),
       rng: Math.random,
+      attachments: supabaseStore(),
     });
     return json(result, 200);
   } catch (err) {

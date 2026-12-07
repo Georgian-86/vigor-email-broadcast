@@ -93,6 +93,28 @@ describe("gmailSenderFor", () => {
     expect(out).toEqual({ id: "m1", threadId: "t1" });
   });
 
+  it("media: true uploads the message as message/rfc822 (large attachments), retry disabled", async () => {
+    send.mockResolvedValue({ data: { id: "m1", threadId: "t1" } });
+    const raw = Buffer.from("From: a@vigor.com\r\n\r\nhi").toString("base64url");
+    await gmailSenderFor("a@vigor.com", allowed).send(raw, undefined, { media: true });
+    const [params, opts] = send.mock.calls[0];
+    expect(opts).toEqual(NO_RETRY);
+    expect(params.requestBody).toEqual({});
+    expect(params.media.mimeType).toBe("message/rfc822");
+    const chunks: Buffer[] = [];
+    for await (const ch of params.media.body) chunks.push(Buffer.from(ch));
+    expect(Buffer.concat(chunks).toString()).toBe("From: a@vigor.com\r\n\r\nhi");
+  });
+
+  it("createDraft with media: true uploads message/rfc822 under requestBody.message", async () => {
+    draftsCreate.mockResolvedValue({ data: { id: "d1", message: { id: "m9", threadId: "t9" } } });
+    await gmailSenderFor("a@vigor.com", allowed).createDraft(Buffer.from("x").toString("base64url"), "thr", { media: true });
+    const [params, opts] = draftsCreate.mock.calls[0];
+    expect(opts).toEqual(NO_RETRY);
+    expect(params.requestBody).toEqual({ message: { threadId: "thr" } });
+    expect(params.media.mimeType).toBe("message/rfc822");
+  });
+
   it("omits threadId when undefined", async () => {
     send.mockResolvedValue({ data: { id: "m1", threadId: "t1" } });
     await gmailSenderFor("a@vigor.com", allowed).send("RAW");

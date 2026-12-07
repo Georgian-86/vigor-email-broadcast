@@ -1,3 +1,4 @@
+import { Readable } from "node:stream";
 import { google } from "googleapis";
 import { COMPOSE_SCOPE, refreshAccessToken } from "./oauth";
 import { TokenDecryptError, decryptToken, tokenAad } from "./token-crypto";
@@ -5,11 +6,17 @@ import { TokenDecryptError, decryptToken, tokenAad } from "./token-crypto";
 export interface Sender {
   /** True when nothing reaches Gmail (dry-run). The engine skips dedupe side effects then (R24). */
   readonly dryRun: boolean;
-  send(raw: string, threadId?: string): Promise<{ id: string; threadId: string }>;
+  /** `media`: upload the MIME as message/rfc822 (needed past ~5 MB, i.e. with attachments). */
+  send(raw: string, threadId?: string, opts?: SendOptions): Promise<{ id: string; threadId: string }>;
   createDraft(
     raw: string,
     threadId?: string,
+    opts?: SendOptions,
   ): Promise<{ id: string; messageId: string; threadId: string }>;
+}
+
+export interface SendOptions {
+  media?: boolean;
 }
 
 export class NotAllowedMailbox extends Error {
@@ -145,6 +152,26 @@ function wrap(err: unknown): GmailSendError | GmailAuthError {
 // At-most-once: no gaxios retry, even if a global google.options({ retryConfig }) is set.
 const NO_RETRY = { retry: false, retryConfig: { retry: 0, noResponseRetries: 0 } } as const;
 
+/**
+ * Request params for messages.send. The plain form carries the MIME in the JSON body, which Gmail
+ * caps at a few MB; the media form streams it to the upload endpoint (up to 35 MB). The stream is
+ * single-use, which suits NO_RETRY.
+ */
+function sendParams(raw: string, threadId: string | undefined, opts: SendOptions | undefined) {
+  const thread = threadId !== undefined ? { threadId } : {};
+  if (!opts?.media) return { userId: "me", requestBody: { raw, ...thread } };
+  return {
+    userId: "me",
+    requestBody: { ...thread },
+    media: { mimeType: "message/rfc822", body: Readable.from([Buffer.from(raw, "base64url")]) },
+  };
+}
+
+function draftParams(raw: string, threadId: string | undefined, opts: SendOptions | undefined) {
+  const p = sendParams(raw, threadId, opts);
+  return { ...p, requestBody: { message: p.requestBody } };
+}
+
 export function decodeKey(b64: string | undefined): { client_email: string; private_key: string } {
   if (!b64) throw new GmailConfigError("GOOGLE_SA_KEY_B64 is not set");
   let key: unknown;
@@ -195,28 +222,19 @@ export function gmailSenderFor(
 
   return {
     dryRun: false,
-    async send(raw, threadId) {
+    async send(raw, threadId, opts) {
       const api = client(); // config errors surface unwrapped (GmailConfigError)
       try {
-        const res = await api.users.messages.send(
-          { userId: "me", requestBody: { raw, ...(threadId !== undefined ? { threadId } : {}) } },
-          NO_RETRY,
-        );
+        const res = await api.users.messages.send(sendParams(raw, threadId, opts), NO_RETRY);
         return { id: res.data.id as string, threadId: res.data.threadId as string };
       } catch (err) {
         throw wrap(err);
       }
     },
-    async createDraft(raw, threadId) {
+    async createDraft(raw, threadId, opts) {
       const api = client();
       try {
-        const res = await api.users.drafts.create(
-          {
-            userId: "me",
-            requestBody: { message: { raw, ...(threadId !== undefined ? { threadId } : {}) } },
-          },
-          NO_RETRY,
-        );
+        const res = await api.users.drafts.create(draftParams(raw, threadId, opts), NO_RETRY);
         return {
           id: res.data.id as string,
           messageId: res.data.message?.id as string,
@@ -270,31 +288,22 @@ export function oauthSenderFor(
 
   return {
     dryRun: false,
-    async send(raw, threadId) {
+    async send(raw, threadId, opts) {
       const api = await gmailFor();
       try {
-        const res = await api.users.messages.send(
-          { userId: "me", requestBody: { raw, ...(threadId !== undefined ? { threadId } : {}) } },
-          NO_RETRY,
-        );
+        const res = await api.users.messages.send(sendParams(raw, threadId, opts), NO_RETRY);
         return { id: res.data.id as string, threadId: res.data.threadId as string };
       } catch (err) {
         // Past the refresh, an error can never be reclassified as a (non-ambiguous) auth error.
         throw sendErrorOf(err);
       }
     },
-    async createDraft(raw, threadId) {
+    async createDraft(raw, threadId, opts) {
       // Connected before gmail.compose was requested: park for reconnect before any decrypt or fetch.
       if (auth.scopes && !auth.scopes.includes(COMPOSE_SCOPE)) throw new GmailAuthError("insufficient_scope", true);
       const api = await gmailFor(COMPOSE_SCOPE);
       try {
-        const res = await api.users.drafts.create(
-          {
-            userId: "me",
-            requestBody: { message: { raw, ...(threadId !== undefined ? { threadId } : {}) } },
-          },
-          NO_RETRY,
-        );
+        const res = await api.users.drafts.create(draftParams(raw, threadId, opts), NO_RETRY);
         return {
           id: res.data.id as string,
           messageId: res.data.message?.id as string,
@@ -315,12 +324,12 @@ export function dryRunSender(log: (e: object) => void): Sender {
   const bytes = (raw: string) => Buffer.from(raw, "base64url").length;
   return {
     dryRun: true,
-    async send(raw, threadId) {
-      log({ kind: "send", bytes: bytes(raw), threadId });
+    async send(raw, threadId, opts) {
+      log({ kind: "send", bytes: bytes(raw), threadId, ...(opts?.media ? { media: true } : {}) });
       return { id: next(), threadId: threadId ?? next() };
     },
-    async createDraft(raw, threadId) {
-      log({ kind: "draft", bytes: bytes(raw), threadId });
+    async createDraft(raw, threadId, opts) {
+      log({ kind: "draft", bytes: bytes(raw), threadId, ...(opts?.media ? { media: true } : {}) });
       return { id: next(), messageId: next(), threadId: threadId ?? next() };
     },
   };
