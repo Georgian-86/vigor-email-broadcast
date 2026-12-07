@@ -63,6 +63,12 @@ export interface Mailbox {
   /** OAuth error code only (never a token or message body). */
   oauth_error: string | null;
   oauth_connected_at: Date | null;
+  last_synced_at: Date | null;
+  /** Sync error code only (0009). */
+  sync_error: string | null;
+  sync_lease_until: Date | null;
+  /** Breaker counts only sends after this (set by an admin unpause). */
+  breaker_reset_at: Date | null;
 }
 
 export interface Contact {
@@ -159,6 +165,7 @@ export interface Message {
   error: string | null;
   claimed_at: Date | null;
   attempt: number;
+  bounced_at: Date | null;
 }
 
 export interface AppEvent {
