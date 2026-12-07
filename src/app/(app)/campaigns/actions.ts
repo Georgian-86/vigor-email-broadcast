@@ -20,6 +20,14 @@ import {
   type UnresolvedRow,
 } from "@/lib/campaign/schedule";
 import type { CampaignMode } from "@/lib/db/types";
+import {
+  AttachmentError,
+  confirmAttachment,
+  removeAttachment,
+  requestAttachmentUpload,
+  type AttachmentRow,
+} from "@/lib/attachments/attachments";
+import { supabaseStore } from "@/lib/attachments/store";
 
 type Failure = { ok: false; error: string };
 type Done<T = object> = ({ ok: true } & T) | Failure;
@@ -31,7 +39,7 @@ async function run<T extends object>(label: string, fn: () => Promise<T>): Promi
   try {
     return { ok: true, ...(await fn()) };
   } catch (e) {
-    if (e instanceof CampaignError) return { ok: false, error: e.message };
+    if (e instanceof CampaignError || e instanceof AttachmentError) return { ok: false, error: e.message };
     const code = (e as { code?: string })?.code;
     if (code === "42501") {
       return { ok: false, error: "You can only use your own mailbox and your own campaigns." };
@@ -129,5 +137,36 @@ export async function cancelAction(id: string): Promise<Done<{ cancelled: number
     const res = await cancelCampaign(id, user.id);
     refresh(id);
     return res;
+  });
+}
+
+/** Step 1 of an attachment: a one-time signed upload URL. The browser uploads the bytes itself. */
+export async function requestAttachmentUploadAction(
+  campaignId: string,
+  file: { filename: string; mime: string; size: number },
+): Promise<Done<{ path: string; token: string }>> {
+  const user = await requireUser();
+  return run("request attachment upload", async () => {
+    const { path, token } = await requestAttachmentUpload(user.id, campaignId, file, supabaseStore());
+    return { path, token };
+  });
+}
+
+/** Step 2: the server re-reads the upload and checks its size and content before recording it. */
+export async function confirmAttachmentAction(
+  campaignId: string,
+  file: { path: string; filename: string; mime: string },
+): Promise<Done<{ attachment: AttachmentRow }>> {
+  const user = await requireUser();
+  return run("confirm attachment", async () => ({
+    attachment: await confirmAttachment(user.id, campaignId, file, supabaseStore()),
+  }));
+}
+
+export async function removeAttachmentAction(campaignId: string, attachmentId: string): Promise<Done> {
+  const user = await requireUser();
+  return run("remove attachment", async () => {
+    await removeAttachment(user.id, campaignId, attachmentId, supabaseStore());
+    return {};
   });
 }

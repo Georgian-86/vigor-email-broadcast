@@ -47,7 +47,7 @@ const TOO_BIG = "File expands to more than 50 MB";
  *    against a running byte budget, stopping as soon as the budget is exceeded.
  * exceljs reads the same bytes with the same library afterwards, so it inflates no more than this.
  */
-async function assertSafeZip(buf: Buffer): Promise<void> {
+export async function assertSafeZip(buf: Buffer): Promise<void> {
   let zip: JSZip;
   try {
     zip = await JSZip.loadAsync(buf);
