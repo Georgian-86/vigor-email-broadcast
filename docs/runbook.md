@@ -357,11 +357,21 @@ A message becomes `unknown` when the engine cannot be sure whether Gmail accepte
 
 Many `unknown` rows at once usually means Gmail or the network had an outage during a tick; check `events` and Vercel logs.
 
-### Unsubscribes sent to the mailto: address (manual in Phase 1)
-Every email carries both an https one-click link (handled automatically) and a `mailto:` unsubscribe address. Mail clients may use the mailto. Those requests arrive **in the rep's own inbox** (subject "unsubscribe"). Phase 1 does not read inboxes, so reps must act on them by hand, at least daily:
-- Admin -> Suppressions -> **Add suppression** -> Email, the address, reason **Manual** (the dialog has no Unsubscribe reason; if it offers a notes field, write "mailto unsubscribe"). Any rep can ask the admin to do this.
-- Queued messages to that address are then cancelled at the moment the engine would send them (suppression is re-checked right before each send).
-- Replies are also not detected in Phase 1. Reps must not manually contact people who asked not to be contacted; add them to Suppressions too (reason Manual or Existing client).
+### Replies, bounces and mailto unsubscribes (automatic since Phase 2)
+The sync job (`engine-sync`, every 10 minutes, production only) reads each mailbox's inbox:
+- **Replies** in a thread the app started mark the contact *replied* and cancel its queued emails. Auto-replies (out of office) do not. A reply that asks to "unsubscribe", "remove me" or "stop emailing" also suppresses the address; "not interested" is only flagged (event `reply.flagged`).
+- **Bounces** (5.x.x) suppress the address (reason Bounce), mark the contact *bounced* and feed the circuit breaker. Soft bounces (4.x.x) are only logged.
+- **mailto unsubscribes** (subject "unsubscribe" from someone this mailbox emailed) suppress the address.
+
+Admin -> Mailboxes shows each mailbox's last sync and any sync error code. Codes: `list_truncated` (more than 2 000 messages in the window: the cursor waits; usually clears as runs catch up, or ask the rep to archive bulk mail), `gmail_401`/`gmail_403` (access lost: OAuth mailboxes show Needs reconnect), a number such as `503` (Gmail error; retried next run).
+
+**Sync must be fresh for sending.** In production a mailbox whose last successful sync is older than 60 minutes does not send (skip reason `sync_stale`), because bounces would go unseen. If every mailbox stops, check `net._http_response` for the `engine-sync` calls and Vercel logs for `sync.mailbox_error`.
+
+### Circuit breaker tripped
+A mailbox is paused automatically after 3 bounces in its last 50 sends, or more than 3 % bounces over 7 days (at least 30 sends). Admin -> Mailboxes shows "Paused: circuit breaker". Before resuming, find out why (`select c.email, m.bounced_at from messages m join campaign_contacts cc on cc.id = m.campaign_contact_id join contacts c on c.id = cc.contact_id where m.mailbox_id = '<id>' and m.bounced_at is not null order by m.bounced_at desc;`): usually a stale or bought list. Clean the list, then **Resume** with a written reason. Resuming from a breaker pause restarts the bounce window, so earlier bounces no longer count.
+
+### Attachment sends
+Files are fetched from Storage right before the Gmail call. If that fails the email is not sent and is retried in 5 minutes; after three failures it is `failed` with error `attachment_unavailable`. Check that `SUPABASE_SERVICE_ROLE_KEY` is set in Production and the `attachments` bucket exists. Files a rep uploaded but never confirmed (closed the tab mid-upload) stay in the bucket without a row; list them with `select name from storage.objects o where bucket_id = 'attachments' and not exists (select 1 from attachments a where a.storage_path = o.name) and o.created_at < now() - interval '1 day';` and delete them in Storage.
 
 ### Drafts of people who later unsubscribe
 For campaigns in **draft** mode, the engine puts the email in the rep's Gmail **Drafts**. If that contact later unsubscribes (or is suppressed), the already-created draft stays in the drafts folder. The rep must delete it by hand (Gmail: search `in:drafts to:address`) and not send it.
@@ -399,13 +409,13 @@ Also rotate `CRON_SECRET` the same way if it ever leaks: change Vercel `CRON_SEC
 
 ## 11. Connect my Gmail (per-user OAuth, interim until domain-wide delegation)
 
-Use this while the Workspace admin has not granted domain-wide delegation (Step 1). Each rep connects their own mailbox with one click. The app asks Google for two Gmail permissions: `gmail.send` (send) and `gmail.compose` (create drafts), so campaigns can use **Send automatically** or **Create Gmail drafts**. It cannot read the inbox, so replies are not synced yet. Everything else, caps, warm-up, gaps, unsubscribe headers, is unchanged.
+Use this while the Workspace admin has not granted domain-wide delegation (Step 1). Each rep connects their own mailbox with one click. The app asks Google for three Gmail permissions: `gmail.send` (send), `gmail.compose` (create drafts) and `gmail.readonly` (read the inbox for reply and bounce sync). Everything else, caps, warm-up, gaps, unsubscribe headers, is unchanged.
 
-**Mailboxes connected before drafts were supported** have only `gmail.send`. They keep sending, but the first draft-mode message for such a mailbox sets it to **Needs reconnect** (error `insufficient_scope`) and waits in the queue; the owner clicks **Reconnect Gmail** once and ticks both permissions.
+**Mailboxes connected before Phase 2** lack `gmail.readonly`. In production they stop sending at the next tick and show **Needs reconnect** (error `read_scope_missing`); queued emails wait. The owner clicks **Reconnect Gmail** once and ticks all three permissions. (Mailboxes connected before drafts were supported also lack `gmail.compose`; the same reconnect fixes both.)
 
 **Per person, once**
 1. An admin: Admin -> Mailboxes -> Add mailbox. Address, owner, status **Warming up**, Auth **Connect Gmail (owner)**.
-2. The owner: Overview -> **My Gmail** -> **Connect Gmail**. On Google's screen sign in with the same work account and tick both "Send email on your behalf" and "Manage drafts and send emails". Overview then says "Gmail connected". If either box is left unticked, nothing is stored and Overview asks to connect again.
+2. The owner: Overview -> **My Gmail** -> **Connect Gmail**. On Google's screen sign in with the same work account and tick all three: "Send email on your behalf", "Manage drafts and send emails" and "View your email messages and settings". Overview then says "Gmail connected". If any box is left unticked, nothing is stored and Overview asks to connect again.
 3. Admin -> Mailboxes -> **Test connection**.
 
 Connecting never creates a mailbox; the address must already be added by an admin, and the Google account must match it exactly.
@@ -442,6 +452,18 @@ Order matters: the code reads the `0008` columns, so the database migration must
 12. Afterwards set `SENDING_ENABLED=false` and redeploy until the next deliberate test: the cron runs every minute. The test contacts are now in the 90-day cooldown, which is expected.
 
 Never paste tokens, keys or client secrets into chat, tickets or shell history. Messages and logs for this feature carry error codes only.
+
+**Go-live for Phase 2 (reply and bounce sync, circuit breaker, attachments)**
+
+Order matters: apply the migrations before the code is deployed (previews share the database too).
+
+1. Supabase: apply `0009_sync.sql`, `0010_sync_cron.sql`, `0011_attachments.sql` in order. Verify: `select jobname, schedule, active from cron.job;` lists `engine-sync` (`3-59/10 * * * *`); `select id, public, file_size_limit from storage.buckets where id = 'attachments';` returns one private row with 10485760. 0009 revokes default Data API grants on future objects: any later migration must grant what it needs explicitly.
+2. Google Cloud -> OAuth consent screen: add `gmail.readonly` to the scopes (Restricted scope; fine while Internal). Domain-wide delegation, if used, already lists `gmail.readonly`.
+3. Vercel Production env: `SUPABASE_SERVICE_ROLE_KEY` (Sensitive; Storage signing and reads). Not in Preview.
+4. Deploy. Check `POST /api/engine/sync` without auth returns 401. With the bearer it returns `200` and a result; outside production it answers `{"skipped":"not_production"}`. Sync runs even while `SENDING_ENABLED=false`.
+5. Tell every rep on Connect Gmail to click **Reconnect Gmail** and tick all three permissions **before** `SENDING_ENABLED=true`, or their mailbox will be parked (`read_scope_missing`).
+6. Wait for one sync (10 minutes): Admin -> Mailboxes shows "Last synced" for each mailbox. Only then turn sending on; a mailbox never synced does not send (`sync_stale`).
+7. Test: reply to a test email from your own address and check the contact becomes *replied* within 10 minutes; send to a nonexistent address at a real domain and check it becomes *bounced* and appears in Suppressions. Attach a small PDF to a test campaign, acknowledge the warning, schedule, and check the received email has the file plus the unsubscribe headers, plain text and postal address.
 
 ---
 
