@@ -1312,3 +1312,70 @@ describe("per-user OAuth mailboxes", () => {
     expect((await msg(s.messageId)).status).toBe("queued");
   });
 });
+
+describe("Phase 2 Task 0: OAuth 4xx rejection is mailbox-scoped", () => {
+  const SCOPES = [
+    "openid",
+    "email",
+    "https://www.googleapis.com/auth/gmail.send",
+    "https://www.googleapis.com/auth/gmail.compose",
+  ];
+  const makeOauth = async (id: string) => {
+    await pool.query(
+      "update mailboxes set auth_mode = 'oauth', oauth_status = 'connected', oauth_connected_at = now() where id = $1",
+      [id],
+    );
+    await pool.query(
+      `insert into private.mailbox_oauth_tokens (mailbox_id, google_sub, refresh_token_enc, scopes, connected_by)
+       values ($1, 'sub-1', 'v1.x.y.z', $3, $2)`,
+      [id, ownerId, SCOPES],
+    );
+  };
+
+  for (const [status, reason] of [
+    [403, "forbidden"],
+    [401, "authError"],
+  ] as const) {
+    it(`oauth ${status} ${reason}: message failed, mailbox parked, the next mailbox still sends`, async () => {
+      const mb2 = await createMailbox(ownerId, { email: "rita2@vigor.test" });
+      await makeOauth(mailboxId);
+      await pool.query("update mailboxes set next_send_at = now() - interval '1 hour' where id = $1", [mailboxId]);
+      await pool.query("update mailboxes set next_send_at = now() - interval '1 minute' where id = $1", [mb2]);
+      const a = await seed();
+      const b = await seed({ mailbox: mb2 });
+      const f = fakeSender();
+      const senderFor = (email: string): Sender =>
+        email === mailboxEmail
+          ? {
+              dryRun: false,
+              send: async () => {
+                throw new GmailSendError("x", status, reason, undefined);
+              },
+              createDraft: async () => {
+                throw new Error("unused");
+              },
+            }
+          : f.senderFor(email);
+      const r = await runTick(deps(senderFor));
+      expect(r.aborted).toBeUndefined();
+      expect(await msg(a.messageId)).toMatchObject({ status: "failed", error: `gmail_${status}:${reason}` });
+      expect((await msg(b.messageId)).status).toBe("sent");
+      const [mb] = await q<{ oauth_status: string; oauth_error: string }>(
+        "select oauth_status, oauth_error from mailboxes where id = $1",
+        [mailboxId],
+      );
+      expect(mb).toEqual({ oauth_status: "needs_reconnect", oauth_error: `gmail_${status}` });
+      expect((await events("mailbox.needs_reconnect"))[0].payload).toEqual({ oauth_error: `gmail_${status}` });
+    });
+  }
+
+  it("oauth 403 rateLimitExceeded is still a requeue, not a park", async () => {
+    await makeOauth(mailboxId);
+    const s = await seed();
+    const f = fakeSender();
+    f.state.fail = () => new GmailSendError("rate", 403, "rateLimitExceeded", undefined);
+    await runTick(deps(f.senderFor));
+    expect((await msg(s.messageId)).status).toBe("queued");
+    expect((await q<{ oauth_status: string }>("select oauth_status from mailboxes where id = $1", [mailboxId]))[0].oauth_status).toBe("connected");
+  });
+});

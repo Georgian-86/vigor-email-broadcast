@@ -1,5 +1,6 @@
 import MailComposer from "nodemailer/lib/mail-composer";
 import addressparser from "nodemailer/lib/addressparser";
+import { MAX_ATTACHMENTS, filenameProblem, isAttachmentMime } from "@/lib/attachments/limits";
 
 export type OutgoingMail = {
   from: { name: string; email: string };
@@ -90,6 +91,15 @@ export async function buildMime(m: OutgoingMail): Promise<string> {
   assertHttps(m.unsubscribeUrl);
   if (!/^mailto:[^\s<>,]+$/i.test(m.unsubscribeMailto)) {
     throw new MimeError("unsubscribeMailto must be a mailto: URI");
+  }
+
+  if (m.attachments) {
+    if (m.attachments.length > MAX_ATTACHMENTS) throw new MimeError("too many attachments");
+    for (const a of m.attachments) {
+      const problem = filenameProblem(a.filename);
+      if (problem) throw new MimeError(`attachment ${problem}`);
+      if (!isAttachmentMime(a.contentType)) throw new MimeError("attachment content type not allowed");
+    }
   }
 
   const recipient = singleRecipient(m.to);

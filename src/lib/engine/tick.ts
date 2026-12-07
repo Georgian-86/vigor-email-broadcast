@@ -208,6 +208,7 @@ interface SendJob {
   sender: Sender;
   /** oauth_connected_at the sender's grant was loaded under; a newer connect must not be overwritten. */
   oauthConnectedAt: Date | null;
+  authMode: "dwd" | "oauth";
 }
 
 type Phase1 =
@@ -558,6 +559,7 @@ async function prepare(
       raw,
       sender,
       oauthConnectedAt,
+      authMode: mb.auth_mode,
     },
   };
 }
@@ -730,7 +732,14 @@ async function record(
       await c.query(`update messages set status = 'failed', error = $2 where id = $1 and ${guard}`, [id, error]);
       await auditWith(c, "message.failed", "message", id, { error });
       result.failed++;
-      return outcome.abort ? "auth" : undefined;
+      if (!outcome.abort) return undefined;
+      // An OAuth mailbox's 401/403 is that one user's grant or account: park it, keep the tick going.
+      // Under domain-wide delegation it is app-wide (the delegation itself), so the tick aborts.
+      if (job.authMode === "oauth") {
+        await parkForReconnect(c, job.mailboxId, `gmail_${outcome.status}`, job.oauthConnectedAt);
+        return undefined;
+      }
+      return "auth";
     }
 
     case "config": {

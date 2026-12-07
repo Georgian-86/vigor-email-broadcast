@@ -161,3 +161,26 @@ describe("buildMime validation", () => {
     await expect(buildMime({ ...base, ...patch })).rejects.toBeInstanceOf(MimeError);
   });
 });
+
+describe("buildMime attachments (Phase 2 P1)", () => {
+  const pdf = { filename: "deck.pdf", contentType: "application/pdf", content: Buffer.from("%PDF-1.4\n") };
+
+  it("attaches an allowed file with its filename", async () => {
+    const mime = Buffer.from(await buildMime({ ...base, attachments: [pdf] }), "base64url").toString("utf8");
+    expect(mime).toMatch(/Content-Type: application\/pdf; name=deck\.pdf/);
+    expect(mime).toMatch(/Content-Disposition: attachment; filename=deck\.pdf/);
+  });
+
+  it.each([
+    ["a CR/LF in the filename", { ...pdf, filename: "deck\r\nBcc: x@y.z.pdf" }],
+    ["an empty filename", { ...pdf, filename: "  " }],
+    ["a filename over 100 characters", { ...pdf, filename: `${"a".repeat(97)}.pdf` }],
+    ["a content type outside the allowlist", { ...pdf, contentType: "text/html" }],
+  ])("rejects %s", async (_label, a) => {
+    await expect(buildMime({ ...base, attachments: [a] })).rejects.toThrow(MimeError);
+  });
+
+  it("rejects more than 3 attachments", async () => {
+    await expect(buildMime({ ...base, attachments: [pdf, pdf, pdf, pdf] })).rejects.toThrow(MimeError);
+  });
+});
