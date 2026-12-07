@@ -16,6 +16,7 @@ import {
   type CampaignView,
 } from "@/lib/campaign/queries";
 import { senderFor } from "@/lib/template/queries";
+import { listAttachments } from "@/lib/attachments/attachments";
 import { ContactsStep } from "./contacts-step";
 import { ModeStep } from "./mode-step";
 import { ReviewStep } from "./review-step";
@@ -88,10 +89,11 @@ export default async function NewCampaignPage({
     const contacts = await listEligibleContacts(user.id, camp.id);
     body = <ContactsStep campaignId={camp.id} contacts={contacts} limited={contacts.length >= ELIGIBLE_LIMIT} />;
   } else if (current === "template") {
-    const [templates, contacts, sender] = await Promise.all([
+    const [templates, contacts, sender, attachments] = await Promise.all([
       myTemplateOptions(user.id),
       campaignPreviewContacts(user.id, camp.id, 3),
       senderFor(user.id),
+      listAttachments(user.id, camp.id),
     ]);
     body = (
       <TemplateStep
@@ -101,6 +103,7 @@ export default async function NewCampaignPage({
         contacts={contacts}
         sender={{ name: sender.name, email: camp.mailbox.email || sender.email }}
         postalAddress={postalAddress}
+        attachments={attachments}
       />
     );
   } else if (current === "mode") {
@@ -123,9 +126,15 @@ export default async function NewCampaignPage({
       />
     );
   } else {
-    const check = await reviewCheck(user.id, camp.id);
+    const [check, attachments] = await Promise.all([reviewCheck(user.id, camp.id), listAttachments(user.id, camp.id)]);
     body = (
-      <ReviewStep camp={camp} check={check} sendingEnabled={liveSendingEnabled()} now={new Date()} />
+      <ReviewStep
+        camp={camp}
+        check={check}
+        attachments={attachments}
+        sendingEnabled={liveSendingEnabled()}
+        now={new Date()}
+      />
     );
   }
 

@@ -4,6 +4,7 @@ import { Stat, StatGroup } from "@/components/ui/stat";
 import { estimateSchedule } from "@/lib/campaign/eta";
 import { MODE_LABEL, dayList, formatLocalDay, formatWhen, tzLabel } from "@/lib/campaign/format";
 import type { CampaignView, ReviewCheck } from "@/lib/campaign/queries";
+import type { AttachmentRow } from "@/lib/attachments/attachments";
 import { gapBounds } from "@/lib/engine/pacing";
 import { ScheduleButton } from "./schedule-button";
 import { Unresolved } from "./unresolved";
@@ -40,11 +41,13 @@ function Row({ label, children, href }: { label: string; children: React.ReactNo
 export function ReviewStep({
   camp,
   check,
+  attachments,
   sendingEnabled,
   now,
 }: {
   camp: CampaignView;
   check: ReviewCheck;
+  attachments: AttachmentRow[];
   sendingEnabled: boolean;
   now: Date;
 }) {
@@ -102,6 +105,9 @@ export function ReviewStep({
         <Row label="Template" href={stepHref(id, "template")}>
           {camp.template?.name ?? <span className="text-danger">None chosen</span>}
         </Row>
+        <Row label="Attachments" href={stepHref(id, "template")}>
+          {attachments.length ? attachments.map((a) => a.filename).join(", ") : <span className="text-muted">None</span>}
+        </Row>
         <Row label="Mode" href={stepHref(id, "mode")}>
           {MODE_LABEL[camp.mode]}
         </Row>
@@ -154,6 +160,7 @@ export function ReviewStep({
         campaignId={id}
         label={`Schedule ${plural(camp.contacts)}`}
         disabled={!check.ok}
+        attachments={attachments.length}
         back={{ href: stepHref(id, "schedule"), label: "Schedule" }}
       />
     </section>

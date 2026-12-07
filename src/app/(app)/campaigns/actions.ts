@@ -98,10 +98,10 @@ export type ScheduleResult =
   | Failure
   | { ok: false; error: string; unresolved: { rows: UnresolvedRow[]; total: number } };
 
-export async function scheduleAction(id: string): Promise<ScheduleResult> {
+export async function scheduleAction(id: string, opts: { attachmentsAcknowledged?: boolean } = {}): Promise<ScheduleResult> {
   const user = await requireUser();
   try {
-    const res = await scheduleCampaign(id, user.id);
+    const res = await scheduleCampaign(id, user.id, new Date(), { attachmentsAcknowledged: opts?.attachmentsAcknowledged === true });
     refresh(id);
     return { ok: true, queued: res.queued };
   } catch (e) {

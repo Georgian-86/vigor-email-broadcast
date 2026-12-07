@@ -15,7 +15,9 @@ import { Select } from "@/components/ui/select";
 import type { TemplateOption } from "@/lib/campaign/queries";
 import { lintTemplate } from "@/lib/template/lint";
 import { validateTemplate } from "@/lib/template/validate";
+import type { AttachmentRow } from "@/lib/attachments/attachments";
 import { saveTemplateStepAction } from "../actions";
+import { AttachmentsPanel } from "./attachments-panel";
 import { WizardFooter, stepHref } from "./wizard-footer";
 
 export function TemplateStep({
@@ -25,8 +27,10 @@ export function TemplateStep({
   contacts,
   sender,
   postalAddress,
+  attachments,
 }: {
   campaignId: string;
+  attachments: AttachmentRow[];
   templates: TemplateOption[];
   selectedId: string | null;
   contacts: PreviewContact[];
@@ -91,7 +95,7 @@ export function TemplateStep({
       )}
       <div className="grid gap-8 xl:grid-cols-2">
         <div className="flex min-w-0 flex-col gap-6">
-          <Field label="Template" hint="Phase 1 campaigns send one email per contact.">
+          <Field label="Template" hint="Campaigns send one email per contact.">
             <Select
               value={templateId}
               onValueChange={setTemplateId}
@@ -112,6 +116,7 @@ export function TemplateStep({
               </div>
             </div>
           )}
+          <AttachmentsPanel campaignId={campaignId} attachments={attachments} />
         </div>
         {tpl && (
           <TemplatePreview

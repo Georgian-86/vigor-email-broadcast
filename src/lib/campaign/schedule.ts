@@ -21,7 +21,7 @@ export type CampaignErrorCode =
   | "invalid_window"
   | "template_invalid"
   | "template_not_owned"
-  | "attachments_unsupported";
+  | "attachments_unacknowledged";
 
 /** Says what happened and what to do (design §5). */
 const COPY: Record<CampaignErrorCode, string> = {
@@ -37,7 +37,8 @@ const COPY: Record<CampaignErrorCode, string> = {
   invalid_window: "The sending window never opens. Check the timezone, the start and end times and the send days.",
   template_invalid: "The template cannot be sent as it is. Open it in Templates and fix the problems shown there.",
   template_not_owned: "A campaign can only use its owner's templates. Pick one of theirs, or duplicate this one into their account.",
-  attachments_unsupported: "Attachments are not supported yet. Remove them, then schedule again.",
+  attachments_unacknowledged:
+    "Cold emails with attachments are more likely to land in spam. Tick the box to confirm you want to send them, or remove the attachments.",
 };
 
 export class CampaignError extends Error {
@@ -138,6 +139,7 @@ export async function scheduleCampaign(
   campaignId: string,
   userId: string,
   now: Date = new Date(),
+  opts: { attachmentsAcknowledged?: boolean } = {},
 ): Promise<{ queued: number }> {
   assertId(campaignId);
   return withUser(userId, async (c) => {
@@ -152,8 +154,10 @@ export async function scheduleCampaign(
     const mb = await c.query<{ owner_id: string }>("select owner_id from mailboxes where id = $1", [camp.mailbox_id]);
     if (mb.rows[0]?.owner_id !== camp.owner_id) throw new CampaignError("mailbox_not_owned");
 
-    const attachments = await c.query("select 1 from attachments where campaign_id = $1 limit 1", [camp.id]);
-    if (attachments.rowCount) throw new CampaignError("attachments_unsupported");
+    // PRD R7 / plan A3: attachments hurt deliverability; the rep confirms the warning explicitly.
+    const att = await c.query<{ n: number }>("select count(*)::int as n from attachments where campaign_id = $1", [camp.id]);
+    const attachments = att.rows[0].n;
+    if (attachments > 0 && opts.attachmentsAcknowledged !== true) throw new CampaignError("attachments_unacknowledged");
 
     // templates RLS: only a template the actor can see counts. `for share` orders this against a
     // concurrent saveTemplate (R28): whichever commits first, the other sees its result.
@@ -207,7 +211,14 @@ export async function scheduleCampaign(
       );
       queued = res.rowCount ?? 0;
     }
-    await auditWith(c, "campaign.scheduled", "campaign", camp.id, { queued, contacts: rows.length }, userId);
+    await auditWith(
+      c,
+      "campaign.scheduled",
+      "campaign",
+      camp.id,
+      { queued, contacts: rows.length, ...(attachments ? { attachments, attachments_acknowledged: true } : {}) },
+      userId,
+    );
     return { queued };
   });
 }

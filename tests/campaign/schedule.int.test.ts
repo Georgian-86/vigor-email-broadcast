@@ -309,7 +309,17 @@ describe("scheduleCampaign", () => {
       "insert into attachments (campaign_id, storage_path, filename, mime, size_bytes) values ($1, 'x', 'deck.pdf', 'application/pdf', 1)",
       [attached.id],
     );
-    await expect(scheduleCampaign(attached.id, rep)).rejects.toMatchObject({ code: "attachments_unsupported" });
+    await expect(scheduleCampaign(attached.id, rep)).rejects.toMatchObject({ code: "attachments_unacknowledged" });
+    await expect(scheduleCampaign(attached.id, rep, new Date(), { attachmentsAcknowledged: false })).rejects.toMatchObject({
+      code: "attachments_unacknowledged",
+    });
+    expect(await status(attached.id)).toBe("draft");
+    expect(await scheduleCampaign(attached.id, rep, new Date(), { attachmentsAcknowledged: true })).toEqual({ queued: 3 });
+    const [ev] = await q<{ payload: Record<string, unknown> }>(
+      "select payload from events where type = 'campaign.scheduled' and entity_id = $1",
+      [attached.id],
+    );
+    expect(ev.payload).toMatchObject({ attachments: 1, attachments_acknowledged: true });
 
     const done = await draft({ status: "cancelled" });
     await expect(scheduleCampaign(done.id, rep)).rejects.toMatchObject({ code: "not_schedulable" });
