@@ -62,3 +62,5 @@ Minor findings that Phase 1 reviewers raised and deliberately deferred. Items fi
 - Sync route test covers zero mailboxes only; add one that runs `readerFor` with the allowlist and a not-allowed mailbox through the route.
 - A mailbox with more than 2 000 inbound messages within 3 hours stays `list_truncated` (and so `sync_stale`, not sending). Narrow pass (c) further (per-thread queries) if this ever happens in practice.
 - Attachment sends outside production use the same Storage path; without `SUPABASE_SERVICE_ROLE_KEY` they fail `attachment_unavailable` after three attempts (dry run too).
+- Two concurrent confirms of the same upload path: if one fails while the other is between download and commit, the cleanup can delete the object the other is about to record (the send then fails `attachment_unavailable`; nothing wrong is sent). Check `referenced` under the campaign lock (re-review minor 2).
+- When even a 3-hour window holds more than 2 000 inbound messages the cursor stays put until the 7-day floor passes it; consider advancing with an audit event instead (re-review minor 1).

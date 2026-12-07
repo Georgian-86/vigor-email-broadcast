@@ -125,6 +125,8 @@ export function textOf(payload: gmail_v1.Schema$MessagePart | undefined): string
 
 /** Per Gmail request: one hung call must not eat the whole sync run (gaxios has no default). */
 export const READ_TIMEOUT_MS = 10_000;
+/** No gaxios retries either: a timed-out read retried twice would cost ~30 s of a 45 s run. */
+const READ_OPTS = { timeout: READ_TIMEOUT_MS, retry: false, retryConfig: { retry: 0, noResponseRetries: 0 } } as const;
 
 function codePoint(n: number): string {
   return Number.isInteger(n) && n > 0 && n <= 0x10ffff && (n < 0xd800 || n > 0xdfff) ? String.fromCodePoint(n) : " ";
@@ -138,7 +140,8 @@ export function makeReader(api: () => Promise<gmail_v1.Gmail>, mailboxScoped: bo
     const oauth = oauthErrorOf(err);
     if (oauth) throw new ReaderAuthError(oauth, mailboxScoped);
     const e = err as { code?: unknown; name?: unknown };
-    if (e?.name === "AbortError" || e?.name === "TimeoutError" || e?.code === "ETIMEDOUT" || e?.code === "ECONNABORTED") {
+    const timeoutish = new Set(["AbortError", "TimeoutError", "ETIMEDOUT", "ECONNABORTED"]);
+    if (timeoutish.has(String(e?.name)) || timeoutish.has(String(e?.code))) {
       throw new ReaderError("timeout");
     }
     const status = statusOf(err);
@@ -158,7 +161,7 @@ export function makeReader(api: () => Promise<gmail_v1.Gmail>, mailboxScoped: bo
           format,
           ...(format === "metadata" ? { metadataHeaders: META_HEADERS } : {}),
         },
-        { timeout: READ_TIMEOUT_MS },
+        READ_OPTS,
       );
       return res.data;
     } catch (err) {
@@ -180,7 +183,7 @@ export function makeReader(api: () => Promise<gmail_v1.Gmail>, mailboxScoped: bo
               maxResults: Math.min(500, max - refs.length),
               ...(pageToken ? { pageToken } : {}),
             },
-            { timeout: READ_TIMEOUT_MS },
+            READ_OPTS,
           );
           for (const m of res.data.messages ?? []) {
             if (m.id && m.threadId) refs.push({ id: m.id, threadId: m.threadId });

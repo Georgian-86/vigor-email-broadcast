@@ -102,15 +102,16 @@ describe("makeReader", () => {
     const f = fakeApi({
       list: async () => ({ data: { messages: [] } }),
       get: async () => {
-        throw Object.assign(new Error("timeout of 10000ms exceeded"), { code: "ECONNABORTED" });
+        // gaxios 8 shape for a request timeout.
+        throw Object.assign(new Error("timeout"), { name: "GaxiosError", code: "TimeoutError" });
       },
     });
     const r = makeReader(f.api, true);
     await r.list("q", 10);
-    expect(f.list.mock.calls[0][1]).toEqual({ timeout: 10_000 });
+    expect(f.list.mock.calls[0][1]).toMatchObject({ timeout: 10_000, retry: false, retryConfig: { noResponseRetries: 0 } });
     const err = await r.full("m").catch((e: unknown) => e);
     expect(err).toEqual(new ReaderError("timeout"));
-    expect(f.get.mock.calls[0][1]).toEqual({ timeout: 10_000 });
+    expect(f.get.mock.calls[0][1]).toMatchObject({ timeout: 10_000, retry: false });
   });
 
   it("5xx is a ReaderError carrying the status only (no message text)", async () => {

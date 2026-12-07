@@ -264,7 +264,8 @@ async function syncMailbox(
     lists = { bounces: b.refs, unsubs: u.refs, inbound: i.refs };
     if (!b.truncated && !u.truncated && !i.truncated) break;
     if (end - from <= MIN_SLICE_MS || Date.now() >= deadlineAt) {
-      out.truncated = true;
+      // Only a window too crowded even at its narrowest is "truncated"; a deadline stop is not.
+      out.truncated = end - from <= MIN_SLICE_MS;
       out.complete = false;
       break; // what was listed is still processed; the cursor stays put
     }

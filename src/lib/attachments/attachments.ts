@@ -100,6 +100,7 @@ export async function requestAttachmentUpload(
   file: { filename: string; mime: string; size: number },
   store: AttachmentStore,
 ): Promise<{ path: string; token: string; signedUrl: string }> {
+  campaignId = String(campaignId ?? "").toLowerCase(); // the row's path check compares lower-case text
   const filename = String(file?.filename ?? "").trim();
   checkDeclared(filename, String(file?.mime ?? ""));
   const size = Number(file?.size);
@@ -135,6 +136,7 @@ export async function confirmAttachment(
   file: { path: string; filename: string; mime: string },
   store: AttachmentStore,
 ): Promise<AttachmentRow> {
+  campaignId = String(campaignId ?? "").toLowerCase(); // the row's path check compares lower-case text
   const path = String(file?.path ?? "");
   const [dir, name, ...rest] = path.split("/");
   if (!UUID.test(String(campaignId)) || dir !== campaignId || !UUID.test(name ?? "") || rest.length) {
@@ -190,6 +192,7 @@ export async function removeAttachment(
   attachmentId: string,
   store: AttachmentStore,
 ): Promise<void> {
+  campaignId = String(campaignId ?? "").toLowerCase(); // the row's path check compares lower-case text
   if (!UUID.test(String(attachmentId))) throw new AttachmentError("not_found");
   const path = await withUser(userId, async (c) => {
     await lockDraft(c, campaignId);
