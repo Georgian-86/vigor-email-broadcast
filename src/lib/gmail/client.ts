@@ -143,7 +143,7 @@ function wrap(err: unknown): GmailSendError | GmailAuthError {
 }
 
 // At-most-once: no gaxios retry, even if a global google.options({ retryConfig }) is set.
-const NO_RETRY = { retry: false, retryConfig: { retry: 0, noResponseRetries: 0 } } as const;
+export const NO_RETRY = { retry: false, retryConfig: { retry: 0, noResponseRetries: 0 } } as const;
 
 function decodeKey(b64: string | undefined): { client_email: string; private_key: string } {
   if (!b64) throw new GmailConfigError("GOOGLE_SA_KEY_B64 is not set");

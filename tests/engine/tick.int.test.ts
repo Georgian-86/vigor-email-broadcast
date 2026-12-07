@@ -208,6 +208,64 @@ describe("runTick: send path", () => {
     expect(mime).not.toMatch(/<img/i);
   });
 
+  describe("Gmail signature", () => {
+    const setSig = (enabled: boolean, text: string | null = "Rita Rep\nHead of Sales", html: string | null = "<div><b>Rita Rep</b><br>Head of Sales</div>") =>
+      pool.query(
+        "update mailboxes set signature_enabled = $2, signature_text = $3, signature_html = $4, signature_synced_at = now() where id = $1",
+        [mailboxId, enabled, text, html],
+      );
+
+    it("enabled: text part gets body, '-- ', signature, then the footer; never template-rendered", async () => {
+      await setSig(true, "Rita {{first_name}} Rep");
+      await seed();
+      const f = fakeSender();
+      await runTick(deps(f.senderFor));
+      const mime = decodeMime(f.calls[0].raw);
+      const body = mime.indexOf("Hi Asha, a quick note about Acme.");
+      const sep = mime.search(/-- \r?\nRita \{\{first_name\}\} Rep/);
+      const footer = mime.indexOf("unsubscribe here");
+      expect(body).toBeGreaterThan(-1);
+      expect(sep).toBeGreaterThan(body);
+      expect(footer).toBeGreaterThan(sep);
+      expect(mime).not.toContain("text/html"); // no HTML part for a plain-text template
+    });
+
+    it("enabled with an HTML template: the HTML part carries the signature html", async () => {
+      await setSig(true);
+      await seed({ html: "<p>Hi {{first_name}}</p>" });
+      const f = fakeSender();
+      await runTick(deps(f.senderFor));
+      const mime = decodeMime(f.calls[0].raw);
+      expect(mime).toContain("<b>Rita Rep</b>");
+      expect(mime.indexOf("<b>Rita Rep</b>")).toBeLessThan(mime.lastIndexOf("unsubscribe here"));
+    });
+
+    it("stored html is cleaned again at send time (no image even if the row was edited)", async () => {
+      await setSig(true, "Rita Rep", '<div>Rita<img src="https://t.test/p.gif"></div>');
+      await seed({ html: "<p>Hi</p>" });
+      const f = fakeSender();
+      await runTick(deps(f.senderFor));
+      expect(decodeMime(f.calls[0].raw)).not.toMatch(/<img|t\.test/i);
+    });
+
+    it("disabled, or enabled with no text: no signature", async () => {
+      await setSig(false);
+      await seed();
+      const f = fakeSender();
+      await runTick(deps(f.senderFor));
+      expect(decodeMime(f.calls[0].raw)).not.toMatch(/Rita Rep\r?\nHead of Sales/);
+      expect(decodeMime(f.calls[0].raw)).not.toMatch(/-- \r?\n/);
+
+      await pool.query("update mailboxes set next_send_at = null where id = $1", [mailboxId]);
+      await setSig(true, "  ");
+      await seed();
+      const g = fakeSender();
+      await runTick(deps(g.senderFor));
+      expect(g.calls).toHaveLength(1);
+      expect(decodeMime(g.calls[0].raw)).not.toMatch(/-- \r?\n/);
+    });
+  });
+
   it("two due messages on one mailbox: only one is sent this tick", async () => {
     await seed();
     await seed();

@@ -10,6 +10,8 @@ import { closeDb, createCampaignWithMessage, createMailbox, createUser, resetDb 
 
 const SEND = "https://www.googleapis.com/auth/gmail.send";
 const COMPOSE = "https://www.googleapis.com/auth/gmail.compose";
+const READONLY = "https://www.googleapis.com/auth/gmail.readonly";
+const ACCESS = "ya29.ACCESS-SECRET-VALUE";
 const DOMAIN = "vigor.test";
 const ENV = {
   ALLOWED_DOMAIN: DOMAIN,
@@ -37,10 +39,12 @@ const cookieFor = (over: Partial<{ state: string; code_verifier: string; uid: st
 interface Over {
   claims?: Partial<{ sub: string; email: string | undefined; emailVerified: boolean; hd: string | undefined }>;
   tokens?: Partial<{ refreshToken: string | undefined; scopes: string[] }>;
+  importSignature?: ConnectDeps["importSignature"];
 }
 function deps(o: Over = {}): ConnectDeps & { exchange: ReturnType<typeof vi.fn> } {
   const exchange = vi.fn(async () => ({
     idToken: IDTOK,
+    accessToken: ACCESS,
     refreshToken: "refreshToken" in (o.tokens ?? {}) ? o.tokens!.refreshToken : REFRESH,
     scopes: o.tokens?.scopes ?? ["openid", "email", SEND, COMPOSE],
   }));
@@ -55,6 +59,7 @@ function deps(o: Over = {}): ConnectDeps & { exchange: ReturnType<typeof vi.fn> 
     }),
     now: () => NOW,
     env: ENV,
+    importSignature: o.importSignature,
   };
 }
 const params = (over: Record<string, string | null | undefined> = {}) => ({
@@ -149,6 +154,61 @@ describe("completeConnect", () => {
     expect(await completeConnect(rep, params(), deps({ tokens: { scopes } }))).toBe("scope_missing");
     expect(await tokenRows()).toHaveLength(0);
     expect((await mailbox()).oauth_status).toBeNull();
+  });
+
+  it("connect succeeds without gmail.readonly and does not try to import the signature", async () => {
+    const importSignature = vi.fn(async () => undefined);
+    expect(await completeConnect(rep, params(), deps({ importSignature, tokens: { scopes: ["openid", "email", SEND, COMPOSE] } }))).toBe("connected");
+    expect(importSignature).not.toHaveBeenCalled();
+    expect((await mailbox()).oauth_status).toBe("connected");
+  });
+
+  it("with gmail.readonly granted, the signature is imported at connect with the exchange's access token", async () => {
+    const importSignature = vi.fn(async () => undefined);
+    const scopes = ["openid", "email", SEND, COMPOSE, READONLY];
+    expect(await completeConnect(rep, params(), deps({ importSignature, tokens: { scopes } }))).toBe("connected");
+    expect(importSignature).toHaveBeenCalledWith(mailboxId, rep.email, ACCESS, rep.id);
+  });
+
+  it("a failing signature import never breaks connect", async () => {
+    const importSignature = vi.fn(async () => {
+      throw new Error("boom");
+    });
+    const scopes = ["openid", "email", SEND, COMPOSE, READONLY];
+    expect(await completeConnect(rep, params(), deps({ importSignature, tokens: { scopes } }))).toBe("connected");
+    expect((await mailbox()).oauth_status).toBe("connected");
+    expect(await tokenRows()).toHaveLength(1);
+  });
+
+  it("the real importer stores the cleaned signature at connect; a fetch failure stores nothing", async () => {
+    const { importSignatureAtConnect } = await import("@/lib/gmail/signature");
+    const scopes = ["openid", "email", SEND, COMPOSE, READONLY];
+    const ok = deps({
+      tokens: { scopes },
+      importSignature: (id, email, at, actor) =>
+        importSignatureAtConnect(id, email, at, actor, { fetchSignature: async () => '<div>Maya<img src="https://x.test/p.gif"></div>' }),
+    });
+    expect(await completeConnect(rep, params(), ok)).toBe("connected");
+    const row = (await q<{ signature_html: string; signature_text: string; signature_enabled: boolean; signature_synced_at: Date | null }>(
+      "select signature_html, signature_text, signature_enabled, signature_synced_at from mailboxes where id = $1",
+      [mailboxId],
+    ))[0];
+    expect(row).toMatchObject({ signature_html: "<div>Maya</div>", signature_text: "Maya", signature_enabled: false });
+    expect(row.signature_synced_at).not.toBeNull();
+
+    await pool.query("update mailboxes set signature_html = null, signature_text = null, signature_synced_at = null where id = $1", [mailboxId]);
+    const { SignatureFetchError } = await import("@/lib/gmail/signature");
+    const bad = deps({
+      tokens: { scopes },
+      importSignature: (id, email, at, actor) =>
+        importSignatureAtConnect(id, email, at, actor, {
+          fetchSignature: async () => {
+            throw new SignatureFetchError("gmail_forbidden");
+          },
+        }),
+    });
+    expect(await completeConnect(rep, params(), bad)).toBe("connected");
+    expect((await q("select 1 from mailboxes where id = $1 and signature_synced_at is null", [mailboxId]))).toHaveLength(1);
   });
 
   it("no refresh_token → no_refresh_token", async () => {
@@ -339,7 +399,7 @@ describe("audit trail", () => {
     expect(types).toContain("mailbox.gmail_connected");
     expect(types).toContain("mailbox.gmail_disconnected");
     const dump = JSON.stringify(ev);
-    for (const secret of [REFRESH, CODE, IDTOK, rep.email, "STATE1", "VER1", "g-sub-1"]) expect(dump).not.toContain(secret);
+    for (const secret of [REFRESH, CODE, IDTOK, ACCESS, rep.email, "STATE1", "VER1", "g-sub-1"]) expect(dump).not.toContain(secret);
     expect(dump).not.toContain("@");
   });
 });

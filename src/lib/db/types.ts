@@ -63,6 +63,11 @@ export interface Mailbox {
   /** OAuth error code only (never a token or message body). */
   oauth_error: string | null;
   oauth_connected_at: Date | null;
+  /** Cleaned Gmail signature (signature-policy.ts); written only by the signature actions. */
+  signature_html: string | null;
+  signature_text: string | null;
+  signature_synced_at: Date | null;
+  signature_enabled: boolean;
 }
 
 export interface Contact {

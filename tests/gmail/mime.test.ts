@@ -161,3 +161,58 @@ describe("buildMime validation", () => {
     await expect(buildMime({ ...base, ...patch })).rejects.toBeInstanceOf(MimeError);
   });
 });
+
+describe("buildMime signature", () => {
+  const signature = { text: "Dana Rep\nHead of Sales", html: '<div><b>Dana Rep</b><br>Head of Sales</div>' };
+  /** The decoded body of the part with this content type. */
+  const part = (mime: string, type: string) => {
+    const i = mime.indexOf(`Content-Type: ${type}`);
+    expect(i).toBeGreaterThan(-1);
+    const start = mime.indexOf("\r\n\r\n", i) + 4;
+    const end = mime.indexOf("\r\n--", start);
+    return mime.slice(start, end === -1 ? undefined : end).replace(/\r\n/g, "\n");
+  };
+
+  it("text part: body, then '-- ', then signature, then the footer last", async () => {
+    const t = part(await decode({ ...base, signature }), "text/plain");
+    expect(t).toBe(
+      "Hi Lead,\n\nSee https://example.com/page for details.\n\n-- \nDana Rep\nHead of Sales\n\n" +
+        "If you'd rather not hear from me, unsubscribe here: https://app.vigor.com/u/TOKEN.abc\n1 Main St, Springfield, USA\n",
+    );
+  });
+
+  it("html part: body, then '-- ', then signature html, then the footer last", async () => {
+    const mime = await decode({ ...base, html: "<p>Hi Lead</p>", signature });
+    const t = part(mime, "text/plain");
+    expect(t.indexOf("-- \nDana Rep")).toBeGreaterThan(t.indexOf("See https://example.com"));
+    const h = part(mime, "text/html");
+    const body = h.indexOf("<p>Hi Lead</p>");
+    const sep = h.indexOf("-- <br>");
+    const sig = h.indexOf("<b>Dana Rep</b>");
+    const footer = h.indexOf("unsubscribe here");
+    const address = h.indexOf("1 Main St");
+    expect(body).toBeGreaterThan(-1);
+    expect(body).toBeLessThan(sep);
+    expect(sep).toBeLessThan(sig);
+    expect(sig).toBeLessThan(footer);
+    expect(footer).toBeLessThan(address);
+  });
+
+  it("never creates an HTML part for a plain-text template", async () => {
+    const mime = await decode({ ...base, signature });
+    expect(mime).not.toContain("text/html");
+    expect(mime).not.toContain("<b>Dana Rep</b>");
+    expect(mime).toContain("Content-Type: text/plain");
+  });
+
+  it("no signature when none is provided (no separator either)", async () => {
+    const mime = await decode({ ...base, html: "<p>Hi</p>" });
+    expect(mime).not.toMatch(/-- \r?\n/);
+    expect(mime).not.toContain("-- <br>");
+  });
+
+  it("an all-whitespace signature text is ignored", async () => {
+    const mime = await decode({ ...base, signature: { text: "  \n ", html: "" } });
+    expect(mime).not.toContain("-- ");
+  });
+});

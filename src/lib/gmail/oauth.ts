@@ -8,6 +8,8 @@ const TOKEN_URL = "https://oauth2.googleapis.com/token";
 const REVOKE_URL = "https://oauth2.googleapis.com/revoke";
 export const SEND_SCOPE = "https://www.googleapis.com/auth/gmail.send";
 export const COMPOSE_SCOPE = "https://www.googleapis.com/auth/gmail.compose";
+/** Optional: used only to import the rep's Gmail signature (sendAs settings). Never required. */
+export const READONLY_SCOPE = "https://www.googleapis.com/auth/gmail.readonly";
 const AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
 const TIMEOUT_MS = 10_000;
 
@@ -83,10 +85,12 @@ export async function revokeToken(refreshToken: string, fetchImpl: typeof fetch 
 }
 
 /**
- * Exactly what an OAuth mailbox needs: identity for the id_token, sending, and Gmail drafts
- * (gmail.compose, a Restricted scope: fine while the consent screen is Internal). No read scope.
+ * What an OAuth mailbox asks for: identity for the id_token, sending, Gmail drafts (gmail.compose)
+ * and, optionally, gmail.readonly to import the Gmail signature (reply sync in Phase 2). compose
+ * and readonly are Restricted scopes: fine while the consent screen is Internal. Connect requires
+ * send + compose only; a grant without readonly still connects (signature import unavailable).
  */
-export const CONNECT_SCOPES = ["openid", "email", SEND_SCOPE, COMPOSE_SCOPE];
+export const CONNECT_SCOPES = ["openid", "email", SEND_SCOPE, COMPOSE_SCOPE, READONLY_SCOPE];
 
 /** Always built from APP_BASE_URL, never from the request host (Ruling 12). */
 export function redirectUri(env: Env = process.env): string {
@@ -133,6 +137,8 @@ export function buildAuthUrl(args: {
 
 export interface CodeExchange {
   idToken: string;
+  /** Short-lived; used once at connect for the best-effort signature import, never stored or logged. */
+  accessToken: string | undefined;
   refreshToken: string | undefined;
   scopes: string[];
 }
@@ -170,7 +176,7 @@ export async function exchangeCode(
   } catch {
     throw new GmailAuthError("token_endpoint", false);
   }
-  type Body = { id_token?: unknown; refresh_token?: unknown; scope?: unknown; error?: unknown };
+  type Body = { id_token?: unknown; access_token?: unknown; refresh_token?: unknown; scope?: unknown; error?: unknown };
   const data: Body | null = await res.json().then(
     (b: unknown) => (b && typeof b === "object" ? (b as Body) : null),
     () => null,
@@ -182,6 +188,7 @@ export async function exchangeCode(
   if (typeof data?.id_token !== "string" || !data.id_token) throw new GmailAuthError("token_endpoint", false);
   return {
     idToken: data.id_token,
+    accessToken: typeof data.access_token === "string" && data.access_token ? data.access_token : undefined,
     refreshToken: typeof data.refresh_token === "string" && data.refresh_token ? data.refresh_token : undefined,
     scopes: typeof data.scope === "string" ? data.scope.split(/\s+/).filter(Boolean) : [],
   };

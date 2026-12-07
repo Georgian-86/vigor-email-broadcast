@@ -2,8 +2,9 @@ import { timingSafeEqual } from "node:crypto";
 import type { AuthUser } from "@/lib/auth/require";
 import { withService } from "@/lib/db/server";
 import { GmailAuthError, GmailConfigError } from "./client";
-import { COMPOSE_SCOPE, SEND_SCOPE, exchangeCode, verifyGoogleIdToken, type CodeExchange, type IdClaims } from "./oauth";
+import { COMPOSE_SCOPE, READONLY_SCOPE, SEND_SCOPE, exchangeCode, verifyGoogleIdToken, type CodeExchange, type IdClaims } from "./oauth";
 import { saveConnection } from "./oauth-store";
+import { importSignatureAtConnect } from "./signature";
 
 type Env = Record<string, string | undefined>;
 
@@ -57,6 +58,8 @@ export interface ConnectDeps {
   verifyIdToken: (idToken: string) => Promise<IdClaims>;
   now: () => Date;
   env?: Env;
+  /** Best-effort signature import when gmail.readonly was granted. Its failure never fails connect. */
+  importSignature?: (mailboxId: string, email: string, accessToken: string, actorId: string) => Promise<void>;
 }
 
 export const defaultDeps = (env: Env = process.env): ConnectDeps => ({
@@ -64,6 +67,8 @@ export const defaultDeps = (env: Env = process.env): ConnectDeps => ({
   verifyIdToken: (t) => verifyGoogleIdToken(t, env),
   now: () => new Date(),
   env,
+  importSignature: (mailboxId, email, accessToken, actorId) =>
+    importSignatureAtConnect(mailboxId, email, accessToken, actorId, { env }),
 });
 
 export interface CallbackParams {
@@ -125,7 +130,8 @@ export async function completeConnect(
   });
   if (!mailbox) return "no_mailbox";
 
-  // Granular consent lets the user untick either Gmail permission: both are required.
+  // Granular consent lets the user untick either Gmail permission: send + compose are required.
+  // gmail.readonly is optional (signature import only): without it the mailbox still connects.
   if (!tokens.scopes.includes(SEND_SCOPE) || !tokens.scopes.includes(COMPOSE_SCOPE)) return "scope_missing";
   if (!tokens.refreshToken) return "no_refresh_token";
   const refreshToken = tokens.refreshToken;
@@ -138,6 +144,9 @@ export async function completeConnect(
   } catch (err) {
     if (err instanceof GmailConfigError) return "config";
     throw err;
+  }
+  if (deps.importSignature && tokens.accessToken && tokens.scopes.includes(READONLY_SCOPE)) {
+    await deps.importSignature(mailbox.id, email, tokens.accessToken, session.id).catch(() => undefined);
   }
   return "connected";
 }

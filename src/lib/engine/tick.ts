@@ -25,6 +25,7 @@ import {
 } from "@/lib/gmail/client";
 import { buildMime, MimeError } from "@/lib/gmail/mime";
 import { COMPOSE_SCOPE } from "@/lib/gmail/oauth";
+import { cleanSignature } from "@/lib/gmail/signature-policy";
 import { suppressionCandidates } from "@/lib/suppression/match";
 import { renderTemplate } from "@/lib/template/render";
 import { templateVars } from "@/lib/template/vars";
@@ -165,6 +166,9 @@ interface MailboxRow extends MailboxPacingInput {
   has_token: boolean;
   /** Scopes granted at the stored OAuth connect (null without a token row). */
   oauth_scopes: string[] | null;
+  signature_enabled: boolean;
+  signature_text: string | null;
+  signature_html: string | null;
 }
 
 interface ClaimedRow {
@@ -314,6 +318,7 @@ async function prepare(
     `select m.id, m.email, m.status, m.max_daily, m.warmup_started_on::text as warmup_started_on,
             m.min_gap_s, m.max_gap_s, m.next_send_at, p.full_name as owner_full_name,
             m.auth_mode, m.oauth_status, m.oauth_connected_at,
+            m.signature_enabled, m.signature_text, m.signature_html,
             exists (select 1 from private.mailbox_oauth_tokens t where t.mailbox_id = m.id) as has_token,
             (select t.scopes from private.mailbox_oauth_tokens t where t.mailbox_id = m.id) as oauth_scopes
        from mailboxes m join profiles p on p.id = m.owner_id
@@ -510,6 +515,14 @@ async function prepare(
   // Spintax can assemble markup the stored source does not show ("<{img|img}"): check the output.
   if (html && htmlPolicyViolations(html.output).length) return fail("template_policy");
 
+  // The rep's Gmail signature, verbatim (never template-rendered). The stored html is cleaned again
+  // here (idempotent) in case the row was changed outside the app; buildMime places it.
+  let signature: { text: string; html: string } | undefined;
+  if (mb.signature_enabled && mb.signature_text?.trim()) {
+    const clean = cleanSignature(mb.signature_html ?? "");
+    signature = { text: mb.signature_text, html: clean.ok ? clean.html : "" };
+  }
+
   const rfc822 = `<${messageId}@${cfg.allowedDomain}>`;
   const renderedSubject = subject.output.trim();
   let raw: string;
@@ -523,6 +536,7 @@ async function prepare(
       unsubscribeUrl: `${cfg.appBaseUrl}/u/${makeUnsubToken(ctx.email, cfg.unsubSecret)}`,
       unsubscribeMailto: `mailto:${mb.email}?subject=unsubscribe`,
       postalAddress: cfg.postalAddress,
+      ...(signature ? { signature } : {}),
       messageId: rfc822,
     });
   } catch (err) {

@@ -11,6 +11,12 @@ export type OutgoingMail = {
   unsubscribeMailto: string;
   /** Company postal address; rendered in the compliance footer (CAN-SPAM). */
   postalAddress: string;
+  /**
+   * The mailbox's cleaned Gmail signature (signature-policy.ts), never template-rendered. buildMime
+   * places it: body, a "-- " line, the signature, then the compliance footer (always last). The
+   * html goes only into an HTML part the template already has; no HTML part is created for it.
+   */
+  signature?: { text: string; html: string };
   inReplyTo?: string;
   references?: string;
   messageId: string;
@@ -95,11 +101,15 @@ export async function buildMime(m: OutgoingMail): Promise<string> {
   const recipient = singleRecipient(m.to);
   const address = m.postalAddress.trim();
   const optOut = `If you'd rather not hear from me, unsubscribe here: ${m.unsubscribeUrl}`;
-  const text = `${m.text.replace(/\s+$/, "")}\n\n${optOut}\n${address}\n`;
+  const sigText = m.signature?.text.replace(/\s+$/, "").replace(/^\s*\n/, "");
+  const sig = sigText ? { text: sigText, html: m.signature?.html.trim() || "" } : undefined;
+  const textSig = sig ? `-- \n${sig.text}\n\n` : "";
+  const text = `${m.text.replace(/\s+$/, "")}\n\n${textSig}${optOut}\n${address}\n`;
+  const htmlSig = sig?.html ? `\n<div>-- <br>\n${sig.html}</div>` : "";
   const html =
     m.html === undefined
       ? undefined
-      : `${m.html}\n<p>If you'd rather not hear from me, ` +
+      : `${m.html}${htmlSig}\n<p>If you'd rather not hear from me, ` +
         `<a href="${escapeHtml(m.unsubscribeUrl)}">unsubscribe here</a>.</p>\n` +
         `<p>${escapeHtml(address).replace(/\r?\n/g, "<br>")}</p>\n`;
 
