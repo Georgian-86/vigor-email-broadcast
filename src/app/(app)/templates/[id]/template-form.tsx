@@ -45,7 +45,7 @@ export function TemplateForm({
   /** R28: live campaigns using this template. Above zero, the template is read-only. */
   liveCampaigns: number;
   contacts: PreviewContact[];
-  sender: { name: string; email: string };
+  sender: { name: string; email: string; signature: { text: string; html: string } | null };
   postalAddress: string | null;
 }) {
   const router = useRouter();
@@ -76,7 +76,7 @@ export function TemplateForm({
         ? [clientErrors.body_html ?? ""]
         : htmlPolicyViolations(html).map((x) => x.message)
       : [];
-  const issues = lintTemplate(subject, withHtml ? `${text}\n${html}` : text);
+  const issues = lintTemplate(subject, withHtml ? `${text}\n${html}` : text, { signature: sender.signature?.text });
   const blur = (f: TemplateField) => () => setTouched((t) => ({ ...t, [f]: true }));
 
   async function onFile(file: File) {
@@ -266,6 +266,7 @@ export function TemplateForm({
           contacts={contacts}
           sender={sender}
           postalAddress={postalAddress}
+          signature={sender.signature}
         />
       </div>
     </div>

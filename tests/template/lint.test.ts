@@ -44,4 +44,17 @@ describe("lintTemplate", () => {
     }
     expect(codes("s", "hi {{first_name|x}} {a|b}")).not.toContain("invalid_placeholder");
   });
+
+  it("links in the enabled signature count toward the link limit (and only links)", () => {
+    const sig = "DANA REP\nwww.vigor.com | LinkedIn (https://www.linkedin.com/in/dana)\nM: +1 555 123 4567 {{x}} guaranteed";
+    expect(codes("s", "See https://a.com")).not.toContain("too_many_links");
+    const withSig = lintTemplate("s", "See https://a.com", { signature: sig });
+    expect(withSig.find((i) => i.code === "too_many_links")?.message).toMatch(/^3 links found \(2 in your signature\)/);
+    // The signature is not template text: no caps, spam-phrase or placeholder warnings from it.
+    expect(withSig.map((i) => i.code)).toEqual(["too_many_links"]);
+  });
+
+  it("a shortener in the signature is flagged", () => {
+    expect(lintTemplate("s", "Hi", { signature: "bit.ly/dana" }).map((i) => i.code)).toContain("url_shortener");
+  });
 });

@@ -3,7 +3,9 @@ import { randomBytes } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { ForbiddenError, type AuthUser } from "@/lib/auth/require";
 import { withService } from "@/lib/db/server";
+import { myOauthMailboxes } from "@/lib/gmail/my-gmail";
 import { saveConnection } from "@/lib/gmail/oauth-store";
+import { mailboxSignature, senderFor } from "@/lib/template/queries";
 import { SignatureFetchError, refreshSignature, setSignatureEnabled, type SignatureDeps } from "@/lib/gmail/signature";
 import { closeDb, createMailbox, createUser, resetDb } from "../helpers/db";
 
@@ -182,5 +184,34 @@ describe("setSignatureEnabled", () => {
     await expect(pool.query("update mailboxes set signature_html = $2 where id = $1", [mailboxId, "a".repeat(10_241)])).rejects.toThrow(
       /mailboxes_signature_html_size/,
     );
+  });
+});
+
+describe("reading the signature back", () => {
+  it("My Gmail card data: readonly grant, cleaned html, flagged links; nothing secret", async () => {
+    const flaggedSig = '<div>Maya <a href="https://evil.example/x">www.vigor.test</a></div>';
+    await refreshSignature(rep, mailboxId, deps({ fetchSignature: async () => flaggedSig }));
+    const [m] = await myOauthMailboxes(rep.id);
+    expect(m.canImportSignature).toBe(true);
+    expect(m.signature.html).toBe('<div>Maya <a href="https://evil.example/x">www.vigor.test</a></div>');
+    expect(m.signature.flagged).toEqual([{ text: "www.vigor.test", href: "https://evil.example/x" }]);
+    expect(m.signature.enabled).toBe(false);
+    expect(JSON.stringify(m)).not.toMatch(/RT-SECRET|refresh_token|scopes/);
+
+    await connect(mailboxId, rep.email, rep.id, ["openid", "email", SEND, COMPOSE]);
+    expect((await myOauthMailboxes(rep.id))[0].canImportSignature).toBe(false);
+  });
+
+  it("template preview gets the signature only while enabled", async () => {
+    await refreshSignature(rep, mailboxId, deps());
+    expect((await senderFor(rep.id)).signature).toBeNull();
+    expect(await mailboxSignature(rep.id, mailboxId)).toBeNull();
+    await setSignatureEnabled(rep, mailboxId, true);
+    const sig = (await senderFor(rep.id)).signature;
+    expect(sig?.text).toBe("Maya Rep\n555 123 4567");
+    expect(sig?.html).toContain("<b");
+    expect(await mailboxSignature(rep.id, mailboxId)).toEqual(sig);
+    // Another rep cannot read it (RLS).
+    expect(await mailboxSignature(otherRep.id, mailboxId)).toBeNull();
   });
 });

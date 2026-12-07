@@ -17,6 +17,8 @@ export interface EmailPreviewProps {
   view?: "text" | "html";
   /** COMPANY_POSTAL_ADDRESS; null shows that it is not configured. */
   postalAddress: string | null;
+  /** The sending mailbox's enabled Gmail signature (cleaned), shown between body and footer like buildMime. */
+  signature?: { text: string; html: string } | null;
   className?: string;
 }
 
@@ -26,7 +28,7 @@ export const PREVIEW_CSP = "default-src 'none'; style-src 'unsafe-inline'";
 type Palette = { text: string; link: string; surface: string; scheme: string };
 
 /** Current theme colors, read from the tokens so the iframe matches the card it sits in. */
-function usePalette(): Palette | null {
+export function usePalette(): Palette | null {
   const [palette, setPalette] = React.useState<Palette | null>(null);
   React.useEffect(() => {
     const root = document.documentElement;
@@ -62,9 +64,11 @@ export function previewDocument(html: string, p: Palette): string {
  * Renders a message the way a mail client shows it: From / To / Subject, the body in text-base,
  * then the compliance footer that buildMime appends at send time (shown, not editable).
  */
-export function EmailPreview({ from, to, subject, text, html, view = "text", postalAddress, className }: EmailPreviewProps) {
+export function EmailPreview({ from, to, subject, text, html, view = "text", postalAddress, signature, className }: EmailPreviewProps) {
   const palette = usePalette();
   const showHtml = view === "html" && html != null;
+  const sig = signature?.text.trim() ? signature : null;
+  const htmlWithSig = html != null && sig?.html ? `${html}\n<div>-- <br>\n${sig.html}</div>` : html;
   return (
     <article aria-label="Email preview" className={cn("flex flex-col rounded-md bg-surface-1 shadow-raised", className)}>
       <dl className="flex flex-col gap-1 border-b border-border px-6 py-4 text-sm">
@@ -90,13 +94,18 @@ export function EmailPreview({ from, to, subject, text, html, view = "text", pos
               title="HTML version of the email"
               sandbox=""
               referrerPolicy="no-referrer"
-              srcDoc={previewDocument(html, palette)}
+              srcDoc={previewDocument(htmlWithSig ?? "", palette)}
               className="block h-96 w-full border-0"
             />
           )
         ) : (
           <div className="text-base wrap-break-word whitespace-pre-wrap text-text">
             {text || <span className="text-faint">The plain-text body is empty.</span>}
+            {sig && (
+              <div aria-label="Signature" className="mt-4">
+                {`-- \n${sig.text.replace(/\s+$/, "")}`}
+              </div>
+            )}
           </div>
         )}
       </div>

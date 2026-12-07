@@ -19,6 +19,8 @@ export interface TemplatePreviewProps {
   contacts: PreviewContact[];
   sender: { name: string; email: string };
   postalAddress: string | null;
+  /** The sending mailbox's enabled Gmail signature; never template-rendered. */
+  signature?: { text: string; html: string } | null;
   /** Shown when there are no contacts to preview with. */
   emptyHint?: string;
 }
@@ -32,7 +34,7 @@ function contactLabel(c: PreviewContact) {
  * Live preview over real contacts, rendered exactly as the tick renders: same vars, same seed
  * scheme, HTML values escaped. Lists the placeholders this contact has no value for.
  */
-export function TemplatePreview({ subject, text, html, contacts, sender, postalAddress, emptyHint }: TemplatePreviewProps) {
+export function TemplatePreview({ subject, text, html, contacts, sender, postalAddress, signature, emptyHint }: TemplatePreviewProps) {
   const [contactId, setContactId] = React.useState(contacts[0]?.id ?? "");
   const [view, setView] = React.useState<"text" | "html">("text");
   const contact = contacts.find((c) => c.id === contactId) ?? contacts[0];
@@ -102,6 +104,7 @@ export function TemplatePreview({ subject, text, html, contacts, sender, postalA
         html={r.html?.output ?? null}
         view={shown}
         postalAddress={postalAddress}
+        signature={signature}
       />
     </section>
   );

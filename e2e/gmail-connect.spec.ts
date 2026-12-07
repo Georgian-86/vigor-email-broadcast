@@ -28,6 +28,7 @@ test.beforeAll(async () => {
   );
 });
 test.afterAll(async () => {
+  await pool.query("delete from private.mailbox_oauth_tokens t using mailboxes m where m.id = t.mailbox_id and m.email = $1", [BOX]);
   await pool.query("delete from mailboxes where email = $1", [BOX]);
   await pool.end();
 });
@@ -84,4 +85,85 @@ test("disconnect asks for confirmation first and can be cancelled", async ({ pag
   await dialog.getByRole("button", { name: "Keep connected" }).click();
   await expect(dialog).toHaveCount(0);
   await expect(page.getByRole("region", { name: "My Gmail" })).toContainText("Connected");
+});
+
+const READONLY = "https://www.googleapis.com/auth/gmail.readonly";
+const SEND = "https://www.googleapis.com/auth/gmail.send";
+const COMPOSE = "https://www.googleapis.com/auth/gmail.compose";
+
+/** A stored grant (dummy ciphertext; never decrypted here) with or without gmail.readonly. */
+async function setGrant(readonly: boolean) {
+  await pool.query("delete from private.mailbox_oauth_tokens t using mailboxes m where m.id = t.mailbox_id and m.email = $1", [BOX]);
+  await pool.query(
+    `insert into private.mailbox_oauth_tokens (mailbox_id, google_sub, refresh_token_enc, scopes, connected_by)
+     select id, 'e2e-sub', 'v1.e2e.not-a-token', $2, owner_id from mailboxes where email = $1`,
+    [BOX, ["openid", "email", SEND, COMPOSE, ...(readonly ? [READONLY] : [])]],
+  );
+}
+async function setSignature(html: string | null, text: string | null, enabled = false) {
+  await pool.query(
+    "update mailboxes set signature_html = $2, signature_text = $3, signature_enabled = $4, signature_synced_at = $5 where email = $1",
+    [BOX, html, text, enabled, html === null && text === null ? null : "2026-12-06T15:30:00Z"],
+  );
+}
+
+test.describe("signature", () => {
+  test.afterEach(async () => {
+    await setSignature(null, null);
+  });
+
+  test("connected without gmail.readonly: offers Reconnect to import your signature", async ({ page }) => {
+    await setBox("connected");
+    await setGrant(false);
+    await page.goto("/");
+    const sig = page.getByRole("region", { name: "My Gmail" }).getByRole("region", { name: "Signature" });
+    await expect(sig.getByRole("button", { name: "Reconnect to import your signature" })).toBeVisible();
+    await expect(sig.getByRole("button", { name: "Import signature" })).toHaveCount(0);
+    await expect(page.getByRole("region", { name: "My Gmail" })).toContainText("cannot read your inbox");
+  });
+
+  test("readonly granted, not imported: offers Import signature", async ({ page }) => {
+    await setBox("connected");
+    await setGrant(true);
+    await page.goto("/");
+    const sig = page.getByRole("region", { name: "Signature" });
+    await expect(sig.getByRole("button", { name: "Import signature" })).toBeVisible();
+    await expect(sig).toContainText("Images are removed to keep cold emails out of spam.");
+    await shot(page, "gmail-signature-import");
+  });
+
+  test("imported: sandboxed preview, flagged link, switch, refresh and draft-mode note", async ({ page }) => {
+    await setBox("connected");
+    await setGrant(true);
+    await setSignature(
+      '<div><b>Maya Chen</b><br>Account Executive<br><a href="https://evil.example/x">www.vigorlaunchpad.example</a></div>',
+      "Maya Chen\nAccount Executive\nwww.vigorlaunchpad.example (https://evil.example/x)",
+    );
+    await page.goto("/");
+    const sig = page.getByRole("region", { name: "Signature" });
+    const frame = sig.locator("iframe");
+    await expect(frame).toHaveAttribute("sandbox", "");
+    await expect(page.frameLocator('iframe[title="Your signature as recipients see it"]').getByText("Maya Chen")).toBeVisible();
+    await expect(sig).toContainText("Images are removed to keep cold emails out of spam.");
+    await expect(sig).toContainText("The link shown as www.vigorlaunchpad.example goes to https://evil.example/x");
+    await expect(sig).toContainText("In Draft mode the signature is already included; don\u2019t add it again in Gmail.");
+    await expect(sig).toContainText("Last synced Dec 6, 2026");
+    await expect(sig.getByRole("button", { name: "Refresh signature" })).toBeVisible();
+
+    const toggle = sig.getByRole("switch", { name: "Add to my emails" });
+    await expect(toggle).toHaveAttribute("aria-checked", "false");
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-checked", "true");
+    await expect
+      .poll(async () => (await pool.query("select signature_enabled from mailboxes where email = $1", [BOX])).rows[0].signature_enabled)
+      .toBe(true);
+    await shot(page, "gmail-signature-imported");
+  });
+
+  test("not connected: no signature section", async ({ page }) => {
+    await setBox(null);
+    await page.goto("/");
+    await expect(page.getByRole("region", { name: "My Gmail" })).toContainText("Not connected");
+    await expect(page.getByRole("region", { name: "Signature" })).toHaveCount(0);
+  });
 });

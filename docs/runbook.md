@@ -59,11 +59,11 @@ If a check fails: SPF/DKIM/DMARC records not showing -> wrong host name or not y
    npx supabase link --project-ref <project-ref>
    npx supabase db push
    ```
-   Expected: migrations `0001_core` to `0008_gmail_oauth` are applied (`0007_hardening` adds the sign-up domain guard, the `app_settings` table and the profile-row requirement on every row-level-security policy; `0008_gmail_oauth` adds the `auth_mode` / `oauth_*` columns on `mailboxes` and the private `private.mailbox_oauth_tokens` table). Verify in the SQL editor:
+   Expected: migrations `0001_core` to `0009_mailbox_signature` are applied (`0007_hardening` adds the sign-up domain guard, the `app_settings` table and the profile-row requirement on every row-level-security policy; `0008_gmail_oauth` adds the `auth_mode` / `oauth_*` columns on `mailboxes` and the private `private.mailbox_oauth_tokens` table; `0009_mailbox_signature` adds the `signature_*` columns on `mailboxes`). Verify in the SQL editor:
    ```sql
    select version from supabase_migrations.schema_migrations order by version;
    ```
-   Expect 8 rows.
+   Expect 9 rows.
    Then tell the database which Workspace domain may sign up (the same value as `ALLOWED_DOMAIN` on Vercel, lower case, no `@`):
    ```sql
    insert into app_settings (allowed_domain) values ('example.com');
@@ -137,7 +137,7 @@ Set `APP` to your production URL and `SECRET` to the CRON_SECRET value.
    ```
    curl -i -X POST -H "Authorization: Bearer $SECRET" $APP/api/engine/tick
    ```
-   Expected: `HTTP 200` and JSON containing `"aborted":"config"`. That is correct and safe: production refuses to run while sending is off. While `SENDING_ENABLED` is unset or `false` in production, Vercel logs an `engine.config_error` (`dry_run_in_production`) every minute; this is expected until sending is switched on. (`500 tick_failed` -> look at Vercel runtime logs for `engine.tick_failed`; usually a bad `DATABASE_URL`, `ALLOWED_DOMAIN`, `APP_BASE_URL` not https, missing `COMPANY_POSTAL_ADDRESS` / `UNSUBSCRIBE_SECRET`, or migration `0008` not applied to this database: the code reads the new `mailboxes` columns.)
+   Expected: `HTTP 200` and JSON containing `"aborted":"config"`. That is correct and safe: production refuses to run while sending is off. While `SENDING_ENABLED` is unset or `false` in production, Vercel logs an `engine.config_error` (`dry_run_in_production`) every minute; this is expected until sending is switched on. (`500 tick_failed` -> look at Vercel runtime logs for `engine.tick_failed`; usually a bad `DATABASE_URL`, `ALLOWED_DOMAIN`, `APP_BASE_URL` not https, missing `COMPANY_POSTAL_ADDRESS` / `UNSUBSCRIBE_SECRET`, or migration `0008`/`0009` not applied to this database: the code reads the new `mailboxes` columns.)
 3. Wait 2-3 minutes, then check the scheduler. See section 3: **both** queries must look good.
 
 ### Step 5. Pilot (one rep, five test inboxes)
@@ -399,9 +399,11 @@ Also rotate `CRON_SECRET` the same way if it ever leaks: change Vercel `CRON_SEC
 
 ## 11. Connect my Gmail (per-user OAuth, interim until domain-wide delegation)
 
-Use this while the Workspace admin has not granted domain-wide delegation (Step 1). Each rep connects their own mailbox with one click. The app asks Google for two Gmail permissions: `gmail.send` (send) and `gmail.compose` (create drafts), so campaigns can use **Send automatically** or **Create Gmail drafts**. It cannot read the inbox, so replies are not synced yet. Everything else, caps, warm-up, gaps, unsubscribe headers, is unchanged.
+Use this while the Workspace admin has not granted domain-wide delegation (Step 1). Each rep connects their own mailbox with one click. The app asks Google for `gmail.send` (send) and `gmail.compose` (create drafts), both required, so campaigns can use **Send automatically** or **Create Gmail drafts**, plus `gmail.readonly`, which is optional and used only to import the rep's Gmail signature (and later for reply sync). Replies are not synced yet. Everything else, caps, warm-up, gaps, unsubscribe headers, is unchanged.
 
 **Mailboxes connected before drafts were supported** have only `gmail.send`. They keep sending, but the first draft-mode message for such a mailbox sets it to **Needs reconnect** (error `insufficient_scope`) and waits in the queue; the owner clicks **Reconnect Gmail** once and ticks both permissions.
+
+**Gmail signature.** On Overview -> My Gmail the owner clicks **Import signature** (it is also imported automatically at connect), checks the preview, and switches on **Add to my emails**. Images are removed and styles limited, so the email stays text-first; links whose text names a different site are flagged. Changed it in Gmail? Click **Refresh signature** (the app never re-reads it on its own). Mailboxes connected before read access was requested see **Reconnect to import your signature**: one reconnect, ticking read access, and they keep sending meanwhile. In Draft mode the signature is already in the draft; don't add it again in Gmail. Turning it on adds its links to the template's link count shown in Checks.
 
 **Per person, once**
 1. An admin: Admin -> Mailboxes -> Add mailbox. Address, owner, status **Warming up**, Auth **Connect Gmail (owner)**.
@@ -425,11 +427,11 @@ update mailboxes set auth_mode = 'dwd', oauth_status = null, oauth_error = null,
 
 **Go-live for testing (first real send from the production app)**
 
-Order matters: the code reads the `0008` columns, so the database migration must be applied **before** the code is merged or deployed. Preview deployments share the same database, so a preview built from the branch also needs `0008` first.
+Order matters: the code reads the `0008` and `0009` columns, so the database migrations must be applied **before** the code is merged or deployed. Preview deployments share the same database, so a preview built from the branch also needs them first.
 
-1. Supabase: apply pending migrations `0001` to `0008` in order (Step 2). Before 0004 create the Vault secret `app_base_url` = `https://vigor-outreach.vercel.app`. Ensure `app_settings.allowed_domain` is the company domain, the `engine-tick` cron job is active, and the Data API does not expose `public` or `private`. Verify 8 rows in `supabase_migrations.schema_migrations`.
+1. Supabase: apply pending migrations `0001` to `0009` in order (Step 2). Before 0004 create the Vault secret `app_base_url` = `https://vigor-outreach.vercel.app`. Ensure `app_settings.allowed_domain` is the company domain, the `engine-tick` cron job is active, and the Data API does not expose `public` or `private`. Verify 9 rows in `supabase_migrations.schema_migrations`.
 2. Merge the branch to `main`; Production deploys with `SENDING_ENABLED=false`.
-3. Google Cloud console -> the existing Web OAuth client -> Authorised redirect URIs: add `https://vigor-outreach.vercel.app/api/gmail/callback` and keep the Supabase `.../auth/v1/callback`. Confirm the Gmail API is enabled, the consent screen is *Internal*, and both `gmail.send` and `gmail.compose` are in its scope list. `gmail.compose` is a Restricted scope: that is fine while the consent screen is Internal, but it would need Google's verification if the app were ever made External. Mailboxes connected before `gmail.compose` was added must reconnect once to use draft mode.
+3. Google Cloud console -> the existing Web OAuth client -> Authorised redirect URIs: add `https://vigor-outreach.vercel.app/api/gmail/callback` and keep the Supabase `.../auth/v1/callback`. Confirm the Gmail API is enabled, the consent screen is *Internal*, and `gmail.send`, `gmail.compose` and `gmail.readonly` are all in its scope list. `gmail.compose` and `gmail.readonly` are Restricted scopes: that is fine while the consent screen is Internal, but they would need Google's verification if the app were ever made External. Mailboxes connected before `gmail.compose` was added must reconnect once to use draft mode; mailboxes connected before `gmail.readonly` was added reconnect once to import their signature (sending is unaffected). Domain-wide delegation needs no change: the service account already has `gmail.readonly`.
 4. Vercel -> Production env (Sensitive): `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`. Not in Preview. A Google OAuth client secret may be viewable only once: if the existing Web client's secret is no longer viewable, add a **second** secret to that client in Google Cloud and use it for `GOOGLE_OAUTH_CLIENT_SECRET`, leaving the one Supabase Auth uses alone.
 5. Vercel Production: `APP_BASE_URL=https://vigor-outreach.vercel.app`; confirm `SENDING_ENABLED=false`, `ALLOWED_DOMAIN`, `UNSUBSCRIBE_SECRET`, `COMPANY_POSTAL_ADDRESS`, `DATABASE_URL`, `DATABASE_CA_CERT` exist.
 6. Create `CRON_SECRET` and `GMAIL_TOKEN_ENC_KEY` without showing them: generate into a private file (`umask 077; openssl rand -hex 32 > cron_secret; openssl rand -base64 32 > token_key`), pipe each into `vercel env add NAME production --sensitive < file`, load `cron_secret` into the Supabase Vault as `cron_secret` with the value passed as a psql variable read from the file (never typed inline), then `shred -u` both files. Verify by name only.

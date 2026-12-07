@@ -1,4 +1,5 @@
 import { withUser } from "@/lib/db/server";
+import { cleanSignature } from "@/lib/gmail/signature-policy";
 import type { Template } from "@/lib/db/types";
 import { liveCampaignCount } from "./save";
 import type { TemplateVarSource } from "./vars";
@@ -53,18 +54,47 @@ export function previewContacts(userId: string, n = 3): Promise<PreviewContact[]
   });
 }
 
-export type Sender = { name: string; email: string };
+/** The sending mailbox's enabled Gmail signature, as buildMime places it (cleaned; never rendered). */
+export type PreviewSignature = { text: string; html: string };
+export type Sender = { name: string; email: string; signature: PreviewSignature | null };
 
-/** "From" for previews: the actor's name and their first mailbox (or their login address). */
+type SignatureCols = { signature_enabled: boolean | null; signature_text: string | null; signature_html: string | null };
+
+/** Mirrors the tick: only an enabled signature with text, html cleaned again. */
+function previewSignature(r: SignatureCols | undefined): PreviewSignature | null {
+  if (!r?.signature_enabled || !r.signature_text?.trim()) return null;
+  const clean = cleanSignature(r.signature_html ?? "");
+  return { text: r.signature_text, html: clean.ok ? clean.html : "" };
+}
+
+/** Preview sender: the user's first mailbox (or their profile email), with its enabled signature. */
 export function senderFor(userId: string): Promise<Sender> {
   return withUser(userId, async (c) => {
-    const { rows } = await c.query<{ full_name: string | null; email: string; mailbox: string | null }>(
-      `select p.full_name, p.email,
-              (select m.email from mailboxes m where m.owner_id = p.id order by m.created_at limit 1) as mailbox
-         from profiles p where p.id = $1`,
+    const { rows } = await c.query<{ full_name: string | null; email: string; mailbox: string | null } & SignatureCols>(
+      `select p.full_name, p.email, m.email as mailbox, m.signature_enabled, m.signature_text, m.signature_html
+         from profiles p
+         left join lateral (
+           select email, signature_enabled, signature_text, signature_html from mailboxes
+            where owner_id = p.id order by created_at limit 1) m on true
+        where p.id = $1`,
       [userId],
     );
     const r = rows[0];
-    return { name: r?.full_name?.trim() || r?.email || "", email: r?.mailbox ?? r?.email ?? "" };
+    return {
+      name: r?.full_name?.trim() || r?.email || "",
+      email: r?.mailbox ?? r?.email ?? "",
+      signature: previewSignature(r),
+    };
+  });
+}
+
+/** A campaign mailbox's enabled signature (RLS: the owner's own, or any for an admin). */
+export function mailboxSignature(userId: string, mailboxId: string): Promise<PreviewSignature | null> {
+  return withUser(userId, async (c) => {
+    const { rows } = await c.query<SignatureCols>(
+      "select signature_enabled, signature_text, signature_html from mailboxes where id = $1",
+      [mailboxId],
+    );
+    return previewSignature(rows[0]);
   });
 }

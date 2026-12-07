@@ -15,7 +15,7 @@ import {
   reviewCheck,
   type CampaignView,
 } from "@/lib/campaign/queries";
-import { senderFor } from "@/lib/template/queries";
+import { mailboxSignature, senderFor } from "@/lib/template/queries";
 import { ContactsStep } from "./contacts-step";
 import { ModeStep } from "./mode-step";
 import { ReviewStep } from "./review-step";
@@ -92,10 +92,12 @@ export default async function NewCampaignPage({
     const contacts = await listEligibleContacts(user.id, camp.id);
     body = <ContactsStep campaignId={camp.id} contacts={contacts} limited={contacts.length >= ELIGIBLE_LIMIT} />;
   } else if (current === "template") {
-    const [templates, contacts, sender] = await Promise.all([
+    const [templates, contacts, sender, signature] = await Promise.all([
       myTemplateOptions(user.id),
       campaignPreviewContacts(user.id, camp.id, 3),
       senderFor(user.id),
+      // The campaign's own mailbox: its enabled signature is what recipients get.
+      mailboxSignature(user.id, camp.mailbox_id),
     ]);
     body = (
       <TemplateStep
@@ -103,7 +105,7 @@ export default async function NewCampaignPage({
         templates={templates}
         selectedId={camp.template?.id ?? null}
         contacts={contacts}
-        sender={{ name: sender.name, email: camp.mailbox.email || sender.email }}
+        sender={{ name: sender.name, email: camp.mailbox.email || sender.email, signature }}
         postalAddress={postalAddress}
       />
     );

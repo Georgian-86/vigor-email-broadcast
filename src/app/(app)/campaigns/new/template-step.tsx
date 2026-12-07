@@ -30,7 +30,7 @@ export function TemplateStep({
   templates: TemplateOption[];
   selectedId: string | null;
   contacts: PreviewContact[];
-  sender: { name: string; email: string };
+  sender: { name: string; email: string; signature: { text: string; html: string } | null };
   postalAddress: string | null;
 }) {
   const router = useRouter();
@@ -80,7 +80,11 @@ export function TemplateStep({
 
   const v = tpl && validateTemplate({ name: tpl.name, subject: tpl.subject, body_text: tpl.body_text, body_html: tpl.body_html });
   const blocking = v && !v.ok ? Object.values(v.errors) : [];
-  const issues = tpl ? lintTemplate(tpl.subject, tpl.body_html ? `${tpl.body_text}\n${tpl.body_html}` : tpl.body_text) : [];
+  const issues = tpl
+    ? lintTemplate(tpl.subject, tpl.body_html ? `${tpl.body_text}\n${tpl.body_html}` : tpl.body_text, {
+        signature: sender.signature?.text,
+      })
+    : [];
 
   return (
     <section aria-label="Template" className="flex flex-col gap-6">
@@ -122,6 +126,7 @@ export function TemplateStep({
             contacts={contacts}
             sender={sender}
             postalAddress={postalAddress}
+            signature={sender.signature}
             emptyHint="Add contacts in the first step to preview with their details."
           />
         )}

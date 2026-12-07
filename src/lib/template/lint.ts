@@ -69,16 +69,27 @@ const URL_RE = /https?:\/\/[^\s<>"')]+|\bwww\.[^\s<>"')]+/gi;
 const PLACEHOLDER_RE = /\{\{\s*([A-Za-z0-9_]+)\s*(\|[^{}]*)?\}\}/g;
 const ACRONYMS = new Set(["ROI", "SEO", "PPC", "CEO", "CTO", "CMO", "CFO", "COO", "B2B", "B2C", "SAAS", "KPI", "CRM"]);
 
-export function lintTemplate(subject: string, body: string): LintIssue[] {
+/**
+ * `opts.signature`: plain text of the sending mailbox's enabled Gmail signature. Its links count
+ * toward the link limit and shortener check (recipients get them too); nothing else in it is linted,
+ * since it is not template text.
+ */
+export function lintTemplate(subject: string, body: string, opts: { signature?: string | null } = {}): LintIssue[] {
   const issues: LintIssue[] = [];
   const all = `${subject}\n${body}`;
+  const sig = opts.signature ?? "";
   const warn = (code: LintIssue["code"], message: string) =>
     issues.push({ code, severity: "warn", message });
 
   const links = all.match(URL_RE) ?? [];
-  if (links.length > 2) warn("too_many_links", `${links.length} links found; more than 2 hurts deliverability.`);
+  const sigLinks = sig.match(URL_RE) ?? [];
+  const total = links.length + sigLinks.length;
+  if (total > 2) {
+    const where = sigLinks.length ? ` (${sigLinks.length} in your signature)` : "";
+    warn("too_many_links", `${total} links found${where}; more than 2 hurts deliverability.`);
+  }
 
-  if (SHORTENER_RE.test(all)) warn("url_shortener", "URL shorteners are commonly flagged as spam; use full links.");
+  if (SHORTENER_RE.test(all) || SHORTENER_RE.test(sig)) warn("url_shortener", "URL shorteners are commonly flagged as spam; use full links.");
 
   if (/<img\b/i.test(all) || /!\[[^\]]*\]\(/.test(all)) warn("image", "Images can hurt deliverability in cold outreach.");
 
