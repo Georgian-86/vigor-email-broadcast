@@ -31,6 +31,8 @@ const DROP_WITH_CONTENT = new Set([
   "img", "script", "style", "head", "title", "template", "noscript", "iframe", "frame", "frameset",
   "object", "embed", "applet", "svg", "math", "video", "audio", "picture", "source", "track", "canvas",
   "map", "area", "textarea", "select", "option", "button", "input", "link", "meta", "base",
+  // Raw-text elements: their content is markup-looking text a mail client may render as markup.
+  "xmp", "noembed", "noframes", "plaintext",
 ]);
 const VOID = new Set(["br", "hr"]);
 const STYLE_PROPS = new Set(["color", "font-weight", "font-style", "font-size", "font-family"]);
@@ -40,6 +42,39 @@ const STYLE_BANNED = ["url(", "expression", "@import", "\\", "/*", "<", ">", "ja
 type CNode =
   | { kind: "text"; value: string }
   | { kind: "el"; tag: string; href?: string; style?: string; children: CNode[] };
+
+const FONT_SIZE_KEYWORDS = new Set(["x-small", "small", "medium", "large", "x-large", "xx-large", "smaller", "larger"]);
+/** Below these, text is effectively invisible (hidden-text spam trick). */
+const MIN_FONT: Record<string, number> = { px: 8, pt: 6, em: 0.6, rem: 0.6, "%": 60 };
+
+/** A readable font size: a known keyword, or a number with a unit at or above MIN_FONT. */
+function readableFontSize(value: string): boolean {
+  const v = value.toLowerCase().replace(/\s*!important$/, "").trim();
+  if (FONT_SIZE_KEYWORDS.has(v)) return true;
+  const m = /^(\d*\.?\d+)(px|pt|em|rem|%)$/.exec(v);
+  return !!m && Number(m[1]) >= MIN_FONT[m[2]];
+}
+
+/** White or transparent text is invisible on the usual white message background. */
+function invisibleColor(value: string): boolean {
+  const v = value.toLowerCase().replace(/\s+/g, "").replace(/!important$/, "");
+  if (v === "white" || v === "transparent") return true;
+  const hex = /^#([0-9a-f]{3,8})$/.exec(v)?.[1];
+  if (hex) {
+    const full = hex.length <= 4 ? [...hex].map((c) => c + c).join("") : hex;
+    if (full.length === 8 && full.slice(6) === "00") return true;
+    return full.slice(0, 6) === "ffffff";
+  }
+  const fn = /^(?:rgba?|hsla?)\(([^)]*)\)$/.exec(v);
+  if (fn) {
+    const parts = fn[1].split(/[,/]/);
+    const alpha = parts[3];
+    if (alpha !== undefined && parseFloat(alpha) === 0) return true;
+    if (v.startsWith("rgb")) return parts.slice(0, 3).every((p) => p === "255" || p === "100%");
+    return parts[2] === "100%"; // hsl(*, *, 100%) is white
+  }
+  return false;
+}
 
 function cleanStyle(raw: string): string | undefined {
   const kept: string[] = [];
@@ -51,6 +86,8 @@ function cleanStyle(raw: string): string | undefined {
     if (!STYLE_PROPS.has(prop) || !value) continue;
     const squashed = value.toLowerCase().replace(/\s+/g, "");
     if (STYLE_BANNED.some((b) => squashed.includes(b))) continue;
+    if (prop === "font-size" && !readableFontSize(value)) continue;
+    if (prop === "color" && invisibleColor(value)) continue;
     kept.push(`${prop}: ${value}`);
   }
   return kept.length ? kept.join("; ") : undefined;
@@ -110,7 +147,8 @@ function convert(nodes: T.ChildNode[]): CNode[] {
     if (tag === "a") {
       const href = n.attrs.find((a) => a.name === "href");
       const clean = href ? cleanHref(href.value) : undefined;
-      if (!clean) {
+      // No visible text left (it wrapped only an image, or a nested anchor emptied it): no link.
+      if (!clean || !textOf(children).trim()) {
         out.push(...children);
         continue;
       }

@@ -38,16 +38,24 @@ export class SignatureFetchError extends Error {
   }
 }
 
+/** Same bound as the OAuth token endpoint calls (oauth.ts): connect and refresh await this fetch. */
+export const SIGNATURE_FETCH_TIMEOUT_MS = 10_000;
+
 /**
  * users.settings.sendAs.get for the mailbox's own address. One request, no retries (NO_RETRY, even
- * if a global retryConfig is set). Returns the raw signature HTML ("" when none is set).
+ * if a global retryConfig is set), aborted after `timeoutMs`. Returns the raw signature HTML ("" when
+ * none is set).
  */
-export async function fetchSendAsSignature(accessToken: string, sendAsEmail: string): Promise<string> {
+export async function fetchSendAsSignature(
+  accessToken: string,
+  sendAsEmail: string,
+  timeoutMs: number = SIGNATURE_FETCH_TIMEOUT_MS,
+): Promise<string> {
   const auth = new google.auth.OAuth2();
   auth.setCredentials({ access_token: accessToken });
   const gmail = google.gmail({ version: "v1", auth });
   try {
-    const res = await gmail.users.settings.sendAs.get({ userId: "me", sendAsEmail }, NO_RETRY);
+    const res = await gmail.users.settings.sendAs.get({ userId: "me", sendAsEmail }, { ...NO_RETRY, timeout: timeoutMs });
     return typeof res.data.signature === "string" ? res.data.signature : "";
   } catch (err) {
     const e = err as { status?: unknown; response?: { status?: unknown } };

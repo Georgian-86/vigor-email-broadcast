@@ -105,7 +105,9 @@ export async function buildMime(m: OutgoingMail): Promise<string> {
   const sig = sigText ? { text: sigText, html: m.signature?.html.trim() || "" } : undefined;
   const textSig = sig ? `-- \n${sig.text}\n\n` : "";
   const text = `${m.text.replace(/\s+$/, "")}\n\n${textSig}${optOut}\n${address}\n`;
-  const htmlSig = sig?.html ? `\n<div>-- <br>\n${sig.html}</div>` : "";
+  // Both parts carry the signature: without cleaned html, the HTML part gets the escaped text.
+  const sigHtmlBody = sig ? sig.html || escapeHtml(sig.text).replace(/\r?\n/g, "<br>") : "";
+  const htmlSig = sig ? `\n<div>-- <br>\n${sigHtmlBody}</div>` : "";
   const html =
     m.html === undefined
       ? undefined

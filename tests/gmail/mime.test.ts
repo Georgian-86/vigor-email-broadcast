@@ -211,6 +211,17 @@ describe("buildMime signature", () => {
     expect(mime).not.toContain("-- <br>");
   });
 
+  it("HTML template, empty signature html: the HTML part falls back to the escaped text", async () => {
+    const mime = await decode({ ...base, html: "<p>Hi Lead</p>", signature: { text: "Dana <Rep> & Co\nHead of Sales", html: "" } });
+    const h = part(mime, "text/html");
+    const sig = h.indexOf("Dana &lt;Rep&gt; &amp; Co<br>Head of Sales");
+    expect(sig).toBeGreaterThan(h.indexOf("-- <br>"));
+    expect(h.indexOf("-- <br>")).toBeGreaterThan(h.indexOf("<p>Hi Lead</p>"));
+    expect(h.indexOf("unsubscribe here")).toBeGreaterThan(sig);
+    expect(h).not.toContain("<Rep>");
+    expect(part(mime, "text/plain")).toContain("-- \nDana <Rep> & Co\nHead of Sales");
+  });
+
   it("an all-whitespace signature text is ignored", async () => {
     const mime = await decode({ ...base, signature: { text: "  \n ", html: "" } });
     expect(mime).not.toContain("-- ");

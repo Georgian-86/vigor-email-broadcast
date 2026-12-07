@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { parseFragment } from "parse5";
 import { SIGNATURE_MAX_BYTES, cleanSignature } from "@/lib/gmail/signature-policy";
 
 const ok = (html: string) => {
@@ -150,5 +151,81 @@ describe("cleanSignature: plain text", () => {
 
   it("collapses whitespace and keeps paragraph breaks", () => {
     expect(ok("<p>Dana\n   Rep</p><p>Sales</p>").text).toBe("Dana Rep\n\nSales");
+  });
+});
+
+describe("cleanSignature: regression table", () => {
+  it.each([
+    ["entity-encoded javascript: scheme", '<a href="&#106;avascript:alert(1)">x</a>', "x"],
+    ["tab-split javascript: scheme", '<a href="java&#x09;script:alert(1)">x</a>', "x"],
+    ["uppercase tag and attributes", '<A HREF="https://vigor.com">x</A><SPAN STYLE="COLOR: red">y</SPAN>', '<a href="https://vigor.com">x</a><span style="color: red">y</span>'],
+    ["CSS hex escape in a value", '<span style="color: r\\65 d">x</span>', "<span>x</span>"],
+    ["CSS escape inside url(", '<span style="font-family: u\\72l(https://t.test/p)">x</span>', "<span>x</span>"],
+    ["entity-encoded url(", '<span style="font-family: url&#40;https://t.test/p)">x</span>', "<span>x</span>"],
+    ["<svg> with a link and style", '<p>a<svg><a href="https://t.test">t</a><style>p{}</style></svg>b</p>', "<p>ab</p>"],
+    ["<math> with a link", '<p>a<math><a href="https://t.test">t</a></math>b</p>', "<p>ab</p>"],
+    ["Outlook conditional comment with an image", '<p>a<!--[if mso]><img src="https://t.test/p.gif"><![endif]-->b</p>', "<p>ab</p>"],
+    ["<xmp> raw text", '<div>a<xmp><img src="https://t.test/p.gif"></xmp>b</div>', "<div>ab</div>"],
+    ["<noembed> raw text", '<p>a<noembed><img src="https://t.test/p.gif"></noembed>b</p>', "<p>ab</p>"],
+    ["duplicate style attributes (first wins, then filtered)", '<span style="color: red" style="background: url(x)">x</span>', '<span style="color: red">x</span>'],
+  ])("%s", (_name, input, expected) => {
+    expect(ok(input).html).toBe(expected);
+  });
+
+  it.each([
+    ["https", '<a href="https://vigor.com/&quot; onclick=&quot;alert(1)">t</a>'],
+    ["mailto", '<a href="mailto:a@vigor.com&quot; onmouseover=&quot;alert(1)">t</a>'],
+    ["tel", '<a href="tel:+1555&quot; onclick=&quot;alert(1)">t</a>'],
+  ])("&quot; in a %s href cannot break out of the attribute", (_scheme, input) => {
+    const out = ok(input).html;
+    const frag = parseFragment(out);
+    const a = frag.childNodes[0] as unknown as { tagName?: string; attrs: { name: string }[] };
+    if (a.tagName) expect(a.attrs.map((x) => x.name)).toEqual(["href"]);
+    expect(out).not.toMatch(/"\s+on\w+=/);
+    expect(ok(out).html).toBe(out); // stable
+  });
+});
+
+describe("cleanSignature: hidden text", () => {
+  it.each([
+    ["font-size: 1px", "<span>x</span>"],
+    ["font-size: 7.5px", "<span>x</span>"],
+    ["font-size: 5pt", "<span>x</span>"],
+    ["font-size: 0", "<span>x</span>"],
+    ["font-size: 0.5em", "<span>x</span>"],
+    ["font-size: 50%", "<span>x</span>"],
+    ["font-size: 0.4rem", "<span>x</span>"],
+    ["font-size: calc(1px)", "<span>x</span>"],
+    ["font-size: 8px", '<span style="font-size: 8px">x</span>'],
+    ["font-size: 6pt", '<span style="font-size: 6pt">x</span>'],
+    ["font-size: 0.8em", '<span style="font-size: 0.8em">x</span>'],
+    ["font-size: 90%", '<span style="font-size: 90%">x</span>'],
+    ["font-size: small", '<span style="font-size: small">x</span>'],
+  ])("%s", (decl, expected) => {
+    expect(ok(`<span style="${decl}">x</span>`).html).toBe(expected);
+  });
+
+  it.each(["#fff", "#FFFFFF", "white", "WHITE", "rgb(255, 255, 255)", "rgba(255,255,255,1)", "transparent", "rgba(0, 0, 0, 0)", "#ffffff00"])(
+    "drops color: %s",
+    (color) => {
+      expect(ok(`<span style="color: ${color}; font-weight: bold">x</span>`).html).toBe('<span style="font-weight: bold">x</span>');
+    },
+  );
+
+  it("keeps ordinary colors", () => {
+    expect(ok('<span style="color: #222">x</span>').html).toBe('<span style="color: #222">x</span>');
+    expect(ok('<span style="color: rgb(34, 34, 34)">x</span>').html).toBe('<span style="color: rgb(34, 34, 34)">x</span>');
+  });
+});
+
+describe("cleanSignature: empty links", () => {
+  it("nested anchors leave no empty anchor", () => {
+    const r = ok('<a href="https://x.test/a"><a href="https://y.test/b">t</a></a>');
+    expect(r.html).toBe('<a href="https://y.test/b">t</a>');
+  });
+
+  it("a link with no text (e.g. it wrapped only an image) is dropped", () => {
+    expect(ok('<p>Dana <a href="https://vigor.com"><img src="https://t.test/logo.png"></a></p>').html).toBe("<p>Dana </p>");
+    expect(ok('<p><a href="https://vigor.com"> <br> </a>x</p>').html).not.toContain("<a");
   });
 });

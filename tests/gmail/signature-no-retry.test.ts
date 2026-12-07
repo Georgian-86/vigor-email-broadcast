@@ -8,21 +8,21 @@ afterEach(() => {
   google.options({ fetchImplementation: undefined, retry: undefined, retryConfig: undefined } as never);
 });
 
-async function run(respond: (url: string) => Promise<Response>) {
+async function run(respond: (url: string, init?: RequestInit) => Promise<Response>, timeoutMs?: number) {
   let hits = 0;
   const urls: string[] = [];
   google.options({
     retry: true,
     retryConfig: { retry: 3, httpMethodsToRetry: ["GET"], statusCodesToRetry: [[100, 199], [429, 429], [500, 599]], retryDelay: 1 },
-    fetchImplementation: (async (url: string | URL | Request) => {
+    fetchImplementation: (async (url: string | URL | Request, init?: RequestInit) => {
       const u = String(url);
       if (!u.includes("/gmail/")) throw new Error(`unexpected request to ${u}`);
       hits++;
       urls.push(u);
-      return respond(u);
+      return respond(u, init);
     }) as unknown as typeof fetch,
   } as never);
-  const result = await fetchSendAsSignature("AT-SECRET", "maya@vigor.test").then(
+  const result = await fetchSendAsSignature("AT-SECRET", "maya@vigor.test", timeoutMs).then(
     (sig) => ({ sig, err: undefined }),
     (err) => ({ sig: undefined, err }),
   );
@@ -66,5 +66,27 @@ describe("fetchSendAsSignature with the real googleapis/gaxios stack", () => {
     expect(forbidden.err.code).toBe("gmail_forbidden");
     expect(JSON.stringify([forbidden.err.message, forbidden.err.code])).not.toContain("AT-SECRET");
     expect((await run(async () => json(404, { error: { code: 404 } }))).err.code).toBe("gmail_not_found");
+  });
+
+  it("a hanging request is aborted by the timeout: one request, gmail_error", async () => {
+    const started = Date.now();
+    const { hits, err } = await run(
+      (_u, init) =>
+        new Promise<Response>((_, reject) => {
+          const signal = init?.signal;
+          if (!signal) return; // no timeout wired: hangs forever and the test times out
+          signal.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+        }),
+      50,
+    );
+    expect(hits).toBe(1);
+    expect(err).toBeInstanceOf(SignatureFetchError);
+    expect(err.code).toBe("gmail_error");
+    expect(Date.now() - started).toBeLessThan(2000);
+  }, 3000);
+
+  it("defaults to the 10 s timeout used for the token endpoint", async () => {
+    const { SIGNATURE_FETCH_TIMEOUT_MS } = await import("@/lib/gmail/signature");
+    expect(SIGNATURE_FETCH_TIMEOUT_MS).toBe(10_000);
   });
 });

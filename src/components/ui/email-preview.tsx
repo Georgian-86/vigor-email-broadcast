@@ -68,7 +68,9 @@ export function EmailPreview({ from, to, subject, text, html, view = "text", pos
   const palette = usePalette();
   const showHtml = view === "html" && html != null;
   const sig = signature?.text.trim() ? signature : null;
-  const htmlWithSig = html != null && sig?.html ? `${html}\n<div>-- <br>\n${sig.html}</div>` : html;
+  // Same as buildMime: without cleaned html, the escaped text stands in for it.
+  const sigHtml = sig ? sig.html || sig.text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\r?\n/g, "<br>") : "";
+  const htmlWithSig = html != null && sig ? `${html}\n<div>-- <br>\n${sigHtml}</div>` : html;
   return (
     <article aria-label="Email preview" className={cn("flex flex-col rounded-md bg-surface-1 shadow-raised", className)}>
       <dl className="flex flex-col gap-1 border-b border-border px-6 py-4 text-sm">
