@@ -1,0 +1,12 @@
+From: postmaster@example.com
+Subject: Relayed: Quick question
+Content-Type: multipart/report; report-type=delivery-status; boundary="r"
+
+--r
+Content-Type: message/delivery-status
+
+Final-Recipient: rfc822;ok@example.com
+Action: relayed
+Status: 2.0.0
+
+--r--

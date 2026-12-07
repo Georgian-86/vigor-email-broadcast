@@ -90,14 +90,14 @@ export type MailboxAuth =
 
 const TOKEN_ENDPOINT = "https://oauth2.googleapis.com/token";
 
-const SCOPES = [
+export const DWD_SCOPES = [
   "https://www.googleapis.com/auth/gmail.compose",
   "https://www.googleapis.com/auth/gmail.readonly",
 ];
 
 type Env = Record<string, string | undefined>;
 
-function statusOf(err: unknown): number | undefined {
+export function statusOf(err: unknown): number | undefined {
   const e = err as { status?: unknown; code?: unknown; response?: { status?: unknown } };
   for (const v of [e?.status, e?.response?.status, e?.code]) {
     if (typeof v === "number") return v;
@@ -106,7 +106,7 @@ function statusOf(err: unknown): number | undefined {
 }
 
 /** OAuth error code when the failure came from the token endpoint, else undefined. */
-function oauthErrorOf(err: unknown): string | undefined {
+export function oauthErrorOf(err: unknown): string | undefined {
   const e = err as {
     response?: { data?: { error?: unknown } };
     config?: { url?: unknown };
@@ -145,7 +145,7 @@ function wrap(err: unknown): GmailSendError | GmailAuthError {
 // At-most-once: no gaxios retry, even if a global google.options({ retryConfig }) is set.
 const NO_RETRY = { retry: false, retryConfig: { retry: 0, noResponseRetries: 0 } } as const;
 
-function decodeKey(b64: string | undefined): { client_email: string; private_key: string } {
+export function decodeKey(b64: string | undefined): { client_email: string; private_key: string } {
   if (!b64) throw new GmailConfigError("GOOGLE_SA_KEY_B64 is not set");
   let key: unknown;
   try {
@@ -185,7 +185,7 @@ export function gmailSenderFor(
       const auth = new google.auth.JWT({
         email: key.client_email,
         key: key.private_key,
-        scopes: SCOPES,
+        scopes: DWD_SCOPES,
         subject: mailbox,
       });
       gmail = google.gmail({ version: "v1", auth });

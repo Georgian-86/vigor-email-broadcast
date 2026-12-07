@@ -1,0 +1,25 @@
+From: Mail Delivery Subsystem <mailer-daemon@googlemail.com>
+To: rita@vigor.test
+Subject: Delivery Status Notification (Delay)
+Content-Type: multipart/report; boundary="b1"; report-type=delivery-status
+
+--b1
+Content-Type: text/plain
+
+Message temporarily rejected. We'll keep trying.
+
+--b1
+Content-Type: message/delivery-status
+
+Reporting-MTA: dns; googlemail.com
+
+Final-Recipient: rfc822; slow@example.org
+Action: delayed
+Status: 4.4.1
+Will-Retry-Until: Wed, 09 Dec 2026 02:00:05 -0800 (PST)
+
+--b1
+Content-Type: text/rfc822-headers
+
+Message-ID: <7c9e6679-7425-40de-944b-e07fc1f90ae7@vigor.test>
+--b1--

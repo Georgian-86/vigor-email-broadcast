@@ -24,7 +24,6 @@ export function isAttachmentMime(s: string): s is AttachmentMime {
 export function filenameProblem(name: string): string | null {
   if (!name.trim()) return "filename_empty";
   if (name.length > MAX_ATTACHMENT_FILENAME) return "filename_too_long";
-  // eslint-disable-next-line no-control-regex
   if (/[\u0000-\u001f\u007f]/.test(name)) return "filename_control_char";
   if (/[\\/]/.test(name)) return "filename_path";
   return null;

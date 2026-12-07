@@ -1,0 +1,6 @@
+From: MAILER-DAEMON@mail.example.net
+To: rita@vigor.test
+X-Failed-Recipients: who@example.net
+Subject: Mail delivery failed: returning message to sender
+
+This message was created automatically by mail delivery software.
