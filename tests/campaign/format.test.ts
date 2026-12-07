@@ -1,0 +1,64 @@
+import { describe, expect, it } from "vitest";
+import { queuedNote, windowSummary } from "@/lib/campaign/format";
+
+const KOL_SEND_NOW = {
+  timezone: "Asia/Kolkata",
+  window_start: "00:00",
+  window_end: "24:00",
+  send_days: [1, 2, 3, 4, 5, 6, 7],
+};
+const NY_WORK = {
+  timezone: "America/New_York",
+  window_start: "09:00",
+  window_end: "17:00",
+  send_days: [1, 2, 3, 4, 5],
+};
+
+describe("windowSummary", () => {
+  it("reads 'any time' for the Send now window", () => {
+    expect(windowSummary(KOL_SEND_NOW)).toBe("any time");
+    expect(windowSummary({ ...KOL_SEND_NOW, window_start: "00:00:00", window_end: "24:00:00" })).toBe("any time");
+  });
+  it("spells out a working-hours window", () => {
+    expect(windowSummary(NY_WORK)).toBe("09:00 to 17:00 (New York), Mon to Fri");
+    expect(windowSummary({ ...KOL_SEND_NOW, window_start: "05:00", window_end: "17:00" })).toBe(
+      "05:00 to 17:00 (Kolkata), every day",
+    );
+  });
+});
+
+describe("queuedNote", () => {
+  // Mon 7 Dec 2026, 15:00 UTC = 10:00 New York.
+  const now = new Date("2026-12-07T15:00:00Z");
+  const base = { ...NY_WORK, status: "running", start_at: null as Date | null };
+
+  it("paused waits for resume, whatever the window", () => {
+    expect(queuedNote({ ...base, status: "paused" }, now)).toBe("Waiting for resume");
+  });
+  it("closed window waits for the window", () => {
+    expect(queuedNote(base, new Date("2026-12-07T23:00:00Z"))).toBe("Waiting for the window");
+    expect(queuedNote(base, new Date("2026-12-12T15:00:00Z"))).toBe("Waiting for the window"); // Saturday
+  });
+  it("open window sends a few minutes apart", () => {
+    expect(queuedNote(base, now)).toBe("Sending a few minutes apart");
+    expect(queuedNote({ ...base, status: "scheduled" }, now)).toBe("Sending a few minutes apart");
+  });
+  it("Send now is always sending, at any hour", () => {
+    expect(queuedNote({ ...KOL_SEND_NOW, status: "running", start_at: null }, new Date("2026-12-06T18:30:00Z"))).toBe(
+      "Sending a few minutes apart",
+    );
+  });
+  it("a future start waits for the start", () => {
+    expect(queuedNote({ ...base, status: "scheduled", start_at: new Date("2026-12-08T15:00:00Z") }, now)).toBe(
+      "Waiting for the start",
+    );
+  });
+  it("finished campaigns have nothing waiting", () => {
+    expect(queuedNote({ ...base, status: "completed" }, now)).toBe("Nothing left to send");
+    expect(queuedNote({ ...base, status: "cancelled" }, now)).toBe("Nothing left to send");
+    expect(queuedNote({ ...base, status: "draft" }, now)).toBe("Not scheduled yet");
+  });
+  it("an unreadable window reads as waiting for the window", () => {
+    expect(queuedNote({ ...base, timezone: "Mars/Olympus" }, now)).toBe("Waiting for the window");
+  });
+});

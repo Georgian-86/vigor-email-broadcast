@@ -33,7 +33,12 @@ const SET_B = [
   "pavel.novak@redcliff-works.example",
 ];
 const TEMPLATE_NAMES = ["Agency intro", "Studio intro", "Q1 studio note", "Q1 studio note (copy)"];
-const CAMPAIGN_NAMES = ["Spring agency outreach", "Q1 studio outreach", "Harbor studios, January"];
+const CAMPAIGN_NAMES = [
+  "Spring agency outreach",
+  "Q1 studio outreach",
+  "Harbor studios, January",
+  "Harbor studios, now",
+];
 
 const LINT_TEMPLATE = {
   name: "Agency intro",
@@ -366,8 +371,12 @@ test.describe("end to end", () => {
     await page.getByRole("radio", { name: /Send automatically/ }).click();
     await page.getByRole("button", { name: "Continue" }).click();
 
-    // Schedule: the browser's zone is picked for a fresh draft.
+    // Schedule: Send now is the default; Schedule for later reveals the fields, with the
+    // browser's zone picked for a fresh draft.
     await expect(page.locator('[aria-current="step"]')).toContainText("Schedule");
+    await expect(page.getByRole("radio", { name: /Send now/ })).toHaveAttribute("aria-checked", "true");
+    await expect(page.getByLabel("Start date")).toHaveCount(0);
+    await page.getByRole("radio", { name: /Schedule for later/ }).click();
     await expect(page.getByRole("combobox", { name: "Timezone" })).toHaveText(/New York/);
     await page.getByLabel("Start date").fill("2027-02-01");
     await page.getByLabel("Start time").fill("10:00");
@@ -421,6 +430,81 @@ test.describe("end to end", () => {
         ).rows.map((r) => r.status),
       )
       .toEqual(["cancelled", "cancelled", "cancelled", "cancelled"]);
+  });
+
+  test("Send now is the default: scheduling without touching a field starts now, still paced", async ({ page }) => {
+    await page.goto("/campaigns/new");
+    await page.getByLabel("Campaign name").fill("Harbor studios, now");
+    await page.getByRole("button", { name: "Start with contacts" }).click();
+
+    await expect(page.locator('[aria-current="step"]')).toContainText("Contacts");
+    for (const email of [SET_A[3][0], SET_A[4][0]]) {
+      await page.getByRole("row", { name: new RegExp(email.replace(/\./g, "\\.")) }).click();
+    }
+    await page.getByRole("button", { name: "Continue with 2 contacts" }).click();
+
+    await expect(page.locator('[aria-current="step"]')).toContainText("Template");
+    await page.getByRole("combobox", { name: "Template" }).click();
+    await page.getByRole("option", { name: "Studio intro" }).click();
+    await page.getByRole("button", { name: "Continue" }).click();
+
+    await expect(page.locator('[aria-current="step"]')).toContainText("Mode");
+    await page.getByRole("radio", { name: /Send automatically/ }).click();
+    await page.getByRole("button", { name: "Continue" }).click();
+
+    // Schedule: Send now is preselected, with no fields and the pacing note.
+    await expect(page.locator('[aria-current="step"]')).toContainText("Schedule");
+    const sendNow = page.getByRole("radio", { name: /Send now/ });
+    await expect(sendNow).toHaveAttribute("aria-checked", "true");
+    await expect(sendNow).toContainText("Emails go out one at a time, a few minutes apart, within today's limit.");
+    await expect(page.getByLabel("Window opens")).toHaveCount(0);
+    await settle(page);
+    await shot(page, "wizard-schedule-send-now-dark");
+    await page.getByRole("button", { name: "Continue" }).click();
+
+    // Review
+    await expect(page.locator('[aria-current="step"]')).toContainText("Review");
+    const review = page.getByRole("region", { name: "Review" });
+    await expect(review.getByText("Any time, every day")).toBeVisible();
+    await expect(review.getByText("Right away")).toBeVisible();
+    const before = Date.now();
+    await page.getByRole("button", { name: "Send 2 emails now" }).click();
+
+    // Detail: queued due now, the start recorded, the window reads "any time".
+    await expect(page).toHaveURL(/\/campaigns\/[0-9a-f-]{36}$/);
+    const id = page.url().split("/").pop()!;
+    await expect(page.locator("main header").getByText("Scheduled", { exact: true })).toBeVisible();
+    await expect(page.locator("main header")).toContainText(`Send automatically from ${MAILBOX}, any time.`);
+    await expect(page.getByText("Sending a few minutes apart")).toBeVisible();
+    type Row = { timezone: string; window_start: string; window_end: string; send_days: number[]; start_at: Date };
+    const camp = await pool.query<Row>(
+      "select timezone, window_start::text, window_end::text, send_days, start_at from campaigns where id = $1",
+      [id],
+    );
+    expect(camp.rows[0]).toMatchObject({
+      timezone: "America/New_York",
+      window_start: "00:00:00",
+      window_end: "24:00:00",
+      send_days: [1, 2, 3, 4, 5, 6, 7],
+    });
+    expect(camp.rows[0].start_at.getTime()).toBeGreaterThanOrEqual(before - 5000);
+    const msgs = await pool.query<{ status: string; due_at: Date }>(
+      "select m.status, m.due_at from messages m join campaign_contacts cc on cc.id = m.campaign_contact_id where cc.campaign_id = $1",
+      [id],
+    );
+    expect(msgs.rows).toHaveLength(2);
+    for (const m of msgs.rows) {
+      expect(m.status).toBe("queued");
+      expect(Math.abs(m.due_at.getTime() - camp.rows[0].start_at.getTime())).toBeLessThan(5000);
+    }
+    await page.goto("/campaigns");
+    await expect(page.getByRole("row", { name: /Harbor studios, now/ })).toBeVisible();
+
+    // Leave the contacts free for the specs that follow.
+    await page.goto(`/campaigns/${id}`);
+    await page.getByRole("button", { name: "Cancel campaign" }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Cancel campaign" }).click();
+    await expect(page.locator("main header").getByText("Cancelled", { exact: true })).toBeVisible();
   });
 
   test("review lists contacts that would render with a blank", async ({ page }) => {

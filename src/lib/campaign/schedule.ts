@@ -148,7 +148,11 @@ export async function scheduleCampaign(
 
     // campaigns_all with_check: the campaign's mailbox must be the actor's own (or the actor is an
     // admin). A rep pointing a campaign at a teammate's mailbox fails here with an RLS error.
-    await c.query("update campaigns set status = 'scheduled' where id = $1", [camp.id]);
+    // Send now saves no start_at: record when it actually started.
+    await c.query("update campaigns set status = 'scheduled', start_at = coalesce(start_at, $2) where id = $1", [
+      camp.id,
+      now,
+    ]);
 
     // Admins pass RLS on any mailbox; a campaign still only sends from its owner's mailbox.
     const mb = await c.query<{ owner_id: string }>("select owner_id from mailboxes where id = $1", [camp.mailbox_id]);

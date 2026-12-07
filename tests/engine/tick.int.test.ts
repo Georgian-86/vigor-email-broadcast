@@ -362,6 +362,27 @@ describe("runTick: message checks after claim", () => {
     expect(mb.next_send_at).toBeNull();
   });
 
+  // Send now: window 00:00-24:00 every day. Asia/Kolkata is UTC+5:30, so these are local
+  // 00:00, 12:00 and 23:59:59 on Mon 7 Dec 2026.
+  for (const [local, iso] of [
+    ["00:00", "2026-12-06T18:30:00Z"],
+    ["12:00", "2026-12-07T06:30:00Z"],
+    ["23:59:59", "2026-12-07T18:29:59Z"],
+  ] as const) {
+    it(`Send now window is open at ${local} Asia/Kolkata: sends`, async () => {
+      const s = await seed();
+      await pool.query(
+        "update campaigns set timezone = 'Asia/Kolkata', window_start = '00:00', window_end = '24:00' where id = $1",
+        [s.campaignId],
+      );
+      const f = fakeSender();
+      const r = await runTick(deps(f.senderFor, { now: () => new Date(iso) }));
+      expect(r.deferred).toBe(0);
+      expect(f.calls).toHaveLength(1);
+      expect((await msg(s.messageId)).status).toBe("sent");
+    });
+  }
+
   it("contact suppressed after queueing: cancelled, sender not called", async () => {
     const s = await seed();
     await pool.query("insert into suppressions (kind, value, reason) values ('email', $1, 'unsubscribe')", [s.email]);

@@ -329,6 +329,32 @@ describe("scheduleCampaign", () => {
   it("refuses a window that can never send", async () => {
     const c = await draft({ window: ["17:00", "09:00"] });
     await expect(scheduleCampaign(c.id, rep)).rejects.toMatchObject({ code: "invalid_window" });
+    const empty = await draft({ window: ["09:00", "09:00"] });
+    await expect(scheduleCampaign(empty.id, rep)).rejects.toMatchObject({ code: "invalid_window" });
+  });
+
+  it("Send now (always-open window, no start_at) queues due now at any local hour and records the start", async () => {
+    // Asia/Kolkata is UTC+5:30: local 00:00, 12:00 and 23:59:59 on a Sunday.
+    for (const nowIso of ["2026-12-05T18:30:00Z", "2026-12-06T06:30:00Z", "2026-12-06T18:29:59Z"]) {
+      const now = new Date(nowIso);
+      const c = await draft({ window: ["00:00", "24:00"], contacts: [{}, {}] });
+      await q("update campaigns set timezone = 'Asia/Kolkata' where id = $1", [c.id]);
+      expect(await scheduleCampaign(c.id, rep, now)).toEqual({ queued: 2 });
+      for (const m of await messages(c.id)) expect(m.due_at).toEqual(now);
+      const [row] = await q<{ start_at: Date; window_end: string }>(
+        "select start_at, window_end::text as window_end from campaigns where id = $1",
+        [c.id],
+      );
+      expect(row).toEqual({ start_at: now, window_end: "24:00:00" });
+    }
+  });
+
+  it("keeps a start_at the rep chose", async () => {
+    const startAt = new Date("2030-01-07T10:00:00Z");
+    const c = await draft({ startAt, contacts: [{}] });
+    await scheduleCampaign(c.id, rep, new Date("2029-12-30T00:00:00Z"));
+    const [row] = await q<{ start_at: Date }>("select start_at from campaigns where id = $1", [c.id]);
+    expect(row.start_at).toEqual(startAt);
   });
 });
 

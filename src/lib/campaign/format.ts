@@ -1,4 +1,5 @@
 import { formatInTimeZone } from "date-fns-tz";
+import { isAlwaysOpen, isWithinWindow, type WindowConfig } from "@/lib/engine/pacing";
 
 /** Common sending timezones for the Schedule step; the campaign's own zone is always added. */
 export const TIMEZONES = [
@@ -51,6 +52,29 @@ export function dayList(days: number[]): string {
   const contiguous = d.length > 2 && d.every((x, i) => i === 0 || x === d[i - 1] + 1);
   if (contiguous) return `${DAY[d[0] - 1]} to ${DAY[d[d.length - 1] - 1]}`;
   return d.map((x) => DAY[x - 1]).join(", ");
+}
+
+const hhmm = (t: string) => t.slice(0, 5);
+
+/** "09:00 to 17:00 (New York), Mon to Fri", or "any time" for the Send now window. */
+export function windowSummary(c: WindowConfig): string {
+  if (isAlwaysOpen(c)) return "any time";
+  return `${hhmm(c.window_start)} to ${hhmm(c.window_end)} (${tzLabel(c.timezone)}), ${dayList(c.send_days)}`;
+}
+
+/** The campaign detail's Queued sub-label: why queued messages have not gone yet. */
+export function queuedNote(c: WindowConfig & { status: string; start_at: Date | null }, now: Date): string {
+  if (c.status === "paused") return "Waiting for resume";
+  if (c.status === "draft") return "Not scheduled yet";
+  if (c.status !== "scheduled" && c.status !== "running") return "Nothing left to send";
+  if (c.start_at && c.start_at > now) return "Waiting for the start";
+  let open = false;
+  try {
+    open = isWithinWindow(now, c);
+  } catch {
+    open = false;
+  }
+  return open ? "Sending a few minutes apart" : "Waiting for the window";
 }
 
 /** "Mon 7 Dec 2026, 09:30" in the campaign's timezone. */

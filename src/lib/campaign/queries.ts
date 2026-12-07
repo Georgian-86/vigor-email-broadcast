@@ -13,6 +13,8 @@ export type CampaignListRow = {
   created_at: Date;
   start_at: Date | null;
   timezone: string;
+  /** Send now (always-open window): a draft with no start_at starts when scheduled. */
+  send_now: boolean;
   mailbox_email: string;
   contacts: number;
   messages: number;
@@ -23,7 +25,9 @@ export type CampaignListRow = {
 export function listCampaigns(userId: string): Promise<CampaignListRow[]> {
   return withUser(userId, async (c) => {
     const { rows } = await c.query<CampaignListRow>(
-      `select ca.id, ca.name, ca.status, ca.mode, ca.created_at, ca.start_at, ca.timezone, mb.email as mailbox_email,
+      `select ca.id, ca.name, ca.status, ca.mode, ca.created_at, ca.start_at, ca.timezone,
+              (ca.window_start = '00:00' and ca.window_end = '24:00' and ca.send_days @> '{1,2,3,4,5,6,7}') as send_now,
+              mb.email as mailbox_email,
               (select count(*)::int from campaign_contacts cc where cc.campaign_id = ca.id) as contacts,
               coalesce(m.total, 0) as messages, coalesce(m.done, 0) as done
          from campaigns ca

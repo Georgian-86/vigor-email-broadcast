@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { useRouter } from "next/navigation";
-import { CalendarClock } from "lucide-react";
+import { CalendarClock, Send } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Callout } from "@/components/ui/callout";
 import { ICON } from "@/components/ui/icon";
@@ -19,9 +19,12 @@ export function ScheduleButton({
   disabled,
   attachments = 0,
   back,
+  startsNow = false,
 }: {
   campaignId: string;
   label: string;
+  /** Send now: the queue starts at once (still paced), so say "Started", not "Scheduled". */
+  startsNow?: boolean;
   disabled: boolean;
   /** Number of attached files; scheduling then needs the rep's explicit acknowledgement (R7). */
   attachments?: number;
@@ -44,7 +47,8 @@ export function ScheduleButton({
     try {
       const res = await scheduleAction(campaignId, { attachmentsAcknowledged: needsAck && acknowledged });
       if (res.ok) {
-        toast({ title: `Scheduled ${res.queued} ${res.queued === 1 ? "email" : "emails"}`, tone: "success" });
+        const what = `${res.queued} ${res.queued === 1 ? "email" : "emails"}`;
+        toast({ title: startsNow ? `Started ${what}` : `Scheduled ${what}`, tone: "success" });
         router.push(`/campaigns/${campaignId}`);
         return;
       }
@@ -89,7 +93,13 @@ export function ScheduleButton({
         </Callout>
       )}
       <WizardFooter back={back}>
-        <Button variant="primary" icon={<CalendarClock {...ICON} />} disabled={disabled || (needsAck && !acknowledged)} loading={busy} onClick={schedule}>
+        <Button
+          variant="primary"
+          icon={startsNow ? <Send {...ICON} /> : <CalendarClock {...ICON} />}
+          disabled={disabled || (needsAck && !acknowledged)}
+          loading={busy}
+          onClick={schedule}
+        >
           {label}
         </Button>
       </WizardFooter>

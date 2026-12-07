@@ -25,8 +25,12 @@ import { StartForm } from "./start-form";
 import { TemplateStep } from "./template-step";
 import { STEP_LABEL, WIZARD_STEPS, type WizardStep } from "./wizard-footer";
 import { liveSendingEnabled } from "@/lib/gmail/client";
+import { isAlwaysOpen } from "@/lib/engine/pacing";
 
 export const metadata = { title: "New campaign" };
+
+/** What "Schedule for later" starts from when the saved window is Send now's. */
+const LATER_DEFAULTS = { windowStart: "09:00", windowEnd: "17:00", sendDays: [1, 2, 3, 4, 5] };
 
 const STEP_TITLE: Record<WizardStep, string> = {
   contacts: "Who should receive this?",
@@ -109,19 +113,24 @@ export default async function NewCampaignPage({
   } else if (current === "mode") {
     body = <ModeStep campaignId={camp.id} mode={camp.mode} />;
   } else if (current === "schedule") {
+    // Send now is the default, and stays chosen once saved (always-open window, no start_at).
+    const sendNow = isAlwaysOpen(camp);
     const fresh = camp.start_at === null;
     const start = camp.start_at ?? new Date();
+    // The always-open window is not a sensible starting point for "Schedule for later".
+    const later = sendNow
+      ? LATER_DEFAULTS
+      : { windowStart: camp.window_start, windowEnd: camp.window_end, sendDays: camp.send_days };
     body = (
       <ScheduleStep
         campaignId={camp.id}
-        detectTimezone={fresh && camp.timezone === "UTC"}
+        detectTimezone={fresh && !sendNow && camp.timezone === "UTC"}
         initial={{
+          when: fresh || sendNow ? "now" : "later",
           startDate: formatInTimeZone(start, camp.timezone, "yyyy-MM-dd"),
-          startTime: fresh ? camp.window_start : formatInTimeZone(start, camp.timezone, "HH:mm"),
+          startTime: fresh ? later.windowStart : formatInTimeZone(start, camp.timezone, "HH:mm"),
           timezone: camp.timezone,
-          windowStart: camp.window_start,
-          windowEnd: camp.window_end,
-          sendDays: camp.send_days,
+          ...later,
         }}
       />
     );
