@@ -74,6 +74,17 @@ describe("evaluateBreaker", () => {
     expect(ev[0].payload).toMatchObject({ reason: "breaker:3_of_50", bounces_last50: 3 });
   });
 
+  it.each(["drafted", "unknown"])("3 bounces on %s rows trip even with no 'sent' rows at all", async (status) => {
+    await sends(3, { bounced: 3, status });
+    expect(await evaluate()).toBe("breaker:3_of_50");
+  });
+
+  it("with fewer than 50 sends, every bounce since the last reset counts", async () => {
+    await sends(5);
+    await sends(3, { bounced: 3, status: "unknown", agoStart: 60 });
+    expect(await evaluate()).toBe("breaker:3_of_50");
+  });
+
   it("bounces older than the last 50 sends do not count toward 3-of-50", async () => {
     await sends(50, { agoStart: 0 });
     // Older than both windows: before the last 50 sends and more than 7 days ago.

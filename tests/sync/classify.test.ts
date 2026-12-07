@@ -88,6 +88,35 @@ describe("isAutoReply", () => {
 });
 
 describe("replyKeyword / ownWords", () => {
+  it("ignores 'unsubscribe' in a Google Group footer below the prospect's words", () => {
+    const text = [
+      "Yes please, send the deck over.",
+      "",
+      "--",
+      "You received this message because you are subscribed to the Google Groups \"Sales\" group.",
+      "To unsubscribe from this group and stop receiving emails from it, send an email to sales+unsubscribe@acme.com.",
+    ].join("\n");
+    expect(replyKeyword(text)).toBeNull();
+  });
+
+  it("ignores a group footer even without the signature delimiter", () => {
+    expect(
+      replyKeyword("Sounds good.\nYou received this message because you are subscribed to the Google Groups \"x\" group.\nTo unsubscribe from this group, send an email to x+unsubscribe@acme.com."),
+    ).toBeNull();
+  });
+
+  it("ignores a signature disclaimer that mentions unsubscribing", () => {
+    expect(replyKeyword("Let's talk Thursday.\n-- \nAsha Rao | Acme\nTo unsubscribe from our newsletter visit acme.com/prefs")).toBeNull();
+  });
+
+  it("still honours an opt-out the prospect wrote above the signature", () => {
+    expect(replyKeyword("Please remove me from your list.\n-- \nAsha")).toBe("unsubscribe");
+  });
+
+  it("strips our footer quoted with a curly apostrophe", () => {
+    expect(replyKeyword("Interested!\nIf you\u2019d rather not hear from me, unsubscribe here: https://x.test/u/abc")).toBeNull();
+  });
+
   const quotedFooter =
     "Sounds great, let's talk Tuesday.\n\nOn Mon, Dec 7, 2026 at 10:00 AM Rita Rep <rita@vigor.test> wrote:\n> Hi Asha,\n> If you'd rather not hear from me, unsubscribe here: https://app.test/u/abc.def\n> 1 Main St";
 

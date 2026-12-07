@@ -54,7 +54,7 @@ export interface SyncResult {
 const LEASE_MINUTES = 5;
 const LOOKBACK_OVERLAP_MS = 60 * 60_000;
 const MAX_LOOKBACK_MS = 7 * 86_400_000;
-const LIST_MAX = 500;
+const LIST_MAX = 2000;
 const BOUNCE_MATCH_DAYS = 30;
 const PRUNE_DAYS = 30;
 
@@ -116,43 +116,41 @@ const SENT_SELECT = `select m.gmail_thread_id as thread_id, m.id as message_id, 
    join campaign_contacts cc on cc.id = m.campaign_contact_id
    join contacts co on co.id = cc.contact_id`;
 
-/** S6 match order: our Message-ID, then the thread, then the failed recipient (30 days). */
+/**
+ * S6 match order: our Message-ID, then the thread, then the failed recipient (30 days). Each tier
+ * keeps only rows whose contact is a failed recipient (a DSN about someone else proves nothing)
+ * and falls through to the next tier when that leaves none.
+ */
 async function matchBounce(
   c: PoolClient,
   mailboxId: string,
   ref: InboundRef,
   b: { recipients: string[]; originalMessageId: string | null },
 ): Promise<SentRow | null> {
-  const statuses = "m.status in ('sent', 'drafted', 'unknown')";
-  const candidates: SentRow[] = [];
+  if (!b.recipients.length) return null;
+  const statuses = "m.status in ('sent', 'drafted', 'unknown') and co.email = any($3::text[])";
   if (b.originalMessageId) {
-    candidates.push(
-      ...(await c.query<SentRow>(`${SENT_SELECT} where m.id = $1 and m.mailbox_id = $2 and ${statuses}`, [
-        b.originalMessageId,
-        mailboxId,
-      ])).rows,
-    );
+    const { rows } = await c.query<SentRow>(`${SENT_SELECT} where m.id = $1 and m.mailbox_id = $2 and ${statuses}`, [
+      b.originalMessageId,
+      mailboxId,
+      b.recipients,
+    ]);
+    if (rows[0]) return rows[0];
   }
-  if (!candidates.length && ref.threadId) {
-    candidates.push(
-      ...(await c.query<SentRow>(
-        `${SENT_SELECT} where m.gmail_thread_id = $1 and m.mailbox_id = $2 and ${statuses} order by m.sent_at desc nulls last`,
-        [ref.threadId, mailboxId],
-      )).rows,
+  if (ref.threadId) {
+    const { rows } = await c.query<SentRow>(
+      `${SENT_SELECT} where m.gmail_thread_id = $1 and m.mailbox_id = $2 and ${statuses} order by m.sent_at desc nulls last limit 1`,
+      [ref.threadId, mailboxId, b.recipients],
     );
+    if (rows[0]) return rows[0];
   }
-  if (!candidates.length && b.recipients.length) {
-    candidates.push(
-      ...(await c.query<SentRow>(
-        `${SENT_SELECT} where co.email = any($1::text[]) and m.mailbox_id = $2 and ${statuses}
-            and coalesce(m.sent_at, m.claimed_at) > now() - make_interval(days => $3)
-          order by coalesce(m.sent_at, m.claimed_at) desc`,
-        [b.recipients, mailboxId, BOUNCE_MATCH_DAYS],
-      )).rows,
-    );
-  }
-  // The failed recipient must be the person we wrote to: a DSN about someone else proves nothing.
-  return candidates.find((r) => b.recipients.includes(r.email)) ?? null;
+  const { rows } = await c.query<SentRow>(
+    `${SENT_SELECT} where m.mailbox_id = $1 and m.status in ('sent', 'drafted', 'unknown') and co.email = any($2::text[])
+        and coalesce(m.sent_at, m.claimed_at) > now() - make_interval(days => $3)
+      order by coalesce(m.sent_at, m.claimed_at) desc limit 1`,
+    [mailboxId, b.recipients, BOUNCE_MATCH_DAYS],
+  );
+  return rows[0] ?? null;
 }
 
 async function applyHardBounce(c: PoolClient, mailboxId: string, hit: SentRow, now: Date): Promise<void> {
@@ -179,63 +177,99 @@ interface MailboxRow {
   email: string;
   auth_mode: "dwd" | "oauth";
   last_synced_at: Date | null;
+  sync_lease_until: Date;
 }
 
-/** One mailbox. Returns true when every inbound message in the window was handled. */
-async function syncMailbox(mb: MailboxRow, reader: MailboxReader, deps: SyncDeps, domain: string, res: SyncResult): Promise<boolean> {
+interface MailboxOutcome {
+  /** Every inbound message in the window was handled: the cursor may advance. */
+  complete: boolean;
+  /** A list hit LIST_MAX: older messages in the window were not seen. */
+  truncated: boolean;
+}
+
+/** Records a DSN (S6). Shared by the bounce pass and in-thread reports the bounce query missed. */
+async function handleBounce(c: PoolClient, mb: MailboxRow, ref: InboundRef, raw: string, domain: string, now: Date, res: SyncResult) {
+  const b = parseBounce(raw, domain);
+  if (b.kind === "hard") {
+    const hit = await matchBounce(c, mb.id, ref, b);
+    if (!(await claimInbound(c, mb.id, ref.id, hit ? "bounce_hard" : "ignored"))) return;
+    if (hit) {
+      await applyHardBounce(c, mb.id, hit, now);
+      res.hardBounces++;
+    } else {
+      await auditWith(c, "bounce.unmatched", "mailbox", mb.id, {});
+      res.ignored++;
+    }
+  } else if (b.kind === "soft") {
+    if (!(await claimInbound(c, mb.id, ref.id, "bounce_soft"))) return;
+    await auditWith(c, "bounce.soft", "mailbox", mb.id, {});
+    res.softBounces++;
+  } else {
+    if (!(await claimInbound(c, mb.id, ref.id, b.kind === "none" ? "ignored" : "unparsed"))) return;
+    if (b.kind === "unparsed") {
+      await auditWith(c, "bounce.unparsed", "mailbox", mb.id, {});
+      res.unparsed++;
+    } else res.ignored++;
+  }
+}
+
+async function ignore(mailboxId: string, ref: InboundRef, res: SyncResult): Promise<void> {
+  await withService(async (c) => {
+    if (await claimInbound(c, mailboxId, ref.id, "ignored")) res.ignored++;
+  });
+}
+
+/** One mailbox, three passes. Stops early (incomplete) on the get budget or the run deadline. */
+async function syncMailbox(
+  mb: MailboxRow,
+  reader: MailboxReader,
+  deps: SyncDeps,
+  domain: string,
+  deadlineAt: number,
+  res: SyncResult,
+): Promise<MailboxOutcome> {
   const startedAt = deps.now();
   const floor = startedAt.getTime() - MAX_LOOKBACK_MS;
   const from = mb.last_synced_at ? Math.max(mb.last_synced_at.getTime() - LOOKBACK_OVERLAP_MS, floor) : floor;
   const after = ` after:${Math.floor(from / 1000)}`;
   let budget = deps.getBudget ?? 100;
-  let complete = true;
+  const out: MailboxOutcome = { complete: true, truncated: false };
   const spend = () => {
-    if (budget <= 0) {
-      complete = false;
+    if (budget <= 0 || Date.now() >= deadlineAt) {
+      out.complete = false;
       return false;
     }
     budget--;
     return true;
   };
+  const list = async (q: string) => {
+    const r = await reader.list(q, LIST_MAX);
+    if (r.truncated) {
+      out.truncated = true;
+      out.complete = false;
+    }
+    return r.refs;
+  };
+  const ownDomain = (header: string | undefined) => (addressOf(header) ?? "").endsWith(`@${domain}`);
 
   // (a) Bounces.
-  for (const ref of await unprocessed(mb.id, await reader.list(`from:(mailer-daemon OR postmaster)${after}`, LIST_MAX))) {
+  for (const ref of await unprocessed(mb.id, await list(`from:(mailer-daemon OR postmaster)${after}`))) {
     if (!spend()) break;
     const raw = await reader.raw(ref.id);
-    const b = parseBounce(raw, domain);
-    await withService(async (c) => {
-      if (b.kind === "hard") {
-        const hit = await matchBounce(c, mb.id, ref, b);
-        if (!(await claimInbound(c, mb.id, ref.id, hit ? "bounce_hard" : "ignored"))) return;
-        if (hit) {
-          await applyHardBounce(c, mb.id, hit, deps.now());
-          res.hardBounces++;
-        } else {
-          await auditWith(c, "bounce.unmatched", "mailbox", mb.id, {});
-          res.ignored++;
-        }
-      } else if (b.kind === "soft") {
-        if (!(await claimInbound(c, mb.id, ref.id, "bounce_soft"))) return;
-        await auditWith(c, "bounce.soft", "mailbox", mb.id, {});
-        res.softBounces++;
-      } else {
-        if (!(await claimInbound(c, mb.id, ref.id, b.kind === "none" ? "ignored" : "unparsed"))) return;
-        if (b.kind === "unparsed") {
-          await auditWith(c, "bounce.unparsed", "mailbox", mb.id, {});
-          res.unparsed++;
-        } else res.ignored++;
-      }
-    });
+    await withService((c) => handleBounce(c, mb, ref, raw, domain, deps.now(), res));
   }
 
-  // (b) mailto: List-Unsubscribe requests, honoured only from a contact this mailbox emailed.
-  for (const ref of await unprocessed(mb.id, await reader.list(`subject:unsubscribe -from:me${after}`, LIST_MAX))) {
+  // (b) mailto: List-Unsubscribe requests, honoured only from a contact this mailbox emailed. A hit
+  // inside a thread we started is a reply whose subject mentions the word: pass (c) owns it.
+  const unsubRefs = await unprocessed(mb.id, await list(`subject:unsubscribe -from:me${after}`));
+  const unsubOwned = await threadOwners(mb.id, [...new Set(unsubRefs.map((r) => r.threadId))]);
+  for (const ref of unsubRefs.filter((r) => !unsubOwned.has(r.threadId))) {
     if (!spend()) break;
     const m = await reader.metadata(ref.id);
     const sender = addressOf(m.headers.from);
     await withService(async (c) => {
       let contactId: string | undefined;
-      if (sender && !isBounceSender(m.headers.from) && isUnsubscribeSubject(m.headers.subject)) {
+      if (sender && !ownDomain(m.headers.from) && !isBounceSender(m.headers.from) && isUnsubscribeSubject(m.headers.subject)) {
         const { rows } = await c.query<{ id: string }>(
           `select co.id from contacts co
              join campaign_contacts cc on cc.contact_id = co.id
@@ -255,15 +289,25 @@ async function syncMailbox(mb: MailboxRow, reader: MailboxReader, deps: SyncDeps
   }
 
   // (c) Replies: only threads this mailbox started are fetched.
-  const inbound = await reader.list(`-from:me -in:sent -in:drafts${after}`, LIST_MAX);
-  const threads = [...new Set(inbound.map((r) => r.threadId))];
-  const byThread = await threadOwners(mb.id, threads);
+  const inbound = await list(`-from:me -in:sent -in:drafts${after}`);
+  const byThread = await threadOwners(mb.id, [...new Set(inbound.map((r) => r.threadId))]);
   for (const ref of await unprocessed(mb.id, inbound.filter((r) => byThread.has(r.threadId)))) {
     if (!spend()) break;
     const m = await reader.full(ref.id);
-    // Bounce notices land in the same thread: the bounce pass owns them.
+    // Delivery reports in our thread: postmaster ones belong to pass (a), which has already run;
+    // others (e.g. an Exchange NDR from a named sender) are parsed here.
     if (isBounceSender(m.headers.from)) continue;
-    if (addressOf(m.headers.from) === mb.email) continue;
+    if (/^\s*multipart\/report\b/i.test(m.headers["content-type"] ?? "")) {
+      if (!spend()) break;
+      const raw = await reader.raw(ref.id);
+      await withService((c) => handleBounce(c, mb, ref, raw, domain, deps.now(), res));
+      continue;
+    }
+    // Our own mailbox, or a colleague on our domain, is not the prospect replying.
+    if (addressOf(m.headers.from) === mb.email || ownDomain(m.headers.from)) {
+      await ignore(mb.id, ref, res);
+      continue;
+    }
     const hits = byThread.get(ref.threadId) ?? [];
     await withService(async (c) => {
       if (isAutoReply(m.headers)) {
@@ -285,7 +329,10 @@ async function syncMailbox(mb: MailboxRow, reader: MailboxReader, deps: SyncDeps
         await auditWith(c, "contact.replied", "contact", h.contact_id, { mailbox_id: mb.id, message_id: h.message_id });
       }
       res.replies++;
-      const kw = replyKeyword(m.text);
+      // Mail relayed by a list (a Google Group) carries the list's own "unsubscribe" text: record
+      // the reply, never act on its keywords.
+      const viaList = Boolean(m.headers["list-id"] || m.headers["list-unsubscribe"]);
+      const kw = viaList ? null : isUnsubscribeSubject(m.headers.subject) ? "unsubscribe" : replyKeyword(m.text);
       if (kw === "unsubscribe") {
         for (const email of new Set(hits.map((h) => h.email))) await unsubscribeWith(c, email, "reply");
         res.unsubscribes++;
@@ -296,7 +343,7 @@ async function syncMailbox(mb: MailboxRow, reader: MailboxReader, deps: SyncDeps
     });
   }
 
-  return complete;
+  return out;
 }
 
 /** thread id -> what this mailbox sent or drafted in it. */
@@ -334,8 +381,7 @@ export async function runSync(deps: SyncDeps): Promise<SyncResult> {
     res.aborted = "config";
     return res;
   }
-  const started = Date.now();
-  const deadlineMs = deps.deadlineMs ?? 45_000;
+  const deadlineAt = Date.now() + (deps.deadlineMs ?? 45_000);
 
   await withService((c) =>
     c.query("delete from sync_processed where processed_at < now() - make_interval(days => $1)", [PRUNE_DAYS]),
@@ -344,20 +390,26 @@ export async function runSync(deps: SyncDeps): Promise<SyncResult> {
   // Paused mailboxes are synced too: their replies and bounces still arrive.
   const mailboxes = await withService(
     async (c) =>
-      (await c.query<{ id: string }>("select id from mailboxes order by last_synced_at asc nulls first, id")).rows,
+      // Mailboxes that errored last time go last, so one broken mailbox cannot starve the rest.
+      (
+        await c.query<{ id: string }>(
+          "select id from mailboxes order by (sync_error is not null), last_synced_at asc nulls first, id",
+        )
+      ).rows,
   );
   res.mailboxes = mailboxes.length;
 
   for (const { id } of mailboxes) {
-    if (Date.now() - started >= deadlineMs) {
+    if (Date.now() >= deadlineAt) {
       res.skipped.deadline++;
       continue;
     }
     const mb = await withService(async (c) => {
+      // Millisecond precision so the value round-trips through a JS Date for the release check.
       const { rows } = await c.query<MailboxRow>(
-        `update mailboxes set sync_lease_until = now() + make_interval(mins => $2)
+        `update mailboxes set sync_lease_until = date_trunc('milliseconds', now()) + make_interval(mins => $2)
           where id = $1 and (sync_lease_until is null or sync_lease_until < now())
-          returning id, email, auth_mode, last_synced_at`,
+          returning id, email, auth_mode, last_synced_at, sync_lease_until`,
         [id, LEASE_MINUTES],
       );
       return rows[0];
@@ -367,6 +419,7 @@ export async function runSync(deps: SyncDeps): Promise<SyncResult> {
       continue;
     }
 
+    let attempted = false;
     try {
       let reader: MailboxReader;
       try {
@@ -377,15 +430,16 @@ export async function runSync(deps: SyncDeps): Promise<SyncResult> {
         else throw err;
         continue;
       }
-      const complete = await syncMailbox(mb, reader, deps, domain, res);
+      attempted = true;
+      const out = await syncMailbox(mb, reader, deps, domain, deadlineAt, res);
       await withService(async (c) => {
-        if (complete) {
+        if (out.complete) {
           await c.query("update mailboxes set last_synced_at = $2, sync_error = null where id = $1", [mb.id, deps.now()]);
           res.synced++;
         } else {
           res.incomplete++;
+          if (out.truncated) await c.query("update mailboxes set sync_error = 'list_truncated' where id = $1", [mb.id]);
         }
-        if (await evaluateBreaker(c, mb.id)) res.tripped++;
       });
     } catch (err) {
       res.errored++;
@@ -401,9 +455,21 @@ export async function runSync(deps: SyncDeps): Promise<SyncResult> {
         break;
       }
     } finally {
-      await withService((c) => c.query("update mailboxes set sync_lease_until = null where id = $1", [mb.id])).catch(
-        () => undefined,
-      );
+      // Bounces recorded before an error are already committed: evaluate whatever the outcome.
+      if (attempted) {
+        await withService(async (c) => {
+          if (await evaluateBreaker(c, mb.id)) res.tripped++;
+        }).catch((err: unknown) => {
+          console.error("sync.breaker_error", { mailbox_id: mb.id, code: (err as { code?: string })?.code ?? "error" });
+        });
+      }
+      // Release only our own lease: a later run may have taken it over.
+      await withService((c) =>
+        c.query("update mailboxes set sync_lease_until = null where id = $1 and sync_lease_until = $2", [
+          mb.id,
+          mb.sync_lease_until,
+        ]),
+      ).catch(() => undefined);
     }
   }
   return res;

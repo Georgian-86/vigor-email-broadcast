@@ -35,7 +35,8 @@ export interface InboundMessage extends InboundRef {
 }
 
 export interface MailboxReader {
-  list(q: string, max: number): Promise<InboundRef[]>;
+  /** Up to `max` refs, newest first; `truncated` when the window held more. */
+  list(q: string, max: number): Promise<{ refs: InboundRef[]; truncated: boolean }>;
   metadata(id: string): Promise<InboundMessage>;
   full(id: string): Promise<InboundMessage>;
   /** RFC 822 source, at most RAW_CAP characters (bounce parsing needs only the report parts). */
@@ -111,11 +112,19 @@ export function textOf(payload: gmail_v1.Schema$MessagePart | undefined): string
           .replace(/<(script|style)[\s\S]*?<\/\1>/gi, " ")
           .replace(/<br\s*\/?>|<\/p>|<\/div>/gi, "\n")
           .replace(/<[^>]+>/g, " ")
+          .replace(/&#x([\da-f]{1,6});/gi, (_, h: string) => codePoint(parseInt(h, 16)))
+          .replace(/&#(\d{1,7});/g, (_, d: string) => codePoint(Number(d)))
+          .replace(/&(?:rsquo|lsquo|apos);/g, "'")
+          .replace(/&(?:rdquo|ldquo|quot);/g, '"')
           .replace(/&nbsp;/g, " ")
-          .replace(/&amp;/g, "&")
           .replace(/&gt;/g, ">")
-          .replace(/&lt;/g, "<"));
+          .replace(/&lt;/g, "<")
+          .replace(/&amp;/g, "&"));
   return text.slice(0, TEXT_CAP);
+}
+
+function codePoint(n: number): string {
+  return Number.isInteger(n) && n > 0 && n <= 0x10ffff && (n < 0xd800 || n > 0xdfff) ? String.fromCodePoint(n) : " ";
 }
 
 /** Builds a reader over a lazily obtained Gmail client. `mapAuth` decides what a 401/403 means. */
@@ -126,7 +135,9 @@ export function makeReader(api: () => Promise<gmail_v1.Gmail>, mailboxScoped: bo
     const oauth = oauthErrorOf(err);
     if (oauth) throw new ReaderAuthError(oauth, mailboxScoped);
     const status = statusOf(err);
-    if (status === 401 || status === 403) throw new ReaderAuthError(`gmail_${status}`, mailboxScoped);
+    // Token exchanged fine, so a Gmail 401/403 concerns this one mailbox (suspended user, Gmail
+    // off, scope revoked), under delegation too. Token-endpoint codes keep the caller's scope.
+    if (status === 401 || status === 403) throw new ReaderAuthError(`gmail_${status}`, true);
     throw new ReaderError(status === undefined ? "no_status" : String(status));
   };
 
@@ -147,7 +158,7 @@ export function makeReader(api: () => Promise<gmail_v1.Gmail>, mailboxScoped: bo
 
   return {
     async list(q, max) {
-      const out: InboundRef[] = [];
+      const refs: InboundRef[] = [];
       let pageToken: string | undefined;
       try {
         const gmail = await api();
@@ -155,18 +166,19 @@ export function makeReader(api: () => Promise<gmail_v1.Gmail>, mailboxScoped: bo
           const res = await gmail.users.messages.list({
             userId: "me",
             q,
-            maxResults: Math.min(100, max - out.length),
+            maxResults: Math.min(500, max - refs.length),
             ...(pageToken ? { pageToken } : {}),
           });
           for (const m of res.data.messages ?? []) {
-            if (m.id && m.threadId) out.push({ id: m.id, threadId: m.threadId });
+            if (m.id && m.threadId) refs.push({ id: m.id, threadId: m.threadId });
           }
           pageToken = res.data.nextPageToken ?? undefined;
-        } while (pageToken && out.length < max);
+        } while (pageToken && refs.length < max);
       } catch (err) {
         fail(err);
       }
-      return out;
+      // Gmail lists newest first: a cut-off list is missing the oldest messages in the window.
+      return { refs, truncated: Boolean(pageToken) };
     },
     async metadata(id) {
       const d = await get(id, "metadata");

@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import type { Pool } from "pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { ReaderAuthError, type InboundMessage, type MailboxReader } from "@/lib/gmail/reader";
+import { ReaderAuthError, ReaderError, type InboundMessage, type MailboxReader } from "@/lib/gmail/reader";
 import { runSync, type SyncDeps } from "@/lib/sync/sync";
 import { closeDb, createCampaignWithMessage, createMailbox, createUser, resetDb } from "../helpers/db";
 
@@ -25,7 +25,7 @@ interface FakeMsg {
 }
 
 /** In-memory mailbox. `list` routes the three sync queries the way Gmail would. */
-function fakeReader(msgs: FakeMsg[]) {
+function fakeReader(msgs: FakeMsg[], opts: { truncated?: boolean } = {}) {
   const queries: string[] = [];
   let gets = 0;
   const find = (id: string) => {
@@ -48,7 +48,7 @@ function fakeReader(msgs: FakeMsg[]) {
         : q.startsWith("subject:unsubscribe")
           ? msgs.filter((m) => /unsubscribe/i.test(m.subject ?? ""))
           : msgs;
-      return pick.map((m) => ({ id: m.id, threadId: m.threadId }));
+      return { refs: pick.map((m) => ({ id: m.id, threadId: m.threadId })), truncated: Boolean(opts.truncated) };
     },
     async metadata(id) {
       gets++;
@@ -235,7 +235,7 @@ describe("bounces", () => {
   it("a delivery notice the bounce query missed is still never taken as a reply", async () => {
     const s = await sentTo();
     const f = fakeReader([{ id: "b1", threadId: s.thread, from: "MAILER-DAEMON@mx.example.net", text: "unsubscribe" }]);
-    const blind: MailboxReader = { ...f.reader, list: async (qs, max) => (qs.startsWith("from:(") ? [] : f.reader.list(qs, max)) };
+    const blind: MailboxReader = { ...f.reader, list: async (qs, max) => (qs.startsWith("from:(") ? { refs: [], truncated: false } : f.reader.list(qs, max)) };
     const r = await runSync(deps(blind));
     expect(r.replies).toBe(0);
     expect(await contact(s.contactId)).toBe("contacted");
@@ -374,5 +374,134 @@ describe("cursor, budget, lease and errors", () => {
 
   it("refuses to run without ALLOWED_DOMAIN", async () => {
     expect((await runSync(deps(fakeReader([]).reader, { env: {} }))).aborted).toBe("config");
+  });
+});
+
+describe("review fixes", () => {
+  const otherDsn = async (s: Awaited<ReturnType<typeof sentTo>>) =>
+    dsn("gmail-hard.eml").replaceAll("nobody@example.org", s.email).replace("0f8fad5b-d9cb-469f-a165-70867728950e", s.messageId);
+  const throwing = (base: MailboxReader, when: (q: string) => boolean): MailboxReader => ({
+    ...base,
+    list: async (qs, max) => {
+      if (when(qs)) throw new ReaderError("503");
+      return base.list(qs, max);
+    },
+  });
+
+  it("I2: a mid-mailbox error still evaluates the breaker for bounces already recorded", async () => {
+    const a = await sentTo();
+    const b = await sentTo();
+    const c = await sentTo();
+    await pool.query("update messages set bounced_at = now() where id = any($1::uuid[])", [[a.messageId, b.messageId]]);
+    const f = fakeReader([{ id: "b1", threadId: "x", from: "mailer-daemon@googlemail.com", raw: await otherDsn(c) }]);
+    const r = await runSync(deps(throwing(f.reader, (qs) => qs.startsWith("subject:"))));
+    expect(r).toMatchObject({ hardBounces: 1, errored: 1, tripped: 1 });
+    expect(await mailbox()).toMatchObject({ status: "paused", paused_reason: "breaker:3_of_50", sync_error: "503" });
+  });
+
+  it("I3: a truncated list leaves the cursor where it was and says why", async () => {
+    const s = await sentTo();
+    const f = fakeReader([{ id: "in1", threadId: s.thread, from: s.email, text: "Sure." }], { truncated: true });
+    const r = await runSync(deps(f.reader));
+    expect(r).toMatchObject({ incomplete: 1, synced: 0, replies: 1 });
+    expect(await mailbox()).toMatchObject({ last_synced_at: null, sync_error: "list_truncated" });
+  });
+
+  it("I4: the run deadline also stops work inside a mailbox", async () => {
+    const s = await sentTo();
+    const f = fakeReader([{ id: "in1", threadId: s.thread, from: s.email, text: "Sure." }]);
+    const slow: MailboxReader = {
+      ...f.reader,
+      list: async (qs, max) => {
+        await new Promise((r) => setTimeout(r, 60));
+        return f.reader.list(qs, max);
+      },
+    };
+    const r = await runSync(deps(slow, { deadlineMs: 30 }));
+    expect(r).toMatchObject({ incomplete: 1, replies: 0 });
+    expect((await mailbox()).last_synced_at).toBeNull();
+  });
+
+  it("I4: a mailbox that errored last time is synced after the healthy ones", async () => {
+    // The errored mailbox is also the stalest, so plain staleness order would put it first.
+    await pool.query("update mailboxes set sync_error = '503', last_synced_at = null where id = $1", [mailboxId]);
+    const second = await createMailbox(ownerId, { email: "second@vigor.test" });
+    await pool.query("update mailboxes set last_synced_at = now() - interval '30 minutes' where id = $1", [second]);
+    const order: string[] = [];
+    await runSync(deps(fakeReader([]).reader, { readerFor: (e) => (order.push(e), fakeReader([]).reader) }));
+    expect(order).toEqual(["second@vigor.test", MAILBOX]);
+  });
+
+  it("I5: a reply relayed by a list is recorded, but its 'unsubscribe' text is not acted on", async () => {
+    const s = await sentTo();
+    const f = fakeReader([
+      { id: "in1", threadId: s.thread, from: s.email, headers: { "list-id": "<sales.acme.com>" }, text: "Interested. unsubscribe" },
+    ]);
+    const r = await runSync(deps(f.reader));
+    expect(r).toMatchObject({ replies: 1, unsubscribes: 0 });
+    expect(await contact(s.contactId)).toBe("replied");
+  });
+
+  it("M1: an in-thread reply whose subject mentions unsubscribe is still a reply, not ignored", async () => {
+    const s = await sentTo();
+    const f = fakeReader([{ id: "in1", threadId: s.thread, from: s.email, subject: "Re: Quick question - unsubscribe?", text: "Yes, interested." }]);
+    const r = await runSync(deps(f.reader));
+    expect(r).toMatchObject({ replies: 1, unsubscribes: 0 });
+    expect(await contact(s.contactId)).toBe("replied");
+  });
+
+  it("M1: an in-thread 'unsubscribe' subject (mailto reply in our thread) unsubscribes", async () => {
+    const s = await sentTo();
+    const f = fakeReader([{ id: "in1", threadId: s.thread, from: s.email, subject: "unsubscribe", text: "" }]);
+    expect((await runSync(deps(f.reader))).unsubscribes).toBe(1);
+    expect(await contact(s.contactId)).toBe("unsubscribed");
+  });
+
+  it("M2: a colleague on our domain writing 'remove me' in the thread changes nothing", async () => {
+    const s = await sentTo();
+    const f = fakeReader([{ id: "in1", threadId: s.thread, from: "Bob <bob@vigor.test>", text: "remove me from this thread" }]);
+    const r = await runSync(deps(f.reader));
+    expect(r).toMatchObject({ replies: 0, unsubscribes: 0, ignored: 1 });
+    expect(await contact(s.contactId)).toBe("contacted");
+  });
+
+  it("M3: an in-thread multipart/report from a named sender is parsed as a bounce, not a reply", async () => {
+    const s = await sentTo({ email: "gone@contoso.com" });
+    const f = fakeReader([
+      {
+        id: "n1",
+        threadId: s.thread,
+        from: "Microsoft Outlook <MicrosoftExchange329e71ec88ae4615bbc36ab6ce41109e@contoso.com>",
+        headers: { "content-type": 'multipart/report; report-type=delivery-status; boundary="ndr"' },
+        text: "Delivery has failed",
+        raw: dsn("outlook-ndr.eml"),
+      },
+    ]);
+    const r = await runSync(deps(f.reader));
+    expect(r).toMatchObject({ hardBounces: 1, replies: 0 });
+    expect(await contact(s.contactId)).toBe("bounced");
+  });
+
+  it("M5: a Message-ID hit on another contact falls through to the failed recipient", async () => {
+    const first = await sentTo();
+    const gone = await sentTo({ email: "gone@contoso.com" });
+    const raw = dsn("outlook-ndr.eml").replace(/\r\n\r\n/, `\r\nX-Original: <${first.messageId}@vigor.test>\r\n\r\n`);
+    const f = fakeReader([{ id: "b1", threadId: first.thread, from: "postmaster@contoso.com", raw }]);
+    expect((await runSync(deps(f.reader))).hardBounces).toBe(1);
+    expect(await contact(gone.contactId)).toBe("bounced");
+    expect(await contact(first.contactId)).toBe("contacted");
+  });
+
+  it("M6: a lease taken over by another run is not released by this one", async () => {
+    const f = fakeReader([]);
+    const takeover: MailboxReader = {
+      ...f.reader,
+      list: async (qs, max) => {
+        await pool.query("update mailboxes set sync_lease_until = now() + interval '9 minutes' where id = $1", [mailboxId]);
+        return f.reader.list(qs, max);
+      },
+    };
+    await runSync(deps(takeover));
+    expect((await mailbox()).sync_lease_until).not.toBeNull();
   });
 });

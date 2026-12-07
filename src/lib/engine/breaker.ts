@@ -7,6 +7,7 @@ import { auditWith } from "@/lib/audit";
  * Sends = this mailbox's `status='sent'` messages after `breaker_reset_at`. `unknown` and
  * `drafted` are left out: counting them would dilute the rate, which fails open. Bounces =
  * `bounced_at` set on any of the mailbox's messages in the same window, whatever their status.
+ * While fewer than 50 sends exist, the 3-of-50 window is everything since the reset.
  */
 export const BREAKER_WINDOW_SENDS = 50;
 export const BREAKER_WINDOW_BOUNCES = 3;
@@ -35,7 +36,9 @@ export async function evaluateBreaker(c: PoolClient, mailboxId: string): Promise
              where mailbox_id = $1 and status = 'sent' and sent_at > mb.reset
              order by sent_at desc limit ${BREAKER_WINDOW_SENDS}
           ),
-          since as (select coalesce(min(sent_at), 'infinity'::timestamptz) as t from last50)
+          -- Until 50 sends exist, every bounce since the reset counts. Otherwise a mailbox with
+          -- only drafted or unknown rows (draft-mode campaigns) could never trip.
+          since as (select case when count(*) < ${BREAKER_WINDOW_SENDS} then '-infinity'::timestamptz else min(sent_at) end as t from last50)
      select
        (select count(*)::int from messages, mb, since
          where mailbox_id = $1 and bounced_at is not null

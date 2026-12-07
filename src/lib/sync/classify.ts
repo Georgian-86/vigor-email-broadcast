@@ -103,11 +103,13 @@ export function parseBounce(raw: string, allowedDomain: string): ParsedBounce {
 const KEYWORD_WINDOW = 4096;
 
 /** Our own opt-out sentence (mime.ts). Quoted back in replies; it must never count as the prospect's words. */
-const OUR_OPT_OUT = /if you'd rather not hear from me,?\s*unsubscribe here:?\s*\S*/gi;
+const OUR_OPT_OUT = /if you['’]d rather not hear from me,?\s*unsubscribe here:?\s*\S*/gi;
 
 /**
  * The prospect's own words: quoted history removed (`>` lines, "On … wrote:", Outlook separators
- * and header blocks), then our opt-out sentence removed, first 4 KB only.
+ * and header blocks), the signature ("-- ") and mailing-list footers cut, then our opt-out
+ * sentence removed, first 4 KB only. Third-party text (a group's or a disclaimer's "unsubscribe")
+ * must never unsubscribe an interested lead.
  */
 export function ownWords(text: string): string {
   const lines = text.replace(/\r\n/g, "\n").split("\n");
@@ -121,6 +123,9 @@ export function ownWords(text: string): string {
     if (/^\s*-{2,}\s*Original Message\s*-{2,}/i.test(line)) break;
     if (/^\s*_{8,}\s*$/.test(line)) break;
     if (/^\s*From:\s/i.test(line) && kept.some((k) => k.trim())) break;
+    if (/^--\s*$/.test(line)) break;
+    if (/^\s*You received this message because you are subscribed to\b/i.test(line)) break;
+    if (/^\s*To unsubscribe from this (?:group|list|topic)\b/i.test(line)) break;
     kept.push(line);
   }
   return kept.join("\n").replace(OUR_OPT_OUT, " ").slice(0, KEYWORD_WINDOW);

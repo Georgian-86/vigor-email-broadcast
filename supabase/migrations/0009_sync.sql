@@ -1,7 +1,9 @@
 -- Phase 2: reply & bounce sync state, circuit-breaker window (docs/superpowers/plans/2026-12-07-phase2-sync-attachments.md).
 
 -- Review Minor 7: tables created later in public are not auto-granted to the Data API roles.
--- Each migration grants what a new table needs explicitly.
+-- Each migration grants what a new table needs explicitly. The same holds for functions: a
+-- function added later and called through withUser needs `grant execute ... to authenticated`,
+-- or it fails with 42501 (permission denied) at runtime.
 alter default privileges in schema public revoke all on tables from public, anon, authenticated;
 alter default privileges in schema public revoke all on sequences from public, anon, authenticated;
 alter default privileges in schema public revoke execute on functions from public, anon, authenticated;

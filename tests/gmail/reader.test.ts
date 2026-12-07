@@ -35,6 +35,11 @@ describe("payload helpers", () => {
     expect(textOf(p)).toBe("plain words");
   });
 
+  it("textOf decodes entities so a quoted opt-out sentence can be recognised", () => {
+    const t = textOf({ mimeType: "text/html", body: { data: b64("If you&rsquo;d rather &#39;x&#39; &#x2019; &amp;lt; &#0;|&#xD800;|") } });
+    expect(t).toBe("If you'd rather 'x' \u2019 &lt;  | |");
+  });
+
   it("textOf falls back to tag-stripped html", () => {
     expect(textOf({ mimeType: "text/html", body: { data: b64("<p>Please <b>unsubscribe</b></p><style>x{}</style>") } }).replace(/\s+/g, " ").trim()).toBe(
       "Please unsubscribe",
@@ -51,8 +56,17 @@ describe("makeReader", () => {
           : { messages: [{ id: "a", threadId: "t1" }, { id: "b", threadId: "t2" }], nextPageToken: "n" },
       }),
     });
-    expect(await makeReader(f.api, true).list("q", 3)).toHaveLength(3);
-    expect(f.list).toHaveBeenCalledTimes(2);
+    expect(await makeReader(f.api, true).list("q", 3)).toMatchObject({ truncated: false });
+    expect((await makeReader(f.api, true).list("q", 3)).refs).toHaveLength(3);
+    expect(f.list).toHaveBeenCalledTimes(4);
+  });
+
+  it("list reports truncation when more pages remain at max", async () => {
+    const f = fakeApi({
+      list: async () => ({ data: { messages: [{ id: "a", threadId: "t1" }, { id: "b", threadId: "t2" }], nextPageToken: "more" } }),
+    });
+    const r = await makeReader(f.api, true).list("q", 2);
+    expect(r).toEqual({ refs: [{ id: "a", threadId: "t1" }, { id: "b", threadId: "t2" }], truncated: true });
   });
 
   it("raw decodes base64url; metadata asks only for the headers it needs", async () => {
@@ -73,9 +87,15 @@ describe("makeReader", () => {
     });
   });
 
-  it("403 under delegation is app-wide", async () => {
+  it("a Gmail 403 under delegation concerns that mailbox only (e.g. a suspended user)", async () => {
     const f = fakeApi({ list: async () => { throw httpError(403); } });
-    await expect(makeReader(f.api, false).list("q", 10)).rejects.toMatchObject({ mailboxScoped: false });
+    await expect(makeReader(f.api, false).list("q", 10)).rejects.toMatchObject({ code: "gmail_403", mailboxScoped: true });
+  });
+
+  it("a token-endpoint error under delegation is app-wide", async () => {
+    const tokenErr = Object.assign(new Error("x"), { response: { status: 401, data: { error: "unauthorized_client" } } });
+    const f = fakeApi({ list: async () => { throw tokenErr; } });
+    await expect(makeReader(f.api, false).list("q", 10)).rejects.toMatchObject({ code: "unauthorized_client", mailboxScoped: false });
   });
 
   it("5xx is a ReaderError carrying the status only (no message text)", async () => {
