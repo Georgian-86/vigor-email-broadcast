@@ -42,9 +42,9 @@
     "semantic_hash": ""
   },
   "docs/02-architecture.md": {
-    "mtime": 1797084283.0584786,
-    "seen": 1797084419.2178926,
-    "ast_hash": "b24d32289cd04a6f6cb8a4566e5988b1",
+    "mtime": 1797084768.0236497,
+    "seen": 1797084769.8429797,
+    "ast_hash": "2de6089e2b3c67f62dcf03495dda8348",
     "semantic_hash": ""
   },
   "docs/superpowers/plans/2026-12-05-phase1-mvp-send.md": {
@@ -1818,9 +1818,9 @@
     "semantic_hash": ""
   },
   "src/lib/gmail/signature-policy.ts": {
-    "mtime": 1797084161.1946056,
-    "seen": 1797084419.2159302,
-    "ast_hash": "a6aa997a02c83ed812ed0520c743d929",
+    "mtime": 1797084646.09644,
+    "seen": 1797084769.8403034,
+    "ast_hash": "391d5735e62605520caae6bebeae46bc",
     "semantic_hash": ""
   },
   "src/lib/gmail/signature.ts": {
@@ -1842,9 +1842,9 @@
     "semantic_hash": ""
   },
   "tests/gmail/signature-policy.test.ts": {
-    "mtime": 1797084088.3592737,
-    "seen": 1797084419.217268,
-    "ast_hash": "0766acb007f735a4a8d5c37c55d58fac",
+    "mtime": 1797084640.4216125,
+    "seen": 1797084769.8418975,
+    "ast_hash": "ec8c0b49ede9a27ef93bc9c7382bdb8c",
     "semantic_hash": ""
   },
   "tests/gmail/signature.int.test.ts": {
