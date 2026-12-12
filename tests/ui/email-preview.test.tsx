@@ -1,8 +1,8 @@
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { EmailPreview, PREVIEW_CSP, previewDocument, sentHtml } from "@/components/ui/email-preview";
-import { signatureImageOrigins } from "@/lib/gmail/plain-html";
+import { EmailPreview, PREVIEW_CSP, previewDocument, previewHtml, sentHtml } from "@/components/ui/email-preview";
+import { signatureImageSources } from "@/lib/gmail/plain-html";
 
 const base = {
   from: "Maya <maya@vigor.test>",
@@ -50,14 +50,31 @@ describe("EmailPreview HTML version (Task 12)", () => {
     expect(sentHtml({ text: "Hi", html: "<p>Hi</p>", signature: null })).toBe("<p>Hi</p>");
   });
 
-  it("the preview CSP opens img-src only to the signature image origins", () => {
-    const doc = previewDocument("x", palette, signatureImageOrigins(sig.html));
-    expect(doc).toContain("default-src 'none'; style-src 'unsafe-inline'; img-src https://ci3.googleusercontent.com");
+  it("the preview CSP opens img-src only to the exact signature image URLs", () => {
+    const doc = previewDocument("x", palette, signatureImageSources(sig.html));
+    expect(doc).toContain("default-src 'none'; style-src 'unsafe-inline'; img-src https://ci3.googleusercontent.com/mail-sig/AIorK4zLogo\"");
     expect(previewDocument("x", palette)).toContain(`content="${PREVIEW_CSP}"`);
     expect(previewDocument("x", palette)).not.toContain("img-src");
   });
 
-  it("an origin that is not a plain https origin never reaches the CSP", () => {
-    expect(previewDocument("x", palette, ["https://a.test; script-src *", "http://b.test"])).not.toMatch(/script-src|b\.test|a\.test/);
+  it("image sources: exact path, no query (CSP ignores it), no origin-wide source", () => {
+    expect(signatureImageSources('<img src="https://lh3.googleusercontent.com/d/abc=s96?x=1&amp;y=2"><img src="https://cdn.vigor.test/a/logo.png">')).toEqual([
+      "https://lh3.googleusercontent.com/d/abc=s96",
+      "https://cdn.vigor.test/a/logo.png",
+    ]);
+    // A path CSP would read as a directory or a delimiter is never emitted.
+    expect(signatureImageSources('<img src="https://cdn.vigor.test/"><img src="https://cdn.vigor.test/a;b"><img src="https://cdn.vigor.test/a,b">')).toEqual([]);
+  });
+
+  it("a source that is not an exact https URL never reaches the CSP", () => {
+    expect(previewDocument("x", palette, ["https://a.test/x.png; script-src *", "http://b.test/x.png", "https://c.test", "https://d.test/"])).not.toMatch(
+      /img-src|script-src|b\.test|c\.test|d\.test/,
+    );
+  });
+
+  it("images in the template part of the preview are not rendered; the signature's are", () => {
+    const out = previewHtml({ text: "Hi", html: '<p>Hi<img src="https://ci3.googleusercontent.com/mail-sig/AIorK4zLogo"></p><IMG SRC=x>', signature: sig });
+    expect(out).toBe(`<p>Hi</p>\n<div>-- <br>\n<div><b>Golu</b>${logo}</div></div>`);
+    expect(previewHtml({ text: "Hi", html: null, signature: null })).toBeNull();
   });
 });

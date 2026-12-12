@@ -399,3 +399,113 @@ describe("cleanSignature: a Gmail table signature with a logo (golu-like)", () =
     expect(r.flagged).toEqual([]);
   });
 });
+
+describe("Fix round 1 — I1/M6: image source rules", () => {
+  it.each([
+    ["Gmail image proxy /proxy/", "https://ci3.googleusercontent.com/proxy/AbC123#https://track.example/p.gif"],
+    ["Gmail image proxy /proxy/ without fragment", "https://ci3.googleusercontent.com/proxy/AbC123"],
+    ["/meips/ proxy", "https://ci5.googleusercontent.com/meips/AbC123#https://track.example/p.gif"],
+    ["/meips/ proxy without fragment", "https://ci5.googleusercontent.com/meips/AbC123"],
+    ["/proxy/ on an lh host", "https://lh3.googleusercontent.com/proxy/AbC123"],
+    ["a #fragment on an allowed URL", "https://ci3.googleusercontent.com/mail-sig/AIorK4z#x"],
+    ["an empty # fragment", "https://ci3.googleusercontent.com/mail-sig/AIorK4z#"],
+    ["ci host outside /mail-sig/", "https://ci3.googleusercontent.com/other/AIorK4z"],
+    ["other googleusercontent host", "https://docs.googleusercontent.com/x.png"],
+    ["bare googleusercontent.com", "https://googleusercontent.com/x.png"],
+    ["lh host with a bad suffix", "https://lh3-x_y.googleusercontent.com/x.png"],
+    ["bare ggpht.com", "https://ggpht.com/x.png"],
+    ["userinfo", "https://u:p@lh3.googleusercontent.com/x.png"],
+    ["port", "https://lh3.googleusercontent.com:8443/x.png"],
+    ["company domain with a port", "https://vigorlaunchpad.com:444/logo.png"],
+    ["{{placeholder}}", "https://vigorlaunchpad.com/logo.png?u={{email}}"],
+    ["}} alone", "https://vigorlaunchpad.com/logo}}.png"],
+    ["{{ percent-encoded", "https://vigorlaunchpad.com/logo.png?u=%7B%7Bemail%7D%7D"],
+    ["spintax", "https://vigorlaunchpad.com/{a|b}.png"],
+  ])("drops %s", (_n, src) => {
+    expect(okCo(`<p>a<img src="${src}">b</p>`).html).toBe("<p>ab</p>");
+  });
+
+  it.each([
+    ["ci<n> /mail-sig/", "https://ci3.googleusercontent.com/mail-sig/AIorK4z"],
+    ["lh<n>", "https://lh3.googleusercontent.com/d/abc=s96"],
+    ["lh<n>-<alnum>", "https://lh7-us.googleusercontent.com/abc"],
+    ["*.ggpht.com", "https://yt3.ggpht.com/logo"],
+    ["company subdomain", "https://cdn.vigorlaunchpad.com/logo.png"],
+  ])("keeps %s", (_n, src) => {
+    expect(okCo(`<img src="${src}">`).html).toBe(`<img src="${src}">`);
+  });
+});
+
+describe("Fix round 1 — M1: image size minimum 16", () => {
+  it("drops width/height under 16 (attribute and CSS), keeps 16", () => {
+    expect(okCo(`<img src="${LOGO}" width="1" height="15">`).html).toBe(`<img src="${LOGO}">`);
+    expect(okCo(`<img src="${LOGO}" width="16" height="16">`).html).toBe(`<img src="${LOGO}" width="16" height="16">`);
+    expect(okCo(`<img src="${LOGO}" style="width: 1px; height: 15px">`).html).toBe(`<img src="${LOGO}">`);
+    expect(okCo(`<img src="${LOGO}" style="width: 16px">`).html).toBe(`<img src="${LOGO}" style="width: 16px">`);
+  });
+});
+
+describe("Fix round 1 — I2/M2: colours and box offsets", () => {
+  it.each(["inherit", "currentcolor", "currentColor", "initial", "unset", "var(--x)", "nonsense", "rgba(0,0,0,0.01)", "#0008"])(
+    "background-color: %s is dropped, and white text on it is dropped too",
+    (bg) => {
+      expect(okCo(`<td style="background-color: ${bg}; color: white">x</td>`).html).toBe("<td>x</td>");
+    },
+  );
+
+  it("near-white background: kept, but white text on it is dropped", () => {
+    expect(okCo('<td style="background-color: #fffffe; color: #fff">x</td>').html).toBe('<td style="background-color: #fffffe">x</td>');
+  });
+
+  it("colours are compared by value, not by string (black on #000)", () => {
+    expect(okCo('<td style="background-color: #000"><span style="color: black">x</span></td>').html).toBe(
+      '<td style="background-color: #000"><span>x</span></td>',
+    );
+    expect(okCo('<td style="background-color: rgb(0 0 0)"><span style="color: hsl(0 0% 0%)">x</span></td>').html).toBe(
+      '<td style="background-color: rgb(0 0 0)"><span>x</span></td>',
+    );
+  });
+
+  it.each(["rgb(255 255 255)", "rgb(255 255 255 / 1)", "hsl(0 0% 100%)", "hsla(0, 0%, 100%, 1)", "#ccc", "rgb(100% 100% 100%)"])(
+    "low-contrast text on the default white background is dropped: %s",
+    (c) => {
+      expect(okCo(`<span style="color: ${c}">x</span>`).html).toBe("<span>x</span>");
+    },
+  );
+
+  it("readable colours are kept in every syntax", () => {
+    for (const c of ["#222", "#2228", "rgb(34 34 34)", "rgba(34,34,34,0.9)", "hsl(210 50% 30%)", "hsl(210deg, 50%, 30%)", "navy", "rgb(242,101,34)"]) {
+      expect(okCo(`<span style="color: ${c}">x</span>`).html).toBe(`<span style="color: ${c}">x</span>`);
+    }
+  });
+
+  it("text colour is checked against the nearest kept ancestor background", () => {
+    expect(okCo('<table style="background-color: #111"><tbody><tr><td><span style="color: #fff">x</span></td></tr></tbody></table>').html).toBe(
+      '<table style="background-color: #111"><tbody><tr><td><span style="color: #fff">x</span></td></tr></tbody></table>',
+    );
+    // A dropped (translucent) inner background does not count: the dark outer one does.
+    expect(
+      okCo('<table style="background-color: #111"><tbody><tr><td style="background-color: rgba(255,255,255,0.5)"><span style="color: #fff">x</span></td></tr></tbody></table>').html,
+    ).toBe('<table style="background-color: #111"><tbody><tr><td><span style="color: #fff">x</span></td></tr></tbody></table>');
+  });
+
+  it.each([
+    "padding-left: 9999px",
+    "margin-left: 9999px",
+    "padding: 101px",
+    "margin: 0 0 0 200px",
+    "padding: 10em",
+    "margin: 0 auto",
+    "padding: 5%",
+    "margin-top: -1px",
+    "padding: 1px 2px 3px 4px 5px",
+  ])("drops %s", (decl) => {
+    expect(okCo(`<div style="${decl}">x</div>`).html).toBe("<div>x</div>");
+  });
+
+  it("keeps px box offsets from 0 to 100", () => {
+    expect(okCo('<div style="padding: 0 12px 0 100px; margin: 0; margin-top: 2.5px">x</div>').html).toBe(
+      '<div style="padding: 0 12px 0 100px; margin: 0; margin-top: 2.5px">x</div>',
+    );
+  });
+});

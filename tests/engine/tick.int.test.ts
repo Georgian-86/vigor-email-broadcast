@@ -256,6 +256,28 @@ describe("runTick: send path", () => {
       expect(mime).toContain("List-Unsubscribe-Post: List-Unsubscribe=One-Click");
     });
 
+    it("Task 12 M6: the signature image URL reaches the sent message byte-identical (never rendered)", async () => {
+      const img = '<img src="https://lh3.googleusercontent.com/d/AbC_x-9=s96-c?authuser=0&amp;sz=w96" width="96" height="96" alt="Logo">';
+      const stored = `<div>Rita Rep${img}</div>`;
+      await setSig(true, "Rita Rep", stored);
+      await seed();
+      const f = fakeSender();
+      await runTick(deps(f.senderFor));
+      const mime = decodeMime(f.calls[0].raw);
+      const htmlPart = mime.slice(mime.indexOf("Content-Type: text/html")).split(/\r\n--/)[0];
+      expect(htmlPart.replace(/\r\n/g, "\n")).toContain(`<div>-- <br>\n${stored}</div>`);
+    });
+
+    it("Task 12 M6: a templating-looking image URL in a stored signature is dropped at send time", async () => {
+      await setSig(true, "Rita Rep", '<div>Rita Rep<img src="https://lh3.googleusercontent.com/{{first_name}}.png"></div>');
+      await seed();
+      const f = fakeSender();
+      await runTick(deps(f.senderFor));
+      const mime = decodeMime(f.calls[0].raw);
+      expect(mime).not.toMatch(/<img|first_name|asha\.png/i);
+      expect(mime).toContain("<div>Rita Rep</div>");
+    });
+
     it("Task 12: signature on, empty html: a plain-text template stays text-only", async () => {
       await setSig(true, "Rita Rep", null);
       await seed();

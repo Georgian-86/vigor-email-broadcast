@@ -26,18 +26,23 @@ export function plainTextToHtml(text: string): string {
 }
 
 /**
- * The https origins of the <img> sources in a CLEANED signature (signature-policy.ts output, whose
- * only img src values are allow-listed https URLs). Used to open the preview's CSP to just those.
+ * CSP source expressions for the <img> sources in a CLEANED signature (signature-policy.ts output,
+ * whose only img src values are allow-listed https URLs): origin + exact path, so the preview frame
+ * can load those images and nothing else. CSP ignores the query; a path ending in "/" (which CSP
+ * reads as a whole directory) or holding a CSP delimiter is left out, so that image does not load.
  */
-export function signatureImageOrigins(cleanHtml: string): string[] {
+export function signatureImageSources(cleanHtml: string): string[] {
   const out = new Set<string>();
   for (const m of cleanHtml.matchAll(/<img src="([^"]+)"/g)) {
     try {
       const u = new URL(m[1].replace(/&amp;/g, "&"));
-      if (u.protocol === "https:") out.add(u.origin);
+      if (u.protocol === "https:" && isExactSource(`${u.origin}${u.pathname}`)) out.add(`${u.origin}${u.pathname}`);
     } catch {
-      // not a URL: no origin
+      // not a URL: no source
     }
   }
   return [...out];
 }
+
+/** https://host/path with a non-directory path and no whitespace, quote or CSP delimiter. */
+export const isExactSource = (s: string) => /^https:\/\/[a-z0-9.-]+\/[^\s;,'"]*[^\s;,'"/]$/i.test(s);

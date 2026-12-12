@@ -6,7 +6,7 @@ import { Download, RefreshCw, TriangleAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Callout } from "@/components/ui/callout";
 import { previewDocument, usePalette } from "@/components/ui/email-preview";
-import { signatureImageOrigins } from "@/lib/gmail/plain-html";
+import { signatureImageSources } from "@/lib/gmail/plain-html";
 import { ICON } from "@/components/ui/icon";
 import { Switch } from "@/components/ui/switch";
 import { signatureResultCopy } from "@/lib/gmail/signature-copy";
@@ -131,7 +131,7 @@ export function SignatureSection({ mailboxId, canImport, html, enabled, syncedLa
                 title="Your signature as recipients see it"
                 sandbox=""
                 referrerPolicy="no-referrer"
-                srcDoc={previewDocument(html, palette, signatureImageOrigins(html))}
+                srcDoc={previewDocument(html, palette, signatureImageSources(html))}
                 className="block h-32 w-full border-0"
               />
             )}

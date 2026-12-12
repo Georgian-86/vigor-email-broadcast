@@ -3,7 +3,7 @@
 import * as React from "react";
 import { Lock } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { escapeHtml, plainTextToHtml, signatureImageOrigins } from "@/lib/gmail/plain-html";
+import { escapeHtml, isExactSource, plainTextToHtml, signatureImageSources } from "@/lib/gmail/plain-html";
 import { ICON } from "./icon";
 
 export interface EmailPreviewProps {
@@ -72,13 +72,21 @@ export function usePalette(): Palette | null {
 }
 
 /**
- * `imgOrigins`: the signature logo's https origins (signatureImageOrigins); only these may load,
- * the same static image every recipient gets. Anything that is not a bare https origin is ignored.
+ * `imgSources`: the signature images' exact URLs (signatureImageSources); only these may load, the
+ * same static images every recipient gets. Anything that is not an exact https URL is ignored.
  */
-export function previewDocument(html: string, p: Palette, imgOrigins: string[] = []): string {
+/**
+ * What the HTML frame shows: sentHtml, with any <img> in the template part removed (templates may
+ * not carry images, R26; unsaved editor markup is not rendered with them). The signature's stay.
+ */
+export function previewHtml(m: { text: string; html: string | null | undefined; signature: Sig }): string | null {
+  return sentHtml({ ...m, html: m.html == null ? m.html : m.html.replace(/<img\b[^>]*>/gi, "") });
+}
+
+export function previewDocument(html: string, p: Palette, imgSources: string[] = []): string {
   const safe = (v: string) => v.replace(/[^#\w\s(),.%-]/g, "");
-  const origins = imgOrigins.filter((o) => /^https:\/\/[a-z0-9.-]+$/i.test(o));
-  const csp = origins.length ? `${PREVIEW_CSP}; img-src ${origins.join(" ")}` : PREVIEW_CSP;
+  const sources = imgSources.filter(isExactSource);
+  const csp = sources.length ? `${PREVIEW_CSP}; img-src ${sources.join(" ")}` : PREVIEW_CSP;
   return (
     "<!doctype html><html><head><meta charset=\"utf-8\">" +
     `<meta http-equiv="Content-Security-Policy" content="${csp}">` +
@@ -95,7 +103,7 @@ export function previewDocument(html: string, p: Palette, imgOrigins: string[] =
 export function EmailPreview({ from, to, subject, text, html, view = "text", postalAddress, signature, className }: EmailPreviewProps) {
   const palette = usePalette();
   const sig = signature?.text.trim() ? signature : null;
-  const htmlWithSig = sentHtml({ text, html, signature: sig });
+  const htmlWithSig = previewHtml({ text, html, signature: sig });
   const showHtml = view === "html" && htmlWithSig !== null;
   return (
     <article aria-label="Email preview" className={cn("flex flex-col rounded-md bg-surface-1 shadow-raised", className)}>
@@ -122,7 +130,7 @@ export function EmailPreview({ from, to, subject, text, html, view = "text", pos
               title="HTML version of the email"
               sandbox=""
               referrerPolicy="no-referrer"
-              srcDoc={previewDocument(htmlWithSig ?? "", palette, signatureImageOrigins(sig?.html ?? ""))}
+              srcDoc={previewDocument(htmlWithSig ?? "", palette, signatureImageSources(sig?.html ?? ""))}
               className="block h-96 w-full border-0"
             />
           )

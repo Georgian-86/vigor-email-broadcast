@@ -9,20 +9,23 @@
  *   active content is dropped with its contents; any other disallowed tag is unwrapped (its text
  *   stays).
  * - Logo exception (the ONLY image allowed anywhere in outgoing mail): at most MAX_IMAGES <img>, src
- *   https on *.googleusercontent.com, *.ggpht.com or the company domain (and its subdomains);
- *   integer width/height 1..600, plain-text alt; nothing else. A remote, static image with the same
- *   URL for every recipient: not tracking.
+ *   https (no userinfo, port or #fragment, no /proxy/ or /meips/ path, no {{ }} or {a|b} syntax) on
+ *   lh<n>[-xx].googleusercontent.com, ci<n>.googleusercontent.com under /mail-sig/, *.ggpht.com, or
+ *   the company domain (and its subdomains); integer width/height 16..600, plain-text alt; nothing
+ *   else. A remote, static image with the same URL for every recipient: not tracking.
  * - Attributes: `href` on <a> (https:, mailto:, tel:; anything else unwraps the link to its text);
  *   table layout attributes (cellpadding, cellspacing, border, width, align, valign) on table,
  *   tbody, tr, td; `style` limited to text and layout properties with no value that could load or
- *   run anything, hide text (display, position, zero sizes, negative margins, tiny fonts, text the
- *   colour of its background) or move it.
+ *   run anything, hide text or move it: no display/position, no zero sizes, padding/margin only px
+ *   0..100, no tiny fonts, background-color only when opaque and parseable, and a text colour only
+ *   with contrast >= 2:1 against its effective background (nearest kept one, else white).
  * - Links: utm_* parameters stripped; google.com/url?q= (and l.facebook.com) redirects unwrapped;
  *   a link whose visible text names a different domain/address than its target is flagged.
  * - The result is never passed through renderTemplate, spintax or placeholders.
  */
 import { parseFragment, type DefaultTreeAdapterTypes as T } from "parse5";
 import { ALLOWED_TAGS } from "@/lib/template/html-policy";
+import { WHITE, contrast, parseColor, type Rgba } from "./css-color";
 
 /** Cleaned HTML above this many bytes is refused (not stored). */
 export const SIGNATURE_MAX_BYTES = 10 * 1024;
@@ -36,9 +39,12 @@ export type CleanOptions = {
 
 /** At most this many images (a logo, maybe a badge); later ones are dropped. */
 export const MAX_IMAGES = 2;
+const MIN_IMAGE_PX = 16;
 const MAX_IMAGE_PX = 600;
-/** Always-allowed image hosts (Gmail's signature image storage), matched as the host or a subdomain. */
-const GOOGLE_IMAGE_DOMAINS = ["googleusercontent.com", "ggpht.com"];
+/** padding/margin values above this could push text out of view. */
+const MAX_BOX_PX = 100;
+/** Minimum text/background contrast; below it text is treated as hidden. */
+const MIN_CONTRAST = 2;
 
 /** The domain of a mailbox address, the company domain for cleanSignature's image allow-list. */
 export function mailboxDomain(email: string | null | undefined): string | undefined {
@@ -85,7 +91,7 @@ type CNode =
   | { kind: "el"; tag: string; href?: string; attrs?: [string, string][]; style?: string; children: CNode[] };
 
 /** Shared across the whole walk (the image count is per signature). */
-type Ctx = { domains: string[]; images: number };
+type Ctx = { companyDomain?: string; images: number };
 
 const FONT_SIZE_KEYWORDS = new Set(["x-small", "small", "medium", "large", "x-large", "xx-large", "smaller", "larger"]);
 /** Below these, text is effectively invisible (hidden-text spam trick). */
@@ -99,30 +105,6 @@ function readableFontSize(value: string): boolean {
   return !!m && Number(m[1]) >= MIN_FONT[m[2]];
 }
 
-/** White or transparent text is invisible on the usual white message background. */
-function invisibleColor(value: string): boolean {
-  const v = value.toLowerCase().replace(/\s+/g, "").replace(/!important$/, "");
-  if (v === "white" || v === "transparent") return true;
-  const hex = /^#([0-9a-f]{3,8})$/.exec(v)?.[1];
-  if (hex) {
-    const full = hex.length <= 4 ? [...hex].map((c) => c + c).join("") : hex;
-    if (full.length === 8 && full.slice(6) === "00") return true;
-    return full.slice(0, 6) === "ffffff";
-  }
-  const fn = /^(?:rgba?|hsla?)\(([^)]*)\)$/.exec(v);
-  if (fn) {
-    const parts = fn[1].split(/[,/]/);
-    const alpha = parts[3];
-    if (alpha !== undefined && parseFloat(alpha) === 0) return true;
-    if (v.startsWith("rgb")) return parts.slice(0, 3).every((p) => p === "255" || p === "100%");
-    return parts[2] === "100%"; // hsl(*, *, 100%) is white
-  }
-  return false;
-}
-
-/** Lowercased, whitespace-free, without !important: for comparing colours. */
-const normColor = (v: string) => v.toLowerCase().replace(/\s+/g, "").replace(/!important$/, "");
-
 /** A positive length/number (or auto): a zero size or line height would hide text. */
 function positiveSize(value: string): boolean {
   const v = value.toLowerCase().replace(/\s*!important$/, "").trim();
@@ -131,33 +113,52 @@ function positiveSize(value: string): boolean {
   return !!m && Number(m[1]) > 0;
 }
 
-/** An <img> width/height in CSS: whole pixels 1..600 (or auto). */
+/** An <img> width/height (attribute or CSS px): whole pixels MIN_IMAGE_PX..MAX_IMAGE_PX. */
+const imagePx = (n: number) => Number.isInteger(n) && n >= MIN_IMAGE_PX && n <= MAX_IMAGE_PX;
+
 function imageCssSize(value: string): boolean {
   const v = value.toLowerCase().trim();
   if (v === "auto") return true;
   const m = /^(\d{1,3})(px)?$/.exec(v);
-  return !!m && Number(m[1]) >= 1 && Number(m[1]) <= MAX_IMAGE_PX;
+  return !!m && imagePx(Number(m[1]));
 }
 
-/** The element's own background-color, if any (it counts for its own text colour too). */
-function ownBackground(raw: string): string | undefined {
-  let bg: string | undefined;
+/** Every padding/margin component is 0 (bare) or px in 0..MAX_BOX_PX: no offset can push text away. */
+function boxValueOk(value: string): boolean {
+  const parts = value.toLowerCase().replace(/\s*!important$/, "").trim().split(/\s+/);
+  if (parts.length < 1 || parts.length > 4) return false;
+  return parts.every((p) => {
+    if (p === "0") return true;
+    const m = /^(\d*\.?\d+)px$/.exec(p);
+    return !!m && Number(m[1]) <= MAX_BOX_PX;
+  });
+}
+
+/** A background-color is kept only when it parses and is fully opaque. */
+function opaqueBackground(value: string): Rgba | undefined {
+  const squashed = value.toLowerCase().replace(/\s+/g, "");
+  if (STYLE_BANNED.some((b) => squashed.includes(b))) return undefined;
+  const c = parseColor(value);
+  return c && c[3] === 1 ? c : undefined;
+}
+
+/** The element's own kept background-color (the last valid declaration, as in CSS). */
+function ownBackground(raw: string): Rgba | undefined {
+  let bg: Rgba | undefined;
   for (const decl of raw.split(";")) {
     const i = decl.indexOf(":");
     if (i < 0) continue;
     if (decl.slice(0, i).trim().toLowerCase() !== "background-color") continue;
-    const value = decl.slice(i + 1).trim();
-    const squashed = value.toLowerCase().replace(/\s+/g, "");
-    if (value && !STYLE_BANNED.some((b) => squashed.includes(b))) bg = value;
+    bg = opaqueBackground(decl.slice(i + 1).trim()) ?? bg;
   }
   return bg;
 }
 
 /**
- * Filters a style attribute. `bg` is the background the text sits on (own or an ancestor's
- * background-color): white text is only readable on a background that is not white.
+ * Filters a style attribute. `bg` is the effective background the text sits on: the element's own
+ * kept background-color, else the nearest kept ancestor's, else white (the usual message body).
  */
-function cleanStyle(raw: string, tag: string, bg: string | undefined): string | undefined {
+function cleanStyle(raw: string, tag: string, bg: Rgba): string | undefined {
   const isImg = tag === "img";
   const kept: string[] = [];
   for (const decl of raw.split(";")) {
@@ -175,61 +176,70 @@ function cleanStyle(raw: string, tag: string, bg: string | undefined): string | 
       if (prop === "display" && squashed !== "block" && squashed !== "inline-block") continue;
     } else {
       if (prop === "font-size" && !readableFontSize(value)) continue;
+      if (prop === "background-color" && !opaqueBackground(value)) continue;
       if (prop === "color") {
-        const onColour = bg !== undefined && !invisibleColor(bg);
-        if (onColour ? normColor(value) === normColor(bg) || isTransparent(value) : invisibleColor(value)) continue;
+        const c = parseColor(value);
+        if (!c || contrast(c, bg) < MIN_CONTRAST) continue;
       }
       if (["width", "max-width", "height", "line-height"].includes(prop) && !positiveSize(value)) continue;
-      // A negative margin moves text out of view.
-      if (BOX_PROP.test(prop) && /(^|[\s(,])-\.?\d/.test(value)) continue;
+      if (BOX_PROP.test(prop) && !boxValueOk(value)) continue;
     }
     kept.push(`${prop}: ${value}`);
   }
   return kept.length ? kept.join("; ") : undefined;
 }
 
-/** Fully transparent: invisible on any background. */
-function isTransparent(value: string): boolean {
-  const v = normColor(value);
-  if (v === "transparent") return true;
-  if (/^#[0-9a-f]{8}$/.test(v)) return v.endsWith("00");
-  if (/^#[0-9a-f]{4}$/.test(v)) return v.endsWith("0");
-  const fn = /^(?:rgba?|hsla?)\(([^)]*)\)$/.exec(v);
-  const alpha = fn?.[1].split(/[,/]/)[3];
-  return alpha !== undefined && parseFloat(alpha) === 0;
+/** Templating syntax in a URL: never per-recipient, so never allowed (defence in depth). */
+const TEMPLATE_LIKE = /\{\{|\}\}|\{[^{}]*\|[^{}]*\}/;
+
+/** Google hosts: lh<n>[-xx] (Drive/Photos), ci<n> only under /mail-sig/ (Gmail signature images). */
+function googleImage(host: string, path: string): boolean {
+  if (/^lh\d+(?:-[a-z0-9]+)?\.googleusercontent\.com$/.test(host)) return true;
+  if (/^ci\d+\.googleusercontent\.com$/.test(host)) return path.startsWith("/mail-sig/");
+  return host.endsWith(".ggpht.com");
 }
 
-const hostAllowed = (host: string, domains: string[]) => domains.some((d) => host === d || host.endsWith(`.${d}`));
-
-/** The normalised src when it is an https URL on an allowed image host, else undefined. */
-function cleanImageSrc(raw: string, domains: string[]): string | undefined {
+/** The normalised src when it is an https URL allowed under the logo exception, else undefined. */
+function cleanImageSrc(raw: string, companyDomain: string | undefined): string | undefined {
   const v = raw.replace(/[\t\n\r]/g, "").replace(/^[\x00-\x20]+|[\x00-\x20]+$/g, "");
+  if (v.includes("#")) return undefined; // fragments carry the proxied target (#https://tracker/...)
+  let decoded = v;
+  try {
+    decoded = decodeURIComponent(v);
+  } catch {
+    // keep the raw form
+  }
+  if (TEMPLATE_LIKE.test(v) || TEMPLATE_LIKE.test(decoded)) return undefined;
   let u: URL;
   try {
     u = new URL(v);
   } catch {
     return undefined;
   }
-  if (u.protocol !== "https:" || u.username || u.password || u.port) return undefined;
-  if (!hostAllowed(u.hostname.toLowerCase(), domains)) return undefined;
+  if (u.protocol !== "https:" || u.username || u.password || u.port || u.hash) return undefined;
+  const host = u.hostname.toLowerCase();
+  const path = u.pathname.toLowerCase();
+  if (path.includes("/proxy/") || path.includes("/meips/")) return undefined; // Google image proxies
+  const company = companyDomain !== undefined && (host === companyDomain || host.endsWith(`.${companyDomain}`));
+  if (!company && !googleImage(host, u.pathname)) return undefined;
   return u.href;
 }
 
 /** <img> attributes under the logo exception, in a fixed order; undefined drops the image. */
 function cleanImage(n: T.Element, ctx: Ctx): CNode | undefined {
   const get = (name: string) => n.attrs.find((a) => a.name === name)?.value;
-  const src = cleanImageSrc(get("src") ?? "", ctx.domains);
+  const src = cleanImageSrc(get("src") ?? "", ctx.companyDomain);
   if (!src || ctx.images >= MAX_IMAGES) return undefined;
   ctx.images++;
   const attrs: [string, string][] = [["src", src]];
   for (const dim of ["width", "height"]) {
     const v = get(dim)?.trim();
-    if (v && /^\d{1,3}$/.test(v) && Number(v) >= 1 && Number(v) <= MAX_IMAGE_PX) attrs.push([dim, String(Number(v))]);
+    if (v && /^\d{1,3}$/.test(v) && imagePx(Number(v))) attrs.push([dim, String(Number(v))]);
   }
   const alt = collapse(get("alt") ?? "").trim().slice(0, 200);
   if (alt) attrs.push(["alt", alt]);
   const style = get("style");
-  const clean = style === undefined ? undefined : cleanStyle(style, "img", undefined);
+  const clean = style === undefined ? undefined : cleanStyle(style, "img", WHITE);
   return { kind: "el", tag: "img", attrs, ...(clean ? { style: clean } : {}), children: [] };
 }
 
@@ -267,8 +277,8 @@ function cleanHref(raw: string, depth = 0): string | undefined {
 const isElement = (n: T.ChildNode): n is T.Element => "tagName" in n;
 const isText = (n: T.ChildNode): n is T.TextNode => n.nodeName === "#text";
 
-/** `bg`: the nearest background-color the text sits on (own or an ancestor's). */
-function convert(nodes: T.ChildNode[], ctx: Ctx, bg?: string): CNode[] {
+/** `bg`: the effective background the text sits on (nearest kept background-color, else white). */
+function convert(nodes: T.ChildNode[], ctx: Ctx, bg: Rgba = WHITE): CNode[] {
   const out: CNode[] = [];
   for (const n of nodes) {
     if (isText(n)) {
@@ -456,8 +466,7 @@ function toText(nodes: CNode[]): string {
 
 export function cleanSignature(source: string, opts: CleanOptions = {}): CleanSignature {
   const company = (opts.companyDomain ?? "").trim().toLowerCase().replace(/^\.+|\.+$/g, "");
-  const domains = [...GOOGLE_IMAGE_DOMAINS, ...(company.includes(".") ? [company] : [])];
-  const tree = convert(parseFragment(source ?? "").childNodes, { domains, images: 0 });
+  const tree = convert(parseFragment(source ?? "").childNodes, { companyDomain: company.includes(".") ? company : undefined, images: 0 });
   const html = toHtml(tree);
   if (Buffer.byteLength(html, "utf8") > SIGNATURE_MAX_BYTES) return { ok: false, reason: "too_large" };
   const flagged: FlaggedLink[] = [];
