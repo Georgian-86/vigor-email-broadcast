@@ -59,3 +59,10 @@ Minor findings that Phase 1 reviewers raised and deliberately deferred. Items fi
 - signature-policy invisibleColor misses CSS Color 4 space-separated rgb()/hsl() (e.g. `rgb(255 255 255)`); split on /[,/\s]+/ or drop non-comma syntax.
 - Signature import for DWD mailboxes (sendAs.get via service account).
 - Server-side link limit at schedule time (currently warn-only in editor/wizard).
+
+## Task 12 review follow-ups (2026-12-12, minor)
+- Signature table `width` attribute allows up to 9999 and cellpadding/cellspacing don't count toward the 200px offset cap — cap width attr at 1000/100%.
+- Dark band whose white text colour is set on a child loses band + colour (readable, loses design).
+- Stacked height/`<br>` spacers can push text down (bounded by 10 KB).
+- Links without own colour not contrast-checked against band background (assume #1155cc).
+- golu's Gmail signature has a malformed tel: href (`tel:+91%89502%14195`); fix in Gmail or normalise tel: hrefs.
