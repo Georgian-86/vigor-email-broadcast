@@ -1,0 +1,62 @@
+import { expect, test } from "@playwright/test";
+import { Pool } from "pg";
+
+// /contacts (Task 11): the sidebar link used to 404. Seeds two contacts in vigor_dev, one already
+// contacted by a teammate, and removes exactly those afterwards.
+const DEV_EMAIL = process.env.AUTH_DEV_USER_EMAIL ?? "maya.chen@vigorlaunchpad.example";
+const TEAMMATE = "jonas.berg@vigorlaunchpad.example";
+const A = "e2e.contacts.amara@brightwell-media.example";
+const B = "e2e.contacts.kenji@copperline-agency.example";
+const pool = new Pool({
+  connectionString: process.env.DATABASE_URL ?? "postgresql://postgres:postgres@localhost:5432/vigor_dev",
+});
+
+async function cleanup() {
+  await pool.query("delete from contacts where email = any($1)", [[A, B]]);
+  await pool.query("delete from auth.users where lower(email) = $1", [TEAMMATE]);
+}
+
+test.beforeAll(async () => {
+  await cleanup();
+  if (!(await pool.query("select 1 from auth.users where lower(email) = $1", [DEV_EMAIL])).rowCount)
+    await pool.query("insert into auth.users (email) values ($1)", [DEV_EMAIL]);
+  const mate = (await pool.query<{ id: string }>("insert into auth.users (email) values ($1) returning id", [TEAMMATE])).rows[0];
+  await pool.query("update profiles set full_name = 'Jonas Berg' where id = $1", [mate.id]);
+  await pool.query(
+    `insert into contacts (email, first_name, last_name, company) values ($1, 'Amara', 'Okafor', 'Brightwell Media')`,
+    [A],
+  );
+  await pool.query(
+    `insert into contacts (email, first_name, last_name, company, status, last_contacted_at, last_contacted_by)
+     values ($1, 'Kenji', 'Watanabe', 'Copperline', 'contacted', '2026-12-10T14:00:00Z', $2)`,
+    [B, mate.id],
+  );
+});
+test.afterAll(async () => {
+  await cleanup();
+  await pool.end();
+});
+
+test.use({ viewport: { width: 1440, height: 900 } });
+
+test("sidebar -> Contacts renders the list (no 404), with search and the import button", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("complementary").getByRole("link", { name: "Contacts" }).click();
+  await expect(page).toHaveURL(/\/contacts$/);
+  await expect(page.getByRole("heading", { name: "Contacts", level: 1 })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Import contacts" })).toHaveAttribute("href", "/contacts/import");
+
+  await page.getByRole("searchbox", { name: "Search contacts" }).or(page.getByLabel("Search contacts")).fill("e2e.contacts");
+  await page.getByRole("button", { name: "Search" }).click();
+  await expect(page).toHaveURL(/q=e2e\.contacts/);
+  const amara = page.getByRole("row", { name: new RegExp(A.replace(/\./g, "\\.")) });
+  await expect(amara).toContainText("Amara Okafor");
+  await expect(amara).toContainText("Brightwell Media");
+  await expect(amara).toContainText("Never");
+  const kenji = page.getByRole("row", { name: new RegExp(B.replace(/\./g, "\\.")) });
+  await expect(kenji).toContainText("2026-12-10 by Jonas Berg");
+
+  await page.getByLabel("Search contacts").fill("no-such-contact-xyz");
+  await page.getByRole("button", { name: "Search" }).click();
+  await expect(page.getByText("No matches")).toBeVisible();
+});
