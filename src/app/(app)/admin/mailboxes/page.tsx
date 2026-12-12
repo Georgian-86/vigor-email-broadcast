@@ -91,7 +91,7 @@ export default async function MailboxesPage() {
                   </TableCell>
                   <TableCell className="text-right whitespace-nowrap">
                     {m.auth_mode === "oauth" && m.oauth_status && <DisconnectGmailButton id={m.id} email={m.email} size="sm" />}
-                    <ChangeAuthModeButton id={m.id} email={m.email} mode={m.auth_mode} />
+                    <ChangeAuthModeButton id={m.id} email={m.email} mode={m.auth_mode} activeCampaigns={m.active_campaigns} />
                     <TestMailboxButton id={m.id} />
                   </TableCell>
                 </TableRow>

@@ -13,6 +13,7 @@ const RAVI = "ravi.shah@vigorlaunchpad.example";
 const MAYA_BOX = "outreach.maya@vigorlaunchpad.example";
 const RAVI_BOX = "outreach.ravi@vigorlaunchpad.example";
 const NEW_BOX = "outreach.nora@vigorlaunchpad.example";
+const SWITCH_BOX = "outreach.signin@vigorlaunchpad.example";
 const THEMES = ["dark", "light"] as const;
 const DESKTOP = { width: 1440, height: 900 };
 const MOBILE = { width: 390, height: 844 };
@@ -34,13 +35,14 @@ const pool = new Pool({
 async function cleanup() {
   const values = [...SUPPRESSIONS.map((s) => s[1]), ...CSV_DOMAINS, "added.by.form.example"];
   const boxes = await pool.query<{ id: string }>("select id from mailboxes where email = any($1)", [
-    [MAYA_BOX, RAVI_BOX, NEW_BOX],
+    [MAYA_BOX, RAVI_BOX, NEW_BOX, SWITCH_BOX],
   ]);
   const sups = await pool.query<{ id: string }>("select id from suppressions where value = any($1)", [values]);
+  await pool.query("delete from campaigns where mailbox_id in (select id from mailboxes where email = $1)", [SWITCH_BOX]);
   const ids = [...boxes.rows, ...sups.rows].map((r) => r.id);
   await pool.query("delete from events where entity_id = any($1::uuid[]) or type = 'suppression.bulk_added'", [ids]);
   await pool.query("delete from suppressions where value = any($1)", [values]);
-  await pool.query("delete from mailboxes where email = any($1)", [[MAYA_BOX, RAVI_BOX, NEW_BOX]]);
+  await pool.query("delete from mailboxes where email = any($1)", [[MAYA_BOX, RAVI_BOX, NEW_BOX, SWITCH_BOX]]);
   await pool.query("delete from auth.users where lower(email) = $1", [RAVI]);
 }
 
@@ -162,35 +164,53 @@ test.describe("behaviour", () => {
     const row = page.getByRole("row", { name: new RegExp(NEW_BOX) });
     await expect(row).toContainText("Warming up");
     await expect(row).toContainText("/ 20"); // warm-up starts today: week 1
+    await expect(row).toContainText("Not connected"); // Auth left untouched: Connect Gmail is the default (Task 11)
     await row.getByRole("button", { name: "Test connection" }).click();
     // The e2e server has no APP_BASE_URL: the failure is explained, never a raw error.
     await expect(page.getByText("Connection test failed", { exact: true })).toBeVisible();
     await expect(page.getByText("APP_BASE_URL is not set").first()).toBeVisible();
   });
 
-  test("new mailboxes default to Connect Gmail; an admin can change the sign-in type (Task 11)", async ({ page }) => {
-    await page.goto("/admin/mailboxes");
-    const row = page.getByRole("row", { name: new RegExp(NEW_BOX) });
-    // Added by the previous test without touching the Auth field: Connect Gmail is the default.
-    await expect(row).toContainText("Not connected");
+  test("an admin can change the sign-in type; the dialog counts live campaigns (Task 11)", async ({ page }) => {
+    // Self-contained (review M7): its own OAuth mailbox owned by Ravi, with one running campaign.
+    await pool.query("delete from campaigns where mailbox_id in (select id from mailboxes where email = $1)", [SWITCH_BOX]);
+    await pool.query("delete from mailboxes where email = $1", [SWITCH_BOX]);
+    const ravi = (await pool.query<{ id: string }>("select id from profiles where email = $1", [RAVI])).rows[0];
+    const box = (
+      await pool.query<{ id: string }>(
+        "insert into mailboxes (email, owner_id, status, auth_mode) values ($1, $2, 'active', 'oauth') returning id",
+        [SWITCH_BOX, ravi.id],
+      )
+    ).rows[0];
+    await pool.query(
+      "insert into campaigns (owner_id, mailbox_id, name, mode, status) values ($1, $2, 'e2e sign-in switch', 'send', 'running')",
+      [ravi.id, box.id],
+    );
 
-    await row.getByRole("button", { name: `Change sign-in type for ${NEW_BOX}` }).click();
-    let dialog = page.getByRole("dialog", { name: "Change sign-in type?" });
+    await page.goto("/admin/mailboxes");
+    const row = page.getByRole("row", { name: new RegExp(SWITCH_BOX) });
+    await expect(row).toContainText("Not connected");
+    const open = async () => {
+      await row.getByRole("button", { name: `Change sign-in type for ${SWITCH_BOX}` }).click();
+      return page.getByRole("dialog", { name: "Change sign-in type?" });
+    };
+
+    let dialog = await open();
+    await expect(dialog).toContainText("1 scheduled or running campaign uses this mailbox.");
     await dialog.getByRole("button", { name: "Switch to Domain-wide delegation" }).click();
     await expect(page.getByText("Sign-in type changed", { exact: true })).toBeVisible();
     await expect(row).toContainText("Delegation");
 
-    await row.getByRole("button", { name: `Change sign-in type for ${NEW_BOX}` }).click();
-    dialog = page.getByRole("dialog", { name: "Change sign-in type?" });
+    dialog = await open();
+    await expect(dialog).toContainText("Their emails wait until the owner connects Gmail.");
     await dialog.getByRole("button", { name: "Switch to Connect Gmail (owner)" }).click();
     await expect(row).toContainText("Not connected");
 
     // Connected: switching to delegation is refused with a clear reason, and nothing changes.
-    await pool.query("update mailboxes set oauth_status = 'connected', oauth_connected_at = now() where email = $1", [NEW_BOX]);
+    await pool.query("update mailboxes set oauth_status = 'connected', oauth_connected_at = now() where email = $1", [SWITCH_BOX]);
     await page.reload();
     await expect(row).toContainText("Gmail connected");
-    await row.getByRole("button", { name: `Change sign-in type for ${NEW_BOX}` }).click();
-    dialog = page.getByRole("dialog", { name: "Change sign-in type?" });
+    dialog = await open();
     await dialog.getByRole("button", { name: "Switch to Domain-wide delegation" }).click();
     await expect(page.getByText("Sign-in type not changed", { exact: true })).toBeVisible();
     await expect(page.getByText("Disconnect Gmail on this mailbox first").first()).toBeVisible();

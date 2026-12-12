@@ -164,8 +164,25 @@ describe("changeMailboxAuthMode (Task 11)", () => {
     const ev = await q<{ entity_id: string; actor_id: string; payload: Record<string, unknown> }>(
       "select entity_id, actor_id, payload from events where type = 'mailbox.auth_mode_changed'",
     );
-    expect(ev).toEqual([{ entity_id: id, actor_id: admin.id, payload: { from: "dwd", to: "oauth" } }]);
+    expect(ev).toEqual([{ entity_id: id, actor_id: admin.id, payload: { from: "dwd", to: "oauth", active_campaigns: 0 } }]);
     expect(JSON.stringify(ev)).not.toContain("@");
+  });
+
+  it("review I2: counts scheduled or running campaigns on the mailbox, in the list and in the audit", async () => {
+    const { id } = await addMailbox(admin, mailboxInput({ authMode: "dwd" }), ENV);
+    for (const status of ["scheduled", "running", "running", "paused", "draft", "completed", "cancelled"]) {
+      await pool.query(
+        "insert into campaigns (owner_id, mailbox_id, name, mode, status) values ($1, $2, $3, 'send', $4)",
+        [ownerId, id, `c-${status}-${Math.random()}`, status],
+      );
+    }
+    const { listMailboxes } = await import("@/lib/admin/queries");
+    expect((await listMailboxes()).find((m) => m.id === id)?.active_campaigns).toBe(3);
+    expect(await changeMailboxAuthMode(admin, id, "oauth")).toBe("changed");
+    const [ev] = await q<{ payload: Record<string, unknown> }>(
+      "select payload from events where type = 'mailbox.auth_mode_changed'",
+    );
+    expect(ev.payload).toEqual({ from: "dwd", to: "oauth", active_campaigns: 3 });
   });
 
   it("switches an unconnected oauth mailbox back to dwd", async () => {

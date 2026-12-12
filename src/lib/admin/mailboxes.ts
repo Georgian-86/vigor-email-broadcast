@@ -128,7 +128,21 @@ export async function changeMailboxAuthMode(
       });
     }
     await c.query("update mailboxes set auth_mode = $2 where id = $1", [id, mode]);
-    await auditWith(c, "mailbox.auth_mode_changed", "mailbox", id, { from: mb.auth_mode, to: mode }, actor.id);
+    // Review I2: how many live campaigns the switch affects (sending pauses until the owner connects).
+    const active = (
+      await c.query<{ n: number }>(
+        "select count(*)::int as n from campaigns where mailbox_id = $1 and status in ('scheduled', 'running')",
+        [id],
+      )
+    ).rows[0].n;
+    await auditWith(
+      c,
+      "mailbox.auth_mode_changed",
+      "mailbox",
+      id,
+      { from: mb.auth_mode, to: mode, active_campaigns: active },
+      actor.id,
+    );
     return "changed";
   });
 }

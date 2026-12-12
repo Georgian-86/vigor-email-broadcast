@@ -57,7 +57,18 @@ export function TestMailboxButton({ id }: { id: string }) {
  * Switches the row between Connect Gmail and domain-wide delegation after a confirm. The server
  * refuses OAuth -> DWD while Gmail is connected and the readable reason is shown in a toast.
  */
-export function ChangeAuthModeButton({ id, email, mode }: { id: string; email: string; mode: MailboxAuthMode }) {
+export function ChangeAuthModeButton({
+  id,
+  email,
+  mode,
+  activeCampaigns,
+}: {
+  id: string;
+  email: string;
+  mode: MailboxAuthMode;
+  /** Scheduled or running campaigns on this mailbox (review I2). */
+  activeCampaigns: number;
+}) {
   const router = useRouter();
   const toast = useToast();
   const [open, setOpen] = React.useState(false);
@@ -105,6 +116,13 @@ export function ChangeAuthModeButton({ id, email, mode }: { id: string; email: s
               : "Gmail must be disconnected first. Delegation must be granted for this workspace."}
           </DialogDescription>
         </DialogHeader>
+        <p className="text-sm text-text">
+          {activeCampaigns === 0
+            ? "No scheduled or running campaigns use this mailbox."
+            : `${activeCampaigns} scheduled or running ${activeCampaigns === 1 ? "campaign uses" : "campaigns use"} this mailbox.${
+                to === "oauth" ? " Their emails wait until the owner connects Gmail." : ""
+              }`}
+        </p>
         <DialogFooter>
           <DialogClose asChild>
             <Button type="button">Cancel</Button>

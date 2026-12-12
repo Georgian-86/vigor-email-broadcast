@@ -12,6 +12,8 @@ export interface MailboxRow {
   sent: number;
   auth_mode: MailboxAuthMode;
   oauth_status: MailboxOauthStatus | null;
+  /** Scheduled or running campaigns on this mailbox (shown before a sign-in type change, review I2). */
+  active_campaigns: number;
 }
 
 /** Admin view of every mailbox with today's count (service role: sent_today is service-only). */
@@ -20,7 +22,9 @@ export async function listMailboxes(): Promise<MailboxRow[]> {
     const { rows } = await c.query<MailboxRow>(
       `select m.id, m.email, p.email as owner_email, m.status, m.max_daily,
               m.warmup_started_on::text as warmup_started_on, m.paused_reason,
-              sent_today(m.id, 'UTC') as sent, m.auth_mode, m.oauth_status
+              sent_today(m.id, 'UTC') as sent, m.auth_mode, m.oauth_status,
+              (select count(*)::int from campaigns c
+                where c.mailbox_id = m.id and c.status in ('scheduled', 'running')) as active_campaigns
          from mailboxes m join profiles p on p.id = m.owner_id order by m.created_at`,
     );
     return rows;
