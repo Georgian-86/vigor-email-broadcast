@@ -6,7 +6,7 @@ import { withService } from "@/lib/db/server";
 import { GmailAuthError, GmailConfigError, NO_RETRY } from "./client";
 import { READONLY_SCOPE, refreshAccessToken } from "./oauth";
 import { loadAuths } from "./oauth-store";
-import { cleanSignature } from "./signature-policy";
+import { cleanSignature, mailboxDomain } from "./signature-policy";
 import { TokenDecryptError, decryptToken, tokenAad } from "./token-crypto";
 
 type Env = Record<string, string | undefined>;
@@ -73,10 +73,12 @@ export async function fetchSendAsSignature(
 export async function storeSignature(
   c: PoolClient,
   mailboxId: string,
+  email: string,
   rawHtml: string,
   actorId: string | null,
 ): Promise<"imported" | "empty" | "too_large"> {
-  const clean = cleanSignature(rawHtml);
+  // Images on the mailbox's own (company) domain are allowed alongside Google-hosted ones.
+  const clean = cleanSignature(rawHtml, { companyDomain: mailboxDomain(email) });
   if (!clean.ok) {
     await auditWith(c, "mailbox.signature_refused", "mailbox", mailboxId, { reason: clean.reason }, actorId ?? undefined);
     return "too_large";
@@ -126,7 +128,7 @@ export async function importSignatureAtConnect(
         "select 1 from mailboxes where id = $1 and email = $2 and owner_id = $3 for update",
         [mailboxId, email, actorId],
       );
-      if (rowCount) await storeSignature(c, mailboxId, raw, actorId);
+      if (rowCount) await storeSignature(c, mailboxId, email, raw, actorId);
     });
   } catch (err) {
     console.warn("gmail.signature_import_failed", {
@@ -196,7 +198,7 @@ export async function refreshSignature(
   return withService(async (c) => {
     const mb = await ownedMailbox(c, actor, mailboxId);
     if (!mb || mb.email !== email) return "not_found";
-    return storeSignature(c, mailboxId, raw, actor.id);
+    return storeSignature(c, mailboxId, email, raw, actor.id);
   });
 }
 

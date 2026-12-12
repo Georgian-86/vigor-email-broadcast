@@ -128,7 +128,7 @@ test.describe("signature", () => {
     await page.goto("/");
     const sig = page.getByRole("region", { name: "Signature" });
     await expect(sig.getByRole("button", { name: "Import signature" })).toBeVisible();
-    await expect(sig).toContainText("Images are removed to keep cold emails out of spam.");
+    await expect(sig).toContainText("Your logo is kept; other images are removed to keep cold emails out of spam.");
     await shot(page, "gmail-signature-import");
   });
 
@@ -144,7 +144,7 @@ test.describe("signature", () => {
     const frame = sig.locator("iframe");
     await expect(frame).toHaveAttribute("sandbox", "");
     await expect(page.frameLocator('iframe[title="Your signature as recipients see it"]').getByText("Maya Chen")).toBeVisible();
-    await expect(sig).toContainText("Images are removed to keep cold emails out of spam.");
+    await expect(sig).toContainText("Your logo is kept; other images are removed to keep cold emails out of spam.");
     await expect(sig).toContainText("The link shown as www.vigorlaunchpad.example goes to https://evil.example/x");
     await expect(sig).toContainText("In Draft mode the signature is already included; don\u2019t add it again in Gmail.");
     await expect(sig).toContainText("Last synced Dec 6, 2026");

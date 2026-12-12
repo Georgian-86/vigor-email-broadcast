@@ -25,7 +25,7 @@ import {
 } from "@/lib/gmail/client";
 import { buildMime, MimeError } from "@/lib/gmail/mime";
 import { COMPOSE_SCOPE } from "@/lib/gmail/oauth";
-import { cleanSignature } from "@/lib/gmail/signature-policy";
+import { cleanSignature, mailboxDomain } from "@/lib/gmail/signature-policy";
 import { suppressionCandidates } from "@/lib/suppression/match";
 import { renderTemplate } from "@/lib/template/render";
 import { templateVars } from "@/lib/template/vars";
@@ -600,7 +600,8 @@ async function prepare(
   // here (idempotent) in case the row was changed outside the app; buildMime places it.
   let signature: { text: string; html: string } | undefined;
   if (mb.signature_enabled && mb.signature_text?.trim()) {
-    const clean = cleanSignature(mb.signature_html ?? "");
+    // The mailbox is on ALLOWED_DOMAIN, so its domain is the company domain (same as the preview).
+    const clean = cleanSignature(mb.signature_html ?? "", { companyDomain: mailboxDomain(mb.email) });
     signature = { text: mb.signature_text, html: clean.ok ? clean.html : "" };
   }
 

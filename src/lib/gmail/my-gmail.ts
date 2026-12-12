@@ -1,7 +1,7 @@
 import { withService, withUser } from "@/lib/db/server";
 import type { MailboxOauthStatus } from "@/lib/db/types";
 import { READONLY_SCOPE } from "./oauth";
-import { cleanSignature, type FlaggedLink } from "./signature-policy";
+import { cleanSignature, mailboxDomain, type FlaggedLink } from "./signature-policy";
 
 export interface MyGmailSignature {
   /** Cleaned HTML (signature-policy.ts), null when not imported or empty. */
@@ -53,7 +53,7 @@ export async function myOauthMailboxes(userId: string): Promise<MyGmailMailbox[]
     return new Set(r.map((x) => x.mailbox_id));
   });
   return rows.map((m) => {
-    const clean = m.signature_html ? cleanSignature(m.signature_html) : undefined;
+    const clean = m.signature_html ? cleanSignature(m.signature_html, { companyDomain: mailboxDomain(m.email) }) : undefined;
     return {
       id: m.id,
       email: m.email,

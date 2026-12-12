@@ -1,15 +1,22 @@
 /**
- * Cleans a rep's imported Gmail signature (Task 10). Unlike the template policy (html-policy.ts,
- * R26/R27), which rejects anything outside its allow-list so the rep fixes their own markup, a
- * signature comes from Gmail's editor and the rep cannot edit it here: so it is CLEANED, never
- * rejected (except when too large).
+ * Cleans a rep's imported Gmail signature (Task 10, widened in Task 12). Unlike the template policy
+ * (html-policy.ts, R26/R27), which rejects anything outside its allow-list so the rep fixes their
+ * own markup, a signature comes from Gmail's editor and the rep cannot edit it here: so it is
+ * CLEANED, never rejected (except when too large).
  *
  * - Real HTML parser (parse5's tree builder); never a regex for structure.
- * - Tags: html-policy's ALLOWED_TAGS. <img> and other embedded or active content are dropped with
- *   their contents; any other disallowed tag is unwrapped (its text stays).
- * - Attributes: `href` on <a> (https:, mailto:, tel:; anything else unwraps the link to its text),
- *   and `style` limited to color / font-weight / font-style / font-size / font-family with no
- *   value that could load or run anything.
+ * - Tags: html-policy's ALLOWED_TAGS, plus <img> under the logo exception below. Other embedded or
+ *   active content is dropped with its contents; any other disallowed tag is unwrapped (its text
+ *   stays).
+ * - Logo exception (the ONLY image allowed anywhere in outgoing mail): at most MAX_IMAGES <img>, src
+ *   https on *.googleusercontent.com, *.ggpht.com or the company domain (and its subdomains);
+ *   integer width/height 1..600, plain-text alt; nothing else. A remote, static image with the same
+ *   URL for every recipient: not tracking.
+ * - Attributes: `href` on <a> (https:, mailto:, tel:; anything else unwraps the link to its text);
+ *   table layout attributes (cellpadding, cellspacing, border, width, align, valign) on table,
+ *   tbody, tr, td; `style` limited to text and layout properties with no value that could load or
+ *   run anything, hide text (display, position, zero sizes, negative margins, tiny fonts, text the
+ *   colour of its background) or move it.
  * - Links: utm_* parameters stripped; google.com/url?q= (and l.facebook.com) redirects unwrapped;
  *   a link whose visible text names a different domain/address than its target is flagged.
  * - The result is never passed through renderTemplate, spintax or placeholders.
@@ -22,26 +29,63 @@ export const SIGNATURE_MAX_BYTES = 10 * 1024;
 
 export type FlaggedLink = { text: string; href: string };
 
+export type CleanOptions = {
+  /** Company domain (ALLOWED_DOMAIN / the mailbox address's domain): its images are allowed too. */
+  companyDomain?: string;
+};
+
+/** At most this many images (a logo, maybe a badge); later ones are dropped. */
+export const MAX_IMAGES = 2;
+const MAX_IMAGE_PX = 600;
+/** Always-allowed image hosts (Gmail's signature image storage), matched as the host or a subdomain. */
+const GOOGLE_IMAGE_DOMAINS = ["googleusercontent.com", "ggpht.com"];
+
+/** The domain of a mailbox address, the company domain for cleanSignature's image allow-list. */
+export function mailboxDomain(email: string | null | undefined): string | undefined {
+  const at = (email ?? "").lastIndexOf("@");
+  return at < 0 ? undefined : (email ?? "").slice(at + 1).trim().toLowerCase() || undefined;
+}
+
 export type CleanSignature =
   | { ok: true; html: string; text: string; flagged: FlaggedLink[] }
   | { ok: false; reason: "too_large" };
 
 /** Dropped together with everything inside them. */
 const DROP_WITH_CONTENT = new Set([
-  "img", "script", "style", "head", "title", "template", "noscript", "iframe", "frame", "frameset",
+  "script", "style", "head", "title", "template", "noscript", "iframe", "frame", "frameset",
   "object", "embed", "applet", "svg", "math", "video", "audio", "picture", "source", "track", "canvas",
   "map", "area", "textarea", "select", "option", "button", "input", "link", "meta", "base",
   // Raw-text elements: their content is markup-looking text a mail client may render as markup.
   "xmp", "noembed", "noframes", "plaintext",
 ]);
-const VOID = new Set(["br", "hr"]);
-const STYLE_PROPS = new Set(["color", "font-weight", "font-style", "font-size", "font-family"]);
+const VOID = new Set(["br", "hr", "img"]);
+const TEXT_PROPS = ["color", "font-weight", "font-style", "font-size", "font-family"];
+const LAYOUT_PROPS = [
+  "width", "max-width", "height", "vertical-align", "text-align", "line-height", "background-color", "border-collapse",
+];
+const BOX_PROP = /^(?:padding|margin)(?:-(?:top|right|bottom|left))?$/;
+const BORDER_PROP = /^border(?:-(?:top|right|bottom|left))?(?:-(?:width|style|color))?$/;
+const STYLE_PROPS = new Set([...TEXT_PROPS, ...LAYOUT_PROPS]);
+const IMG_STYLE_PROPS = new Set(["width", "height", "display"]);
 /** Checked on the lowercased value with all whitespace removed. */
 const STYLE_BANNED = ["url(", "expression", "@import", "\\", "/*", "<", ">", "javascript:", "image-set(", "var("];
 
+const TABLE_TAGS = new Set(["table", "tbody", "tr", "td"]);
+const TABLE_ATTRS: Record<string, RegExp> = {
+  cellpadding: /^\d{1,2}$/,
+  cellspacing: /^\d{1,2}$/,
+  border: /^\d{1,2}$/,
+  width: /^\d{1,4}%?$/,
+  align: /^(?:left|center|right|justify)$/i,
+  valign: /^(?:top|middle|bottom|baseline)$/i,
+};
+
 type CNode =
   | { kind: "text"; value: string }
-  | { kind: "el"; tag: string; href?: string; style?: string; children: CNode[] };
+  | { kind: "el"; tag: string; href?: string; attrs?: [string, string][]; style?: string; children: CNode[] };
+
+/** Shared across the whole walk (the image count is per signature). */
+type Ctx = { domains: string[]; images: number };
 
 const FONT_SIZE_KEYWORDS = new Set(["x-small", "small", "medium", "large", "x-large", "xx-large", "smaller", "larger"]);
 /** Below these, text is effectively invisible (hidden-text spam trick). */
@@ -76,21 +120,117 @@ function invisibleColor(value: string): boolean {
   return false;
 }
 
-function cleanStyle(raw: string): string | undefined {
+/** Lowercased, whitespace-free, without !important: for comparing colours. */
+const normColor = (v: string) => v.toLowerCase().replace(/\s+/g, "").replace(/!important$/, "");
+
+/** A positive length/number (or auto): a zero size or line height would hide text. */
+function positiveSize(value: string): boolean {
+  const v = value.toLowerCase().replace(/\s*!important$/, "").trim();
+  if (v === "auto") return true;
+  const m = /^(\d*\.?\d+)(px|pt|em|rem|%)?$/.exec(v);
+  return !!m && Number(m[1]) > 0;
+}
+
+/** An <img> width/height in CSS: whole pixels 1..600 (or auto). */
+function imageCssSize(value: string): boolean {
+  const v = value.toLowerCase().trim();
+  if (v === "auto") return true;
+  const m = /^(\d{1,3})(px)?$/.exec(v);
+  return !!m && Number(m[1]) >= 1 && Number(m[1]) <= MAX_IMAGE_PX;
+}
+
+/** The element's own background-color, if any (it counts for its own text colour too). */
+function ownBackground(raw: string): string | undefined {
+  let bg: string | undefined;
+  for (const decl of raw.split(";")) {
+    const i = decl.indexOf(":");
+    if (i < 0) continue;
+    if (decl.slice(0, i).trim().toLowerCase() !== "background-color") continue;
+    const value = decl.slice(i + 1).trim();
+    const squashed = value.toLowerCase().replace(/\s+/g, "");
+    if (value && !STYLE_BANNED.some((b) => squashed.includes(b))) bg = value;
+  }
+  return bg;
+}
+
+/**
+ * Filters a style attribute. `bg` is the background the text sits on (own or an ancestor's
+ * background-color): white text is only readable on a background that is not white.
+ */
+function cleanStyle(raw: string, tag: string, bg: string | undefined): string | undefined {
+  const isImg = tag === "img";
   const kept: string[] = [];
   for (const decl of raw.split(";")) {
     const i = decl.indexOf(":");
     if (i < 0) continue;
     const prop = decl.slice(0, i).trim().toLowerCase();
     const value = decl.slice(i + 1).trim();
-    if (!STYLE_PROPS.has(prop) || !value) continue;
+    if (!value) continue;
+    const isBorder = BORDER_PROP.test(prop);
+    if (isImg ? !(IMG_STYLE_PROPS.has(prop) || isBorder) : !(STYLE_PROPS.has(prop) || BOX_PROP.test(prop) || isBorder)) continue;
     const squashed = value.toLowerCase().replace(/\s+/g, "");
     if (STYLE_BANNED.some((b) => squashed.includes(b))) continue;
-    if (prop === "font-size" && !readableFontSize(value)) continue;
-    if (prop === "color" && invisibleColor(value)) continue;
+    if (isImg) {
+      if ((prop === "width" || prop === "height") && !imageCssSize(value)) continue;
+      if (prop === "display" && squashed !== "block" && squashed !== "inline-block") continue;
+    } else {
+      if (prop === "font-size" && !readableFontSize(value)) continue;
+      if (prop === "color") {
+        const onColour = bg !== undefined && !invisibleColor(bg);
+        if (onColour ? normColor(value) === normColor(bg) || isTransparent(value) : invisibleColor(value)) continue;
+      }
+      if (["width", "max-width", "height", "line-height"].includes(prop) && !positiveSize(value)) continue;
+      // A negative margin moves text out of view.
+      if (BOX_PROP.test(prop) && /(^|[\s(,])-\.?\d/.test(value)) continue;
+    }
     kept.push(`${prop}: ${value}`);
   }
   return kept.length ? kept.join("; ") : undefined;
+}
+
+/** Fully transparent: invisible on any background. */
+function isTransparent(value: string): boolean {
+  const v = normColor(value);
+  if (v === "transparent") return true;
+  if (/^#[0-9a-f]{8}$/.test(v)) return v.endsWith("00");
+  if (/^#[0-9a-f]{4}$/.test(v)) return v.endsWith("0");
+  const fn = /^(?:rgba?|hsla?)\(([^)]*)\)$/.exec(v);
+  const alpha = fn?.[1].split(/[,/]/)[3];
+  return alpha !== undefined && parseFloat(alpha) === 0;
+}
+
+const hostAllowed = (host: string, domains: string[]) => domains.some((d) => host === d || host.endsWith(`.${d}`));
+
+/** The normalised src when it is an https URL on an allowed image host, else undefined. */
+function cleanImageSrc(raw: string, domains: string[]): string | undefined {
+  const v = raw.replace(/[\t\n\r]/g, "").replace(/^[\x00-\x20]+|[\x00-\x20]+$/g, "");
+  let u: URL;
+  try {
+    u = new URL(v);
+  } catch {
+    return undefined;
+  }
+  if (u.protocol !== "https:" || u.username || u.password || u.port) return undefined;
+  if (!hostAllowed(u.hostname.toLowerCase(), domains)) return undefined;
+  return u.href;
+}
+
+/** <img> attributes under the logo exception, in a fixed order; undefined drops the image. */
+function cleanImage(n: T.Element, ctx: Ctx): CNode | undefined {
+  const get = (name: string) => n.attrs.find((a) => a.name === name)?.value;
+  const src = cleanImageSrc(get("src") ?? "", ctx.domains);
+  if (!src || ctx.images >= MAX_IMAGES) return undefined;
+  ctx.images++;
+  const attrs: [string, string][] = [["src", src]];
+  for (const dim of ["width", "height"]) {
+    const v = get(dim)?.trim();
+    if (v && /^\d{1,3}$/.test(v) && Number(v) >= 1 && Number(v) <= MAX_IMAGE_PX) attrs.push([dim, String(Number(v))]);
+  }
+  const alt = collapse(get("alt") ?? "").trim().slice(0, 200);
+  if (alt) attrs.push(["alt", alt]);
+  const style = get("style");
+  const clean = style === undefined ? undefined : cleanStyle(style, "img", undefined);
+  return { kind: "el", tag: "img", attrs, ...(clean ? { style: clean } : {}), children: [] };
 }
 
 const REDIRECTS: { hosts: Set<string>; path: string; params: string[] }[] = [
@@ -127,7 +267,8 @@ function cleanHref(raw: string, depth = 0): string | undefined {
 const isElement = (n: T.ChildNode): n is T.Element => "tagName" in n;
 const isText = (n: T.ChildNode): n is T.TextNode => n.nodeName === "#text";
 
-function convert(nodes: T.ChildNode[]): CNode[] {
+/** `bg`: the nearest background-color the text sits on (own or an ancestor's). */
+function convert(nodes: T.ChildNode[], ctx: Ctx, bg?: string): CNode[] {
   const out: CNode[] = [];
   for (const n of nodes) {
     if (isText(n)) {
@@ -136,14 +277,31 @@ function convert(nodes: T.ChildNode[]): CNode[] {
     }
     if (!isElement(n)) continue; // comments, doctype
     const tag = n.tagName;
+    if (tag === "img") {
+      const img = cleanImage(n, ctx);
+      if (img) out.push(img);
+      continue;
+    }
     if (DROP_WITH_CONTENT.has(tag)) continue;
-    const children = convert(n.childNodes);
-    if (!ALLOWED_TAGS.has(tag)) {
+    // Only the first style attribute counts (as in a browser); parse5 keeps duplicates.
+    const style = n.attrs.find((a) => a.name === "style");
+    const allowed = ALLOWED_TAGS.has(tag);
+    const ownBg = allowed && style ? ownBackground(style.value) : undefined;
+    const here = ownBg ?? bg;
+    const children = convert(n.childNodes, ctx, here);
+    if (!allowed) {
       out.push(...children);
       continue;
     }
-    const style = n.attrs.find((a) => a.name === "style");
-    const el: CNode = { kind: "el", tag, children, ...(style ? { style: cleanStyle(style.value) } : {}) };
+    const el: CNode = { kind: "el", tag, children, ...(style ? { style: cleanStyle(style.value, tag, here) } : {}) };
+    if (TABLE_TAGS.has(tag)) {
+      const attrs: [string, string][] = [];
+      for (const [name, re] of Object.entries(TABLE_ATTRS)) {
+        const v = n.attrs.find((a) => a.name === name)?.value.trim();
+        if (v !== undefined && re.test(v)) attrs.push([name, name === "align" || name === "valign" ? v.toLowerCase() : v]);
+      }
+      if (attrs.length) el.attrs = attrs;
+    }
     if (tag === "a") {
       const href = n.attrs.find((a) => a.name === "href");
       const clean = href ? cleanHref(href.value) : undefined;
@@ -169,7 +327,10 @@ function toHtml(nodes: CNode[]): string {
       s += escText(n.value);
       continue;
     }
-    const attrs = (n.href ? ` href="${escAttr(n.href)}"` : "") + (n.style ? ` style="${escAttr(n.style)}"` : "");
+    const attrs =
+      (n.href ? ` href="${escAttr(n.href)}"` : "") +
+      (n.attrs ?? []).map(([k, v]) => ` ${k}="${escAttr(v)}"`).join("") +
+      (n.style ? ` style="${escAttr(n.style)}"` : "");
     s += VOID.has(n.tag) ? `<${n.tag}${attrs}>` : `<${n.tag}${attrs}>${toHtml(n.children)}</${n.tag}>`;
   }
   return s;
@@ -293,8 +454,10 @@ function toText(nodes: CNode[]): string {
   return out.replace(/ +$/, "");
 }
 
-export function cleanSignature(source: string): CleanSignature {
-  const tree = convert(parseFragment(source ?? "").childNodes);
+export function cleanSignature(source: string, opts: CleanOptions = {}): CleanSignature {
+  const company = (opts.companyDomain ?? "").trim().toLowerCase().replace(/^\.+|\.+$/g, "");
+  const domains = [...GOOGLE_IMAGE_DOMAINS, ...(company.includes(".") ? [company] : [])];
+  const tree = convert(parseFragment(source ?? "").childNodes, { domains, images: 0 });
   const html = toHtml(tree);
   if (Buffer.byteLength(html, "utf8") > SIGNATURE_MAX_BYTES) return { ok: false, reason: "too_large" };
   const flagged: FlaggedLink[] = [];

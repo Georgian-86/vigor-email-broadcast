@@ -3,6 +3,7 @@
 import * as React from "react";
 import { Lock } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { escapeHtml, plainTextToHtml, signatureImageOrigins } from "@/lib/gmail/plain-html";
 import { ICON } from "./icon";
 
 export interface EmailPreviewProps {
@@ -12,7 +13,10 @@ export interface EmailPreviewProps {
   subject: string;
   /** Rendered plain-text body. */
   text: string;
-  /** Rendered HTML body (template markup with values already HTML-escaped). */
+  /**
+   * Rendered HTML body (template markup with values already HTML-escaped). A plain-text template
+   * (null) still has an HTML version when the signature has markup, as buildMime sends it.
+   */
   html?: string | null;
   view?: "text" | "html";
   /** COMPANY_POSTAL_ADDRESS; null shows that it is not configured. */
@@ -24,6 +28,24 @@ export interface EmailPreviewProps {
 
 /** The HTML preview may not run code or fetch anything (R26): no scripts, no remote loads. */
 export const PREVIEW_CSP = "default-src 'none'; style-src 'unsafe-inline'";
+
+type Sig = { text: string; html: string } | null | undefined;
+
+/**
+ * The HTML part buildMime will send, without the compliance footer (shown below the frame), or null
+ * when the message goes out text-only. Mirrors buildMime: a plain-text template gets an HTML part
+ * (its escaped text) only when the signature has markup; the signature follows a "-- " line.
+ */
+export function sentHtml({ text, html, signature }: { text: string; html: string | null | undefined; signature: Sig }): string | null {
+  const sig = signature?.text.trim() ? signature : null;
+  const sigMarkup = sig?.html.trim() ?? "";
+  const body = html ?? (sigMarkup ? plainTextToHtml(text) : null);
+  if (body === null) return null;
+  if (!sig) return body;
+  // Same as buildMime: without cleaned html, the escaped text stands in for it.
+  const sigHtml = sigMarkup || escapeHtml(sig.text.replace(/\s+$/, "").replace(/^\s*\n/, "")).replace(/\r?\n/g, "<br>");
+  return `${body}\n<div>-- <br>\n${sigHtml}</div>`;
+}
 
 type Palette = { text: string; link: string; surface: string; scheme: string };
 
@@ -49,11 +71,17 @@ export function usePalette(): Palette | null {
   return palette;
 }
 
-export function previewDocument(html: string, p: Palette): string {
+/**
+ * `imgOrigins`: the signature logo's https origins (signatureImageOrigins); only these may load,
+ * the same static image every recipient gets. Anything that is not a bare https origin is ignored.
+ */
+export function previewDocument(html: string, p: Palette, imgOrigins: string[] = []): string {
   const safe = (v: string) => v.replace(/[^#\w\s(),.%-]/g, "");
+  const origins = imgOrigins.filter((o) => /^https:\/\/[a-z0-9.-]+$/i.test(o));
+  const csp = origins.length ? `${PREVIEW_CSP}; img-src ${origins.join(" ")}` : PREVIEW_CSP;
   return (
     "<!doctype html><html><head><meta charset=\"utf-8\">" +
-    `<meta http-equiv="Content-Security-Policy" content="${PREVIEW_CSP}">` +
+    `<meta http-equiv="Content-Security-Policy" content="${csp}">` +
     `<style>:root{color-scheme:${safe(p.scheme)}}body{margin:0;padding:0;background:${safe(p.surface)};` +
     `color:${safe(p.text)};font:16px/24px system-ui,sans-serif;overflow-wrap:anywhere}` +
     `a{color:${safe(p.link)}}p{margin:0 0 16px}</style></head><body>${html}</body></html>`
@@ -66,11 +94,9 @@ export function previewDocument(html: string, p: Palette): string {
  */
 export function EmailPreview({ from, to, subject, text, html, view = "text", postalAddress, signature, className }: EmailPreviewProps) {
   const palette = usePalette();
-  const showHtml = view === "html" && html != null;
   const sig = signature?.text.trim() ? signature : null;
-  // Same as buildMime: without cleaned html, the escaped text stands in for it.
-  const sigHtml = sig ? sig.html || sig.text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\r?\n/g, "<br>") : "";
-  const htmlWithSig = html != null && sig ? `${html}\n<div>-- <br>\n${sigHtml}</div>` : html;
+  const htmlWithSig = sentHtml({ text, html, signature: sig });
+  const showHtml = view === "html" && htmlWithSig !== null;
   return (
     <article aria-label="Email preview" className={cn("flex flex-col rounded-md bg-surface-1 shadow-raised", className)}>
       <dl className="flex flex-col gap-1 border-b border-border px-6 py-4 text-sm">
@@ -96,7 +122,7 @@ export function EmailPreview({ from, to, subject, text, html, view = "text", pos
               title="HTML version of the email"
               sandbox=""
               referrerPolicy="no-referrer"
-              srcDoc={previewDocument(htmlWithSig ?? "", palette)}
+              srcDoc={previewDocument(htmlWithSig ?? "", palette, signatureImageOrigins(sig?.html ?? ""))}
               className="block h-96 w-full border-0"
             />
           )

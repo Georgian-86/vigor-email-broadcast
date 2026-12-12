@@ -41,9 +41,9 @@ describe("cleanSignature: tags", () => {
 });
 
 describe("cleanSignature: styles", () => {
-  it("keeps only color, font-weight, font-style, font-size, font-family", () => {
-    const r = ok('<span style="color: #333; font-weight: bold; margin: 0; background: red; font-size: 12px; font-family: Arial, sans-serif; font-style: italic">Dana</span>');
-    expect(r.html).toBe('<span style="color: #333; font-weight: bold; font-size: 12px; font-family: Arial, sans-serif; font-style: italic">Dana</span>');
+  it("keeps text and layout properties; drops the rest (background shorthand, position, opacity)", () => {
+    const r = ok('<span style="color: #333; font-weight: bold; margin: 0; background: red; position: absolute; opacity: 0.5; font-size: 12px; font-family: Arial, sans-serif; font-style: italic">Dana</span>');
+    expect(r.html).toBe('<span style="color: #333; font-weight: bold; margin: 0; font-size: 12px; font-family: Arial, sans-serif; font-style: italic">Dana</span>');
   });
 
   it("drops declarations with url(), expression, @import or a backslash", () => {
@@ -227,5 +227,175 @@ describe("cleanSignature: empty links", () => {
   it("a link with no text (e.g. it wrapped only an image) is dropped", () => {
     expect(ok('<p>Dana <a href="https://vigor.com"><img src="https://t.test/logo.png"></a></p>').html).toBe("<p>Dana </p>");
     expect(ok('<p><a href="https://vigor.com"> <br> </a>x</p>').html).not.toContain("<a");
+  });
+});
+
+const CO = { companyDomain: "vigorlaunchpad.com" };
+const okCo = (html: string) => {
+  const r = cleanSignature(html, CO);
+  if (!r.ok) throw new Error(`expected ok, got ${r.reason}`);
+  return r;
+};
+const LOGO = "https://ci3.googleusercontent.com/mail-sig/AIorK4zLogo";
+
+describe("cleanSignature: images (signature logo exception)", () => {
+  it("keeps an allowlisted https img with width, height and alt", () => {
+    expect(okCo(`<div>Golu<img src="${LOGO}" width="96" height="96" alt="Vigor Launchpad"></div>`).html).toBe(
+      `<div>Golu<img src="${LOGO}" width="96" height="96" alt="Vigor Launchpad"></div>`,
+    );
+  });
+
+  it.each([
+    ["lh3.googleusercontent.com", "https://lh3.googleusercontent.com/a/x=s96"],
+    ["*.ggpht.com", "https://yt3.ggpht.com/logo"],
+    ["the company domain", "https://vigorlaunchpad.com/logo.png"],
+    ["a company subdomain", "https://cdn.vigorlaunchpad.com/logo.png"],
+  ])("keeps an image on %s", (_n, src) => {
+    expect(okCo(`<img src="${src}">`).html).toBe(`<img src="${src}">`);
+  });
+
+  it("drops a non-https img", () => {
+    expect(okCo('<p>a<img src="http://ci3.googleusercontent.com/x">b</p>').html).toBe("<p>ab</p>");
+    expect(okCo('<p>a<img src="data:image/png;base64,AAAA">b</p>').html).toBe("<p>ab</p>");
+    expect(okCo('<p>a<img src="//ci3.googleusercontent.com/x">b</p>').html).toBe("<p>ab</p>");
+  });
+
+  it("drops an img on a host that is not allowlisted", () => {
+    for (const src of [
+      "https://t.example/p.gif",
+      "https://googleusercontent.com.evil.example/x",
+      "https://evilgoogleusercontent.com/x",
+      "https://vigorlaunchpad.com.evil.example/x",
+      "https://user:pw@ci3.googleusercontent.com/x",
+    ]) {
+      expect(okCo(`<p>a<img src="${src}">b</p>`).html).toBe("<p>ab</p>");
+    }
+  });
+
+  it("without a company domain only Google-hosted images are kept", () => {
+    expect(ok('<img src="https://vigorlaunchpad.com/logo.png">').html).toBe("");
+    expect(ok(`<img src="${LOGO}">`).html).toBe(`<img src="${LOGO}">`);
+  });
+
+  it("keeps at most two images and drops the third", () => {
+    const html = okCo(`<img src="${LOGO}1"><img src="${LOGO}2"><img src="${LOGO}3">`).html;
+    expect(html).toBe(`<img src="${LOGO}1"><img src="${LOGO}2">`);
+  });
+
+  it("drops width 601 (and other out-of-range or non-integer sizes), keeps 600", () => {
+    expect(okCo(`<img src="${LOGO}" width="601" height="600">`).html).toBe(`<img src="${LOGO}" height="600">`);
+    expect(okCo(`<img src="${LOGO}" width="0" height="1.5">`).html).toBe(`<img src="${LOGO}">`);
+    expect(okCo(`<img src="${LOGO}" width="50%" height="-4">`).html).toBe(`<img src="${LOGO}">`);
+  });
+
+  it("drops srcset, data-*, event handlers and every other attribute", () => {
+    const r = okCo(`<img src="${LOGO}" srcset="https://t.example/a.png 2x" data-track="1" onerror="x()" class="c" title="t" alt="Logo">`);
+    expect(r.html).toBe(`<img src="${LOGO}" alt="Logo">`);
+  });
+
+  it("limits img styles to width, height, display block/inline-block and border", () => {
+    const r = okCo(`<img src="${LOGO}" style="width: 96px; height: 96px; display: block; border: 0; float: left; color: red; margin: 4px">`);
+    expect(r.html).toBe(`<img src="${LOGO}" style="width: 96px; height: 96px; display: block; border: 0">`);
+    expect(okCo(`<img src="${LOGO}" style="display: none; width: 601px">`).html).toBe(`<img src="${LOGO}">`);
+    expect(okCo(`<img src="${LOGO}" style="display: inline-block">`).html).toBe(`<img src="${LOGO}" style="display: inline-block">`);
+  });
+
+  it("alt is plain text (escaped, whitespace collapsed)", () => {
+    const r = okCo(`<img src="${LOGO}" alt="A &quot;&gt; <b>  Co">`);
+    expect(r.html).toBe(`<img src="${LOGO}" alt="A &quot;> <b> Co">`);
+    expect(okCo(r.html).html).toBe(r.html);
+  });
+
+  it("an image adds nothing to the plain text", () => {
+    expect(okCo(`<div>Golu<img src="${LOGO}" alt="Logo"></div>`).text).toBe("Golu");
+  });
+});
+
+describe("cleanSignature: table layout", () => {
+  it("keeps table, tbody, tr, td and their layout attributes (in a fixed order)", () => {
+    const r = okCo(
+      '<table cellpadding="0" cellspacing="0" border="0" width="100%" class="x"><tbody><tr align="left">' +
+        '<td valign="top" align="center" width="120" bgcolor="#000" onclick="x()">a</td></tr></tbody></table>',
+    );
+    expect(r.html).toBe(
+      '<table cellpadding="0" cellspacing="0" border="0" width="100%"><tbody><tr align="left">' +
+        '<td width="120" align="center" valign="top">a</td></tr></tbody></table>',
+    );
+  });
+
+  it("drops invalid layout attribute values", () => {
+    const r = okCo('<table cellpadding="x" border="1;" width="auto"><tbody><tr><td valign="javascript:x" align="middle">a</td></tr></tbody></table>');
+    expect(r.html).toBe("<table><tbody><tr><td>a</td></tr></tbody></table>");
+  });
+
+  it("keeps layout styles", () => {
+    const style =
+      "width: 300px; max-width: 100%; height: 20px; padding: 0 12px 0 0; padding-left: 4px; margin: 0; margin-top: 2px; " +
+      "border: 0; border-left: 2px solid rgb(242,101,34); border-top-color: #ccc; vertical-align: top; text-align: left; " +
+      "line-height: 1.4; background-color: #f5f5f5; border-collapse: collapse";
+    expect(okCo(`<td style="${style}">a</td>`).html).toBe(`<td style="${style}">a</td>`);
+  });
+
+  it("strips url() in a style", () => {
+    expect(okCo('<td style="background-color: url(https://t.example/p.gif); border: 1px solid url(x); padding: 2px">a</td>').html).toBe(
+      '<td style="padding: 2px">a</td>',
+    );
+    expect(okCo('<table style="border-image: url(https://t.example/p.gif) 30"><tbody><tr><td>a</td></tr></tbody></table>').html).toBe(
+      "<table><tbody><tr><td>a</td></tr></tbody></table>",
+    );
+  });
+
+  it("strips display:none, position and expression", () => {
+    expect(okCo('<td style="display: none; color: #222">a</td>').html).toBe('<td style="color: #222">a</td>');
+    expect(okCo('<span style="display:none">a</span>').html).toBe("<span>a</span>");
+    expect(okCo('<div style="position: absolute; left: -9999px">a</div>').html).toBe("<div>a</div>");
+    expect(okCo('<div style="width: expression(alert(1))">a</div>').html).toBe("<div>a</div>");
+  });
+
+  it("drops sizes and margins that would hide text", () => {
+    expect(okCo('<div style="height: 0; width: 0px; max-width: 0; line-height: 0">a</div>').html).toBe("<div>a</div>");
+    expect(okCo('<div style="margin-left: -9999px; margin: 0 -500px">a</div>').html).toBe("<div>a</div>");
+  });
+
+  it("white text is kept on a coloured background, dropped on none; text matching its background is dropped", () => {
+    expect(okCo('<td style="background-color: #f26522"><span style="color: #fff">Golu</span></td>').html).toBe(
+      '<td style="background-color: #f26522"><span style="color: #fff">Golu</span></td>',
+    );
+    expect(okCo('<td><span style="color: #fff">Golu</span></td>').html).toBe("<td><span>Golu</span></td>");
+    expect(okCo('<td style="background-color: #eee; color: #EEE">x</td>').html).toBe('<td style="background-color: #eee">x</td>');
+  });
+});
+
+describe("cleanSignature: a Gmail table signature with a logo (golu-like)", () => {
+  const source =
+    '<div dir="ltr" class="gmail_signature" data-smartmail="gmail_signature"><table cellpadding="0" cellspacing="0" border="0" ' +
+    'style="border-collapse:collapse;color:rgb(68,68,68);font-family:Arial,Helvetica,sans-serif"><tbody><tr>' +
+    '<td valign="top" style="padding:0px 12px 0px 0px;vertical-align:top">' +
+    '<a href="https://vigorlaunchpad.com/?utm_source=sig" target="_blank">' +
+    '<img src="https://ci3.googleusercontent.com/mail-sig/AIorK4zGoluLogo" width="96" height="96" alt="Vigor Launchpad" ' +
+    'style="display:block;border:0px" data-image-whitelisted="" class="CToWUd"></a></td>' +
+    '<td valign="top" style="padding:0px 0px 0px 12px;border-left:2px solid rgb(242,101,34)">' +
+    '<p style="margin:0px;font-size:14px;font-weight:bold;color:rgb(242,101,34)">Golu</p>' +
+    '<p style="margin:0px;font-size:12px">Founder, Vigor Launchpad</p>' +
+    '<p style="margin:0px;font-size:12px"><a href="https://vigorlaunchpad.com" style="color:rgb(17,85,204)">vigorlaunchpad.com</a></p>' +
+    "</td></tr></tbody></table></div>";
+  const expected =
+    '<div><table cellpadding="0" cellspacing="0" border="0" ' +
+    'style="border-collapse: collapse; color: rgb(68,68,68); font-family: Arial,Helvetica,sans-serif"><tbody><tr>' +
+    '<td valign="top" style="padding: 0px 12px 0px 0px; vertical-align: top">' +
+    '<img src="https://ci3.googleusercontent.com/mail-sig/AIorK4zGoluLogo" width="96" height="96" alt="Vigor Launchpad" ' +
+    'style="display: block; border: 0px"></td>' +
+    '<td valign="top" style="padding: 0px 0px 0px 12px; border-left: 2px solid rgb(242,101,34)">' +
+    '<p style="margin: 0px; font-size: 14px; font-weight: bold; color: rgb(242,101,34)">Golu</p>' +
+    '<p style="margin: 0px; font-size: 12px">Founder, Vigor Launchpad</p>' +
+    '<p style="margin: 0px; font-size: 12px"><a href="https://vigorlaunchpad.com" style="color: rgb(17,85,204)">vigorlaunchpad.com</a></p>' +
+    "</td></tr></tbody></table></div>";
+
+  it("keeps the logo and the table layout, and round-trips unchanged", () => {
+    const r = okCo(source);
+    expect(r.html).toBe(expected);
+    expect(okCo(r.html).html).toBe(r.html);
+    expect(r.text).toBe("Golu\n\nFounder, Vigor Launchpad\n\nvigorlaunchpad.com");
+    expect(r.flagged).toEqual([]);
   });
 });

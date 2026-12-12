@@ -86,6 +86,26 @@ describe("refreshSignature", () => {
     expect(row.oauth_status).toBe("connected");
   });
 
+  it("Task 12: re-import keeps an allow-listed logo and table layout; other images are still dropped", async () => {
+    const logo = "https://ci3.googleusercontent.com/mail-sig/AIorK4zLogo";
+    const raw =
+      `<table cellpadding="0" cellspacing="0"><tbody><tr><td valign="top"><img src="${logo}" width="96" height="96" alt="Logo">` +
+      `<img src="https://cdn.${DOMAIN}/badge.png" width="40"><img src="https://t.test/p.gif"></td>` +
+      '<td style="padding: 0 0 0 12px; border-left: 2px solid #f26522">Maya Rep</td></tr></tbody></table>';
+    expect(await refreshSignature(rep, mailboxId, deps({ fetchSignature: async () => raw }))).toBe("imported");
+    const row = await sigRow();
+    expect(row.signature_html).toBe(
+      `<table cellpadding="0" cellspacing="0"><tbody><tr><td valign="top"><img src="${logo}" width="96" height="96" alt="Logo">` +
+        `<img src="https://cdn.${DOMAIN}/badge.png" width="40"></td>` +
+        '<td style="padding: 0 0 0 12px; border-left: 2px solid #f26522">Maya Rep</td></tr></tbody></table>',
+    );
+    expect(row.signature_text).toBe("Maya Rep");
+    // Preview and My Gmail read it back under the same policy (company domain = the mailbox's).
+    await setSignatureEnabled(rep, mailboxId, true);
+    expect((await mailboxSignature(rep.id, mailboxId))?.html).toBe(row.signature_html);
+    expect((await myOauthMailboxes(rep.id))[0].signature.html).toBe(row.signature_html);
+  });
+
   it("a rep cannot refresh another rep's mailbox; an admin can", async () => {
     await expect(refreshSignature(otherRep, mailboxId, deps())).rejects.toBeInstanceOf(ForbiddenError);
     expect((await sigRow()).signature_synced_at).toBeNull();

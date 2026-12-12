@@ -6,6 +6,7 @@ import { Download, RefreshCw, TriangleAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Callout } from "@/components/ui/callout";
 import { previewDocument, usePalette } from "@/components/ui/email-preview";
+import { signatureImageOrigins } from "@/lib/gmail/plain-html";
 import { ICON } from "@/components/ui/icon";
 import { Switch } from "@/components/ui/switch";
 import { signatureResultCopy } from "@/lib/gmail/signature-copy";
@@ -102,7 +103,7 @@ export function SignatureSection({ mailboxId, canImport, html, enabled, syncedLa
       {!imported ? (
         <div className="flex flex-col gap-3">
           <p className="max-w-prose text-sm text-muted">
-            Add your Gmail signature to the emails you send from here. Images are removed to keep cold emails out of spam.
+            Add your Gmail signature to the emails you send from here. Your logo is kept; other images are removed to keep cold emails out of spam.
           </p>
           <div>
             {canImport ? (
@@ -130,12 +131,12 @@ export function SignatureSection({ mailboxId, canImport, html, enabled, syncedLa
                 title="Your signature as recipients see it"
                 sandbox=""
                 referrerPolicy="no-referrer"
-                srcDoc={previewDocument(html, palette)}
+                srcDoc={previewDocument(html, palette, signatureImageOrigins(html))}
                 className="block h-32 w-full border-0"
               />
             )}
           </div>
-          <p className="text-xs text-faint">Images are removed to keep cold emails out of spam.</p>
+          <p className="text-xs text-faint">Your logo is kept; other images are removed to keep cold emails out of spam.</p>
           {flagged.length > 0 && (
             <div className="flex flex-col gap-1 text-sm text-warning" role="note">
               {flagged.map((f) => (

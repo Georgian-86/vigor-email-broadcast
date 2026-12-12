@@ -198,11 +198,60 @@ describe("buildMime signature", () => {
     expect(footer).toBeLessThan(address);
   });
 
-  it("never creates an HTML part for a plain-text template", async () => {
-    const mime = await decode({ ...base, signature });
+  it("plain-text template, signature with html: multipart/alternative with an HTML part", async () => {
+    const logo = '<img src="https://ci3.googleusercontent.com/mail-sig/AIorK4zLogo" width="96" height="96" alt="Vigor">';
+    const mime = await decode({ ...base, signature: { ...signature, html: `<div><b>Dana Rep</b>${logo}</div>` } });
+    expect(headers(mime)).toMatch(/Content-Type: multipart\/alternative/);
+    const h = part(mime, "text/html");
+    // Escaped body: blank lines make paragraphs; URLs are not auto-linked.
+    const body = h.indexOf("<p>Hi Lead,</p>\n<p>See https://example.com/page for details.</p>");
+    const sep = h.indexOf("-- <br>");
+    const img = h.indexOf(logo);
+    const footer = h.indexOf('<a href="https://app.vigor.com/u/TOKEN.abc">unsubscribe here</a>');
+    const address = h.indexOf("<p>1 Main St, Springfield, USA</p>");
+    expect(body).toBe(0);
+    expect(body).toBeLessThan(sep);
+    expect(sep).toBeLessThan(img);
+    expect(img).toBeLessThan(footer);
+    expect(footer).toBeLessThan(address);
+    expect(h).not.toContain('href="https://example.com/page"');
+    const h2 = headers(mime);
+    expect(h2).toContain("List-Unsubscribe: <mailto:unsub@vigor.com?subject=unsubscribe>, <https://app.vigor.com/u/TOKEN.abc>");
+    expect(h2).toContain("List-Unsubscribe-Post: List-Unsubscribe=One-Click");
+  });
+
+  it("plain-text template, signature with html: the text part is unchanged", async () => {
+    const withHtml = part(await decode({ ...base, signature }), "text/plain");
+    expect(withHtml).toBe(
+      "Hi Lead,\n\nSee https://example.com/page for details.\n\n-- \nDana Rep\nHead of Sales\n\n" +
+        "If you'd rather not hear from me, unsubscribe here: https://app.vigor.com/u/TOKEN.abc\n1 Main St, Springfield, USA\n",
+    );
+  });
+
+  it("plain-text template, single newlines become <br>", async () => {
+    const h = part(await decode({ ...base, text: "Hi Lead,\nline two\n\n\n  \nNext", signature }), "text/html");
+    expect(h.startsWith("<p>Hi Lead,<br>line two</p>\n<p>Next</p>")).toBe(true);
+  });
+
+  it("plain-text template, no signature (disabled): text only, no HTML part", async () => {
+    const mime = await decode(base);
     expect(mime).not.toContain("text/html");
-    expect(mime).not.toContain("<b>Dana Rep</b>");
+    expect(mime).not.toContain("multipart/alternative");
     expect(mime).toContain("Content-Type: text/plain");
+  });
+
+  it("plain-text template, signature without html: text only, no HTML part", async () => {
+    const mime = await decode({ ...base, signature: { text: "Dana Rep", html: "  " } });
+    expect(mime).not.toContain("text/html");
+    expect(mime).toMatch(/-- \r?\nDana Rep/);
+  });
+
+  it("plain-text template: <script> and other markup in the body is escaped in the HTML part", async () => {
+    const mime = await decode({ ...base, text: "Hi <script>alert(1)</script> & \"you\"", signature });
+    const h = part(mime, "text/html");
+    expect(h).toContain("<p>Hi &lt;script&gt;alert(1)&lt;/script&gt; &amp; &quot;you&quot;</p>");
+    expect(h).not.toContain("<script>");
+    expect(part(mime, "text/plain")).toContain('Hi <script>alert(1)</script> & "you"');
   });
 
   it("no signature when none is provided (no separator either)", async () => {

@@ -227,7 +227,43 @@ describe("runTick: send path", () => {
       expect(body).toBeGreaterThan(-1);
       expect(sep).toBeGreaterThan(body);
       expect(footer).toBeGreaterThan(sep);
-      expect(mime).not.toContain("text/html"); // no HTML part for a plain-text template
+      // The signature has markup, so even this plain-text template gets an HTML part (Task 12).
+      expect(mime).toContain("Content-Type: text/html");
+    });
+
+    it("Task 12: plain-text template + logo signature: HTML part with escaped body, logo and footer", async () => {
+      const logo = '<img src="https://ci3.googleusercontent.com/mail-sig/AIorK4zLogo" width="96" height="96" alt="Logo">';
+      await setSig(true, "Rita Rep", `<table cellpadding="0"><tbody><tr><td>${logo}</td><td>Rita Rep</td></tr></tbody></table>`);
+      await seed();
+      const f = fakeSender();
+      await runTick(deps(f.senderFor));
+      const mime = decodeMime(f.calls[0].raw);
+      expect(mime).toMatch(/Content-Type: multipart\/alternative/);
+      const i = mime.indexOf("Content-Type: text/html");
+      expect(i).toBeGreaterThan(0);
+      const htmlPart = mime.slice(i).split(/\r\n--/)[0];
+      const body = htmlPart.indexOf("<p>Hi Asha, a quick note about Acme.");
+      const img = htmlPart.indexOf(logo);
+      const footer = htmlPart.indexOf("unsubscribe here");
+      expect(body).toBeGreaterThan(-1);
+      expect(img).toBeGreaterThan(body);
+      expect(footer).toBeGreaterThan(img);
+      expect(htmlPart).toContain("Vigor Launchpad, 1 Main St, Springfield");
+      // The text part is unchanged and carries no markup.
+      const textPart = mime.slice(mime.indexOf("Content-Type: text/plain"), i);
+      expect(textPart).toMatch(/-- \r?\nRita Rep/);
+      expect(textPart).not.toMatch(/<img/i);
+      expect(mime).toContain("List-Unsubscribe-Post: List-Unsubscribe=One-Click");
+    });
+
+    it("Task 12: signature on, empty html: a plain-text template stays text-only", async () => {
+      await setSig(true, "Rita Rep", null);
+      await seed();
+      const f = fakeSender();
+      await runTick(deps(f.senderFor));
+      const mime = decodeMime(f.calls[0].raw);
+      expect(mime).toMatch(/-- \r?\nRita Rep/);
+      expect(mime).not.toContain("text/html");
     });
 
     it("enabled with an HTML template: the HTML part carries the signature html", async () => {

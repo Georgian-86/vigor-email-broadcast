@@ -1,5 +1,6 @@
 import MailComposer from "nodemailer/lib/mail-composer";
 import addressparser from "nodemailer/lib/addressparser";
+import { escapeHtml, plainTextToHtml } from "./plain-html";
 
 export type OutgoingMail = {
   from: { name: string; email: string };
@@ -13,8 +14,9 @@ export type OutgoingMail = {
   postalAddress: string;
   /**
    * The mailbox's cleaned Gmail signature (signature-policy.ts), never template-rendered. buildMime
-   * places it: body, a "-- " line, the signature, then the compliance footer (always last). The
-   * html goes only into an HTML part the template already has; no HTML part is created for it.
+   * places it: body, a "-- " line, the signature, then the compliance footer (always last). When
+   * the html is non-empty and the template has no HTML body, an HTML part is built for it from the
+   * escaped text body (plainTextToHtml), so the signature (logo, table layout) is sent as HTML.
    */
   signature?: { text: string; html: string };
   inReplyTo?: string;
@@ -61,13 +63,6 @@ function singleRecipient(to: string): string {
   return address;
 }
 
-const escapeHtml = (s: string) =>
-  s
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
 
 const normaliseMessageId = (id: string) => `<${id.trim().replace(/^<+|>+$/g, "")}>`;
 
@@ -108,10 +103,12 @@ export async function buildMime(m: OutgoingMail): Promise<string> {
   // Both parts carry the signature: without cleaned html, the HTML part gets the escaped text.
   const sigHtmlBody = sig ? sig.html || escapeHtml(sig.text).replace(/\r?\n/g, "<br>") : "";
   const htmlSig = sig ? `\n<div>-- <br>\n${sigHtmlBody}</div>` : "";
+  // A plain-text template gets an HTML part only for a signature with markup; the text part is the same.
+  const htmlBody = m.html ?? (sig?.html ? plainTextToHtml(m.text) : undefined);
   const html =
-    m.html === undefined
+    htmlBody === undefined
       ? undefined
-      : `${m.html}${htmlSig}\n<p>If you'd rather not hear from me, ` +
+      : `${htmlBody}${htmlSig}\n<p>If you'd rather not hear from me, ` +
         `<a href="${escapeHtml(m.unsubscribeUrl)}">unsubscribe here</a>.</p>\n` +
         `<p>${escapeHtml(address).replace(/\r?\n/g, "<br>")}</p>\n`;
 

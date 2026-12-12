@@ -39,7 +39,9 @@ export function TemplatePreview({ subject, text, html, contacts, sender, postalA
   const [view, setView] = React.useState<"text" | "html">("text");
   const contact = contacts.find((c) => c.id === contactId) ?? contacts[0];
   const hasHtml = html !== null && html.trim() !== "";
-  const shown = hasHtml ? view : "text";
+  // A signature with markup makes buildMime send an HTML part even for a plain-text template.
+  const sendsHtml = hasHtml || !!(signature?.text.trim() && signature.html.trim());
+  const shown = sendsHtml ? view : "text";
 
   const r = React.useMemo(() => {
     const vars = contact ? templateVars(contact) : {};
@@ -76,7 +78,7 @@ export function TemplatePreview({ subject, text, html, contacts, sender, postalA
         <Tabs value={shown} onValueChange={(v) => setView(v as "text" | "html")}>
           <TabsList aria-label="Format">
             <TabsTrigger value="text">Plain text</TabsTrigger>
-            <TabsTrigger value="html" disabled={!hasHtml}>
+            <TabsTrigger value="html" disabled={!sendsHtml}>
               HTML
             </TabsTrigger>
           </TabsList>

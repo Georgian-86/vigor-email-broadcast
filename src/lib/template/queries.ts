@@ -1,5 +1,5 @@
 import { withUser } from "@/lib/db/server";
-import { cleanSignature } from "@/lib/gmail/signature-policy";
+import { cleanSignature, mailboxDomain } from "@/lib/gmail/signature-policy";
 import type { Template } from "@/lib/db/types";
 import { liveCampaignCount } from "./save";
 import type { TemplateVarSource } from "./vars";
@@ -61,9 +61,9 @@ export type Sender = { name: string; email: string; signature: PreviewSignature 
 type SignatureCols = { signature_enabled: boolean | null; signature_text: string | null; signature_html: string | null };
 
 /** Mirrors the tick: only an enabled signature with text, html cleaned again. */
-function previewSignature(r: SignatureCols | undefined): PreviewSignature | null {
+function previewSignature(r: SignatureCols | undefined, mailboxEmail: string | null | undefined): PreviewSignature | null {
   if (!r?.signature_enabled || !r.signature_text?.trim()) return null;
-  const clean = cleanSignature(r.signature_html ?? "");
+  const clean = cleanSignature(r.signature_html ?? "", { companyDomain: mailboxDomain(mailboxEmail) });
   return { text: r.signature_text, html: clean.ok ? clean.html : "" };
 }
 
@@ -83,7 +83,7 @@ export function senderFor(userId: string): Promise<Sender> {
     return {
       name: r?.full_name?.trim() || r?.email || "",
       email: r?.mailbox ?? r?.email ?? "",
-      signature: previewSignature(r),
+      signature: previewSignature(r, r?.mailbox),
     };
   });
 }
@@ -91,10 +91,10 @@ export function senderFor(userId: string): Promise<Sender> {
 /** A campaign mailbox's enabled signature (RLS: the owner's own, or any for an admin). */
 export function mailboxSignature(userId: string, mailboxId: string): Promise<PreviewSignature | null> {
   return withUser(userId, async (c) => {
-    const { rows } = await c.query<SignatureCols>(
-      "select signature_enabled, signature_text, signature_html from mailboxes where id = $1",
+    const { rows } = await c.query<SignatureCols & { email: string }>(
+      "select email, signature_enabled, signature_text, signature_html from mailboxes where id = $1",
       [mailboxId],
     );
-    return previewSignature(rows[0]);
+    return previewSignature(rows[0], rows[0]?.email);
   });
 }
