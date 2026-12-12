@@ -16,9 +16,13 @@
  * - Attributes: `href` on <a> (https:, mailto:, tel:; anything else unwraps the link to its text);
  *   table layout attributes (cellpadding, cellspacing, border, width, align, valign) on table,
  *   tbody, tr, td; `style` limited to text and layout properties with no value that could load or
- *   run anything, hide text or move it: no display/position, no zero sizes, padding/margin only px
- *   0..100, no tiny fonts, background-color only when opaque and parseable, and a text colour only
- *   with contrast >= 2:1 against its effective background (nearest kept one, else white).
+ *   run anything, hide text or move it: no !important, no display/position, sizes positive and
+ *   capped (height/line-height 600px, width/max-width 1000px or 100%), vertical-align keywords only,
+ *   padding/margin px 0..100 each and a cumulative left/top offset <= 200px down the tree, no tiny
+ *   fonts. Colours: background-color only when opaque and the text on it (own colour, else the
+ *   inherited one, default #222) has contrast >= 2:1; a text colour only with contrast >= 2:1
+ *   against its effective background (nearest kept one, else white).
+ * - Nesting deeper than MAX_DEPTH kept elements is unwrapped (text kept).
  * - Links: utm_* parameters stripped; google.com/url?q= (and l.facebook.com) redirects unwrapped;
  *   a link whose visible text names a different domain/address than its target is flagged.
  * - The result is never passed through renderTemplate, spintax or placeholders.
@@ -45,6 +49,10 @@ const MAX_IMAGE_PX = 600;
 const MAX_BOX_PX = 100;
 /** Minimum text/background contrast; below it text is treated as hidden. */
 const MIN_CONTRAST = 2;
+/** Cumulative left/top margin + padding down the tree. */
+const MAX_OFFSET_PX = 200;
+/** Deeper elements are unwrapped (their text kept). */
+const MAX_DEPTH = 20;
 
 /** The domain of a mailbox address, the company domain for cleanSignature's image allow-list. */
 export function mailboxDomain(email: string | null | undefined): string | undefined {
@@ -105,13 +113,30 @@ function readableFontSize(value: string): boolean {
   return !!m && Number(m[1]) >= MIN_FONT[m[2]];
 }
 
-/** A positive length/number (or auto): a zero size or line height would hide text. */
-function positiveSize(value: string): boolean {
-  const v = value.toLowerCase().replace(/\s*!important$/, "").trim();
-  if (v === "auto") return true;
+/** Sizes in px-equivalents, or % of the container; units other than these are dropped. */
+const PX_PER: Record<string, number> = { px: 1, pt: 4 / 3, em: 16, rem: 16 };
+const SIZE_LIMITS: Record<string, { px: number; pct: number; unitless?: number; keyword: string }> = {
+  width: { px: 1000, pct: 100, keyword: "auto" },
+  "max-width": { px: 1000, pct: 100, keyword: "none" },
+  height: { px: 600, pct: 100, keyword: "auto" },
+  "line-height": { px: 600, pct: 300, unitless: 3, keyword: "normal" },
+};
+
+/** A positive size within its cap: a zero size hides text, a huge one pushes it out of view. */
+function sizeOk(prop: string, value: string): boolean {
+  const lim = SIZE_LIMITS[prop];
+  const v = value.toLowerCase().trim();
+  if (v === lim.keyword || (prop === "width" && v === "auto")) return true;
   const m = /^(\d*\.?\d+)(px|pt|em|rem|%)?$/.exec(v);
-  return !!m && Number(m[1]) > 0;
+  if (!m) return false;
+  const n = Number(m[1]);
+  if (!(n > 0)) return false;
+  if (m[2] === "%") return n <= lim.pct;
+  if (!m[2]) return lim.unitless !== undefined && n <= lim.unitless;
+  return n * PX_PER[m[2]] <= lim.px;
 }
+
+const VERTICAL_ALIGN = new Set(["top", "middle", "bottom", "baseline", "text-top", "text-bottom"]);
 
 /** An <img> width/height (attribute or CSS px): whole pixels MIN_IMAGE_PX..MAX_IMAGE_PX. */
 const imagePx = (n: number) => Number.isInteger(n) && n >= MIN_IMAGE_PX && n <= MAX_IMAGE_PX;
@@ -123,44 +148,54 @@ function imageCssSize(value: string): boolean {
   return !!m && imagePx(Number(m[1]));
 }
 
-/** Every padding/margin component is 0 (bare) or px in 0..MAX_BOX_PX: no offset can push text away. */
-function boxValueOk(value: string): boolean {
-  const parts = value.toLowerCase().replace(/\s*!important$/, "").trim().split(/\s+/);
-  if (parts.length < 1 || parts.length > 4) return false;
-  return parts.every((p) => {
-    if (p === "0") return true;
+/** The px values of a padding/margin value: bare 0 or px 0..MAX_BOX_PX, 1 to 4 of them; else undefined. */
+function boxValues(value: string): number[] | undefined {
+  const parts = value.toLowerCase().trim().split(/\s+/);
+  if (parts.length < 1 || parts.length > 4) return undefined;
+  const out: number[] = [];
+  for (const p of parts) {
+    if (p === "0") {
+      out.push(0);
+      continue;
+    }
     const m = /^(\d*\.?\d+)px$/.exec(p);
-    return !!m && Number(m[1]) <= MAX_BOX_PX;
-  });
+    if (!m || Number(m[1]) > MAX_BOX_PX) return undefined;
+    out.push(Number(m[1]));
+  }
+  return out;
+}
+
+/** The [left, top] offset a box declaration adds (right and bottom do not move text away). */
+function boxOffset(prop: string, values: number[]): [number, number] {
+  const side = prop.split("-")[1];
+  if (side === "left") return [values[0], 0];
+  if (side === "top") return [0, values[0]];
+  if (side) return [0, 0];
+  const [t, r = t, , l = r] = values;
+  return [l, t];
 }
 
 /** A background-color is kept only when it parses and is fully opaque. */
 function opaqueBackground(value: string): Rgba | undefined {
-  const squashed = value.toLowerCase().replace(/\s+/g, "");
-  if (STYLE_BANNED.some((b) => squashed.includes(b))) return undefined;
   const c = parseColor(value);
   return c && c[3] === 1 ? c : undefined;
 }
 
-/** The element's own kept background-color (the last valid declaration, as in CSS). */
-function ownBackground(raw: string): Rgba | undefined {
-  let bg: Rgba | undefined;
-  for (const decl of raw.split(";")) {
-    const i = decl.indexOf(":");
-    if (i < 0) continue;
-    if (decl.slice(0, i).trim().toLowerCase() !== "background-color") continue;
-    bg = opaqueBackground(decl.slice(i + 1).trim()) ?? bg;
-  }
-  return bg;
-}
+/** What an element hands down to its children (and checks its own style against). */
+type Inherited = {
+  /** Effective background: nearest kept background-color, else white. */
+  bg: Rgba;
+  /** Effective text colour: nearest kept color, else Gmail's default #222. */
+  fg: Rgba;
+  /** Cumulative left/top margin + padding from the root, capped at MAX_OFFSET_PX. */
+  left: number;
+  top: number;
+};
+const ROOT: Inherited = { bg: WHITE, fg: [0x22, 0x22, 0x22, 1], left: 0, top: 0 };
 
-/**
- * Filters a style attribute. `bg` is the effective background the text sits on: the element's own
- * kept background-color, else the nearest kept ancestor's, else white (the usual message body).
- */
-function cleanStyle(raw: string, tag: string, bg: Rgba): string | undefined {
-  const isImg = tag === "img";
-  const kept: string[] = [];
+/** Allowed declarations, in order: no empty value, no !important, nothing banned. */
+function declarations(raw: string, isImg: boolean): [string, string][] {
+  const out: [string, string][] = [];
   for (const decl of raw.split(";")) {
     const i = decl.indexOf(":");
     if (i < 0) continue;
@@ -170,23 +205,62 @@ function cleanStyle(raw: string, tag: string, bg: Rgba): string | undefined {
     const isBorder = BORDER_PROP.test(prop);
     if (isImg ? !(IMG_STYLE_PROPS.has(prop) || isBorder) : !(STYLE_PROPS.has(prop) || BOX_PROP.test(prop) || isBorder)) continue;
     const squashed = value.toLowerCase().replace(/\s+/g, "");
-    if (STYLE_BANNED.some((b) => squashed.includes(b))) continue;
-    if (isImg) {
-      if ((prop === "width" || prop === "height") && !imageCssSize(value)) continue;
-      if (prop === "display" && squashed !== "block" && squashed !== "inline-block") continue;
-    } else {
-      if (prop === "font-size" && !readableFontSize(value)) continue;
-      if (prop === "background-color" && !opaqueBackground(value)) continue;
-      if (prop === "color") {
-        const c = parseColor(value);
-        if (!c || contrast(c, bg) < MIN_CONTRAST) continue;
-      }
-      if (["width", "max-width", "height", "line-height"].includes(prop) && !positiveSize(value)) continue;
-      if (BOX_PROP.test(prop) && !boxValueOk(value)) continue;
+    // !important would change which declaration wins; Gmail's editor never writes it.
+    if (squashed.includes("!important") || STYLE_BANNED.some((b) => squashed.includes(b))) continue;
+    out.push([prop, value]);
+  }
+  return out;
+}
+
+/** An <img> style: width/height 16..600 px, display block/inline-block, border. */
+function cleanImageStyle(raw: string): string | undefined {
+  const kept = declarations(raw, true).filter(([prop, value]) => {
+    const squashed = value.toLowerCase().replace(/\s+/g, "");
+    if ((prop === "width" || prop === "height") && !imageCssSize(value)) return false;
+    if (prop === "display" && squashed !== "block" && squashed !== "inline-block") return false;
+    return true;
+  });
+  return kept.length ? kept.map(([p, v]) => `${p}: ${v}`).join("; ") : undefined;
+}
+
+/**
+ * Filters an element's style against what it inherits, and returns what its children inherit.
+ * - background-color: kept only when opaque AND the text on it (the element's own colour, else the
+ *   inherited one) has contrast >= MIN_CONTRAST against it; otherwise dropped (safer than recolouring).
+ * - color: kept only with contrast >= MIN_CONTRAST against the effective background.
+ * - padding/margin: px 0..100 each, and the cumulative left/top offset stays <= MAX_OFFSET_PX.
+ */
+function cleanStyle(raw: string, inh: Inherited): { style?: string; next: Inherited } {
+  const decls = declarations(raw, false);
+  const colors = decls.filter(([p]) => p === "color").map(([, v]) => parseColor(v)).filter((c): c is Rgba => !!c);
+  const textColour = colors.at(-1) ?? inh.fg;
+  const bgs = decls.filter(([p]) => p === "background-color").map(([, v]) => opaqueBackground(v));
+  const bgCandidate = bgs.at(-1);
+  const bgKept = bgCandidate !== undefined && contrast(textColour, bgCandidate) >= MIN_CONTRAST ? bgCandidate : undefined;
+  const bg = bgKept ?? inh.bg;
+  let { fg, left, top } = inh;
+  const kept: string[] = [];
+  for (const [prop, value] of decls) {
+    if (prop === "font-size" && !readableFontSize(value)) continue;
+    if (prop === "background-color" && (!bgKept || !opaqueBackground(value))) continue;
+    if (prop === "color") {
+      const c = parseColor(value);
+      if (!c || contrast(c, bg) < MIN_CONTRAST) continue;
+      fg = c;
+    }
+    if (prop in SIZE_LIMITS && !sizeOk(prop, value)) continue;
+    if (prop === "vertical-align" && !VERTICAL_ALIGN.has(value.toLowerCase())) continue;
+    if (BOX_PROP.test(prop)) {
+      const values = boxValues(value);
+      if (!values) continue;
+      const [dl, dt] = boxOffset(prop, values);
+      if (left + dl > MAX_OFFSET_PX || top + dt > MAX_OFFSET_PX) continue;
+      left += dl;
+      top += dt;
     }
     kept.push(`${prop}: ${value}`);
   }
-  return kept.length ? kept.join("; ") : undefined;
+  return { style: kept.length ? kept.join("; ") : undefined, next: { bg, fg, left, top } };
 }
 
 /** Templating syntax in a URL: never per-recipient, so never allowed (defence in depth). */
@@ -239,7 +313,7 @@ function cleanImage(n: T.Element, ctx: Ctx): CNode | undefined {
   const alt = collapse(get("alt") ?? "").trim().slice(0, 200);
   if (alt) attrs.push(["alt", alt]);
   const style = get("style");
-  const clean = style === undefined ? undefined : cleanStyle(style, "img", WHITE);
+  const clean = style === undefined ? undefined : cleanImageStyle(style);
   return { kind: "el", tag: "img", attrs, ...(clean ? { style: clean } : {}), children: [] };
 }
 
@@ -277,8 +351,8 @@ function cleanHref(raw: string, depth = 0): string | undefined {
 const isElement = (n: T.ChildNode): n is T.Element => "tagName" in n;
 const isText = (n: T.ChildNode): n is T.TextNode => n.nodeName === "#text";
 
-/** `bg`: the effective background the text sits on (nearest kept background-color, else white). */
-function convert(nodes: T.ChildNode[], ctx: Ctx, bg: Rgba = WHITE): CNode[] {
+/** `inh`: what the parent hands down; `depth`: kept elements above these nodes. */
+function convert(nodes: T.ChildNode[], ctx: Ctx, inh: Inherited = ROOT, depth = 0): CNode[] {
   const out: CNode[] = [];
   for (const n of nodes) {
     if (isText(n)) {
@@ -295,15 +369,13 @@ function convert(nodes: T.ChildNode[], ctx: Ctx, bg: Rgba = WHITE): CNode[] {
     if (DROP_WITH_CONTENT.has(tag)) continue;
     // Only the first style attribute counts (as in a browser); parse5 keeps duplicates.
     const style = n.attrs.find((a) => a.name === "style");
-    const allowed = ALLOWED_TAGS.has(tag);
-    const ownBg = allowed && style ? ownBackground(style.value) : undefined;
-    const here = ownBg ?? bg;
-    const children = convert(n.childNodes, ctx, here);
-    if (!allowed) {
-      out.push(...children);
+    if (!ALLOWED_TAGS.has(tag) || depth >= MAX_DEPTH) {
+      out.push(...convert(n.childNodes, ctx, inh, depth));
       continue;
     }
-    const el: CNode = { kind: "el", tag, children, ...(style ? { style: cleanStyle(style.value, tag, here) } : {}) };
+    const cleaned = style ? cleanStyle(style.value, inh) : { next: inh };
+    const children = convert(n.childNodes, ctx, cleaned.next, depth + 1);
+    const el: CNode = { kind: "el", tag, children, ...(style ? { style: cleaned.style } : {}) };
     if (TABLE_TAGS.has(tag)) {
       const attrs: [string, string][] = [];
       for (const [name, re] of Object.entries(TABLE_ATTRS)) {

@@ -362,7 +362,8 @@ describe("cleanSignature: table layout", () => {
       '<td style="background-color: #f26522"><span style="color: #fff">Golu</span></td>',
     );
     expect(okCo('<td><span style="color: #fff">Golu</span></td>').html).toBe("<td><span>Golu</span></td>");
-    expect(okCo('<td style="background-color: #eee; color: #EEE">x</td>').html).toBe('<td style="background-color: #eee">x</td>');
+    // Own text colour equal to the background: the background is dropped, then the colour (on white).
+    expect(okCo('<td style="background-color: #eee; color: #EEE">x</td>').html).toBe("<td>x</td>");
   });
 });
 
@@ -453,16 +454,18 @@ describe("Fix round 1 — I2/M2: colours and box offsets", () => {
     },
   );
 
-  it("near-white background: kept, but white text on it is dropped", () => {
-    expect(okCo('<td style="background-color: #fffffe; color: #fff">x</td>').html).toBe('<td style="background-color: #fffffe">x</td>');
+  it("near-white background with white text: both dropped (dark default text on white remains)", () => {
+    expect(okCo('<td style="background-color: #fffffe; color: #fff">x</td>').html).toBe("<td>x</td>");
+    // Without its own colour, the near-white background is fine for the inherited dark text.
+    expect(okCo('<td style="background-color: #fffffe">x</td>').html).toBe('<td style="background-color: #fffffe">x</td>');
   });
 
   it("colours are compared by value, not by string (black on #000)", () => {
-    expect(okCo('<td style="background-color: #000"><span style="color: black">x</span></td>').html).toBe(
-      '<td style="background-color: #000"><span>x</span></td>',
+    expect(okCo('<td style="background-color: #000; color: #fff"><span style="color: black">x</span></td>').html).toBe(
+      '<td style="background-color: #000; color: #fff"><span>x</span></td>',
     );
-    expect(okCo('<td style="background-color: rgb(0 0 0)"><span style="color: hsl(0 0% 0%)">x</span></td>').html).toBe(
-      '<td style="background-color: rgb(0 0 0)"><span>x</span></td>',
+    expect(okCo('<td style="background-color: rgb(0 0 0); color: #fff"><span style="color: hsl(0 0% 0%)">x</span></td>').html).toBe(
+      '<td style="background-color: rgb(0 0 0); color: #fff"><span>x</span></td>',
     );
   });
 
@@ -480,13 +483,13 @@ describe("Fix round 1 — I2/M2: colours and box offsets", () => {
   });
 
   it("text colour is checked against the nearest kept ancestor background", () => {
-    expect(okCo('<table style="background-color: #111"><tbody><tr><td><span style="color: #fff">x</span></td></tr></tbody></table>').html).toBe(
-      '<table style="background-color: #111"><tbody><tr><td><span style="color: #fff">x</span></td></tr></tbody></table>',
+    expect(okCo('<table style="background-color: #111; color: #eee"><tbody><tr><td><span style="color: #fff">x</span></td></tr></tbody></table>').html).toBe(
+      '<table style="background-color: #111; color: #eee"><tbody><tr><td><span style="color: #fff">x</span></td></tr></tbody></table>',
     );
     // A dropped (translucent) inner background does not count: the dark outer one does.
     expect(
-      okCo('<table style="background-color: #111"><tbody><tr><td style="background-color: rgba(255,255,255,0.5)"><span style="color: #fff">x</span></td></tr></tbody></table>').html,
-    ).toBe('<table style="background-color: #111"><tbody><tr><td><span style="color: #fff">x</span></td></tr></tbody></table>');
+      okCo('<table style="background-color: #111; color: #eee"><tbody><tr><td style="background-color: rgba(255,255,255,0.5)"><span style="color: #fff">x</span></td></tr></tbody></table>').html,
+    ).toBe('<table style="background-color: #111; color: #eee"><tbody><tr><td><span style="color: #fff">x</span></td></tr></tbody></table>');
   });
 
   it.each([
@@ -507,5 +510,68 @@ describe("Fix round 1 — I2/M2: colours and box offsets", () => {
     expect(okCo('<div style="padding: 0 12px 0 100px; margin: 0; margin-top: 2.5px">x</div>').html).toBe(
       '<div style="padding: 0 12px 0 100px; margin: 0; margin-top: 2.5px">x</div>',
     );
+  });
+});
+
+describe("Fix round 2", () => {
+  it("R1: a dark background under the inherited default text colour (#222) is dropped", () => {
+    expect(okCo('<td style="background-color:#000">hidden</td>').html).toBe("<td>hidden</td>");
+    expect(okCo('<td style="background-color:#111; padding: 2px">hidden</td>').html).toBe('<td style="padding: 2px">hidden</td>');
+  });
+
+  it("R1: a background matching the inherited (white) text colour is dropped", () => {
+    expect(okCo('<div style="background-color:#000;color:#fff"><span style="background-color:#fff">hidden</span></div>').html).toBe(
+      '<div style="background-color: #000; color: #fff"><span>hidden</span></div>',
+    );
+  });
+
+  it("R1: a dark band with its own readable text colour is kept, and its children inherit that colour", () => {
+    expect(okCo('<td style="background-color: #111; color: #fff"><span style="background-color: #333">ok</span></td>').html).toBe(
+      '<td style="background-color: #111; color: #fff"><span style="background-color: #333">ok</span></td>',
+    );
+  });
+
+  it("R2: any declaration with !important is dropped (so a later background cannot be misread)", () => {
+    expect(okCo('<div style="background-color:#fff !important; background-color:#000; color:#fff">x</div>').html).toBe(
+      '<div style="background-color: #000; color: #fff">x</div>',
+    );
+    expect(okCo('<span style="color: #222 !important; font-weight: bold!IMPORTANT; font-style: italic">x</span>').html).toBe(
+      '<span style="font-style: italic">x</span>',
+    );
+  });
+
+  it("R3: vertical-align accepts only keywords", () => {
+    for (const k of ["top", "middle", "bottom", "baseline", "text-top", "text-bottom", "TOP"]) {
+      expect(okCo(`<td style="vertical-align: ${k}">x</td>`).html).toBe(`<td style="vertical-align: ${k}">x</td>`);
+    }
+    for (const v of ["-9999px", "10px", "super", "50%", "sub"]) {
+      expect(okCo(`<td style="vertical-align: ${v}">x</td>`).html).toBe("<td>x</td>");
+    }
+  });
+
+  it("R4: elements nested more than 20 levels deep are unwrapped, keeping their text", () => {
+    const html = okCo(`${"<span>".repeat(25)}deep${"</span>".repeat(25)}`).html;
+    expect(html).toBe(`${"<span>".repeat(20)}deep${"</span>".repeat(20)}`);
+    expect(okCo(`${"<b>".repeat(21)}x${"</b>".repeat(21)}`).text).toBe("x");
+  });
+
+  it("R4: cumulative left/top margin + padding down the tree is capped at 200px", () => {
+    const html = okCo(`${'<div style="margin-left: 100px">'.repeat(5)}x${"</div>".repeat(5)}`).html;
+    expect(html).toBe(`${'<div style="margin-left: 100px">'.repeat(2)}${"<div>".repeat(3)}x${"</div>".repeat(5)}`);
+    // Shorthand: top is the 1st value, left the 4th (else 2nd, else 1st); padding and margin add up.
+    expect(okCo('<div style="padding: 100px"><div style="margin: 0 0 0 100px; padding-top: 100px"><div style="padding: 1px">x</div></div></div>').html).toBe(
+      '<div style="padding: 100px"><div style="margin: 0 0 0 100px; padding-top: 100px"><div>x</div></div></div>',
+    );
+    // Siblings do not add up; right and bottom do not count.
+    expect(okCo('<div style="margin-left: 100px">a</div><div style="margin-left: 100px; margin-right: 100px"><div style="margin-bottom: 100px; margin-left: 100px">b</div></div>').html).toBe(
+      '<div style="margin-left: 100px">a</div><div style="margin-left: 100px; margin-right: 100px"><div style="margin-bottom: 100px; margin-left: 100px">b</div></div>',
+    );
+  });
+
+  it("R5: height and line-height capped at 600px; width and max-width at 1000px or 100%", () => {
+    const keep = ["height: 600px", "line-height: 600px", "line-height: 1.4", "line-height: 3", "width: 1000px", "max-width: 100%", "width: 50%", "height: 450pt", "width: auto", "line-height: normal"];
+    for (const d of keep) expect(okCo(`<div style="${d}">x</div>`).html).toBe(`<div style="${d}">x</div>`);
+    const drop = ["height: 601px", "height: 99999px", "line-height: 9999px", "line-height: 4", "line-height: 40em", "width: 1001px", "max-width: 101%", "width: 100em", "height: 20", "width: 300"];
+    for (const d of drop) expect(okCo(`<div style="${d}">x</div>`).html).toBe("<div>x</div>");
   });
 });
