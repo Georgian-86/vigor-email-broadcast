@@ -124,7 +124,7 @@ export function ReviewStep({
         <Row label="Starts" href={stepHref(id, "schedule")}>
           {sendNow && start === now ? (
             <>
-              Right away <span className="text-muted">(one at a time, a few minutes apart)</span>
+              Right away <span className="text-muted">(one at a time, about half a minute apart)</span>
             </>
           ) : (
             <>

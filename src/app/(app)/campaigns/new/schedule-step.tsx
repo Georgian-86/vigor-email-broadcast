@@ -24,7 +24,7 @@ const CHOICES: {
   {
     value: "now",
     title: "Send now",
-    body: "Emails go out one at a time, a few minutes apart, within today's limit.",
+    body: "Emails go out one at a time, about half a minute apart, within today's limit.",
     Icon: Send,
   },
   {

@@ -5,9 +5,15 @@ export const RAMP = [20, 40, 70, 100] as const;
 /** No mailbox may ever send more than this per day, whatever the row says. */
 export const MAILBOX_HARD_CAP = 100;
 export const DOMAIN_DAILY_CAP_DEFAULT = 500;
-/** CLAUDE.md invariant: gaps are 90-300 s; a mailbox row can only widen the floor. */
-export const MIN_GAP_FLOOR_S = 90;
-/** Upper bound of the random gap (invariant: 90-300 s). Also a DB check on mailboxes.max_gap_s (0007). */
+/**
+ * CLAUDE.md invariant: 25-35 s random gaps (owner decision 2026-12-12). These are the mailbox
+ * defaults (DB defaults since migration 0010).
+ */
+export const DEFAULT_MIN_GAP_S = 25;
+export const DEFAULT_MAX_GAP_S = 35;
+/** No gap is ever shorter than this, whatever the mailbox row says; a row can only widen it. */
+export const MIN_GAP_FLOOR_S = 25;
+/** Upper bound of the random gap. Also a DB check on mailboxes.max_gap_s (0007). */
 export const MAX_GAP_CEIL_S = 300;
 
 /** The mailbox's gap range clamped to [MIN_GAP_FLOOR_S, MAX_GAP_CEIL_S], with lo <= hi. */

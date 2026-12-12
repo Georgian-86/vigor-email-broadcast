@@ -11,6 +11,9 @@ import {
   nextGapSeconds,
   gapBounds,
   MAX_GAP_CEIL_S,
+  MIN_GAP_FLOOR_S,
+  DEFAULT_MIN_GAP_S,
+  DEFAULT_MAX_GAP_S,
   nextWindowStart,
   ALWAYS_OPEN,
   isAlwaysOpen,
@@ -296,28 +299,52 @@ describe("domainCapFromEnv", () => {
   });
 });
 
-describe("gapBounds (final review Minor 3: gaps stay within 90-300 s)", () => {
-  it("passes a normal range through", () => {
+describe("gapBounds (owner decision 2026-12-12: gaps are 25-35 s by default, never below 25 or above 300)", () => {
+  it("the default mailbox range is 25-35 s and passes through unchanged", () => {
+    expect(DEFAULT_MIN_GAP_S).toBe(25);
+    expect(DEFAULT_MAX_GAP_S).toBe(35);
+    expect(gapBounds(25, 35)).toEqual({ lo: 25, hi: 35 });
     expect(gapBounds(90, 300)).toEqual({ lo: 90, hi: 300 });
     expect(gapBounds(120, 200)).toEqual({ lo: 120, hi: 200 });
   });
-  it("raises the lower bound to the 90 s floor", () => {
-    expect(gapBounds(0, 300)).toEqual({ lo: 90, hi: 300 });
-    expect(gapBounds(0, 10)).toEqual({ lo: 90, hi: 90 });
+  it("raises the lower bound to the 25 s floor (no longer 90)", () => {
+    expect(MIN_GAP_FLOOR_S).toBe(25);
+    expect(gapBounds(0, 300)).toEqual({ lo: 25, hi: 300 });
+    expect(gapBounds(0, 10)).toEqual({ lo: 25, hi: 25 });
   });
   it("clamps the upper bound (and a too-high lower bound) to 300 s", () => {
     expect(MAX_GAP_CEIL_S).toBe(300);
-    expect(gapBounds(90, 3600)).toEqual({ lo: 90, hi: 300 });
+    expect(gapBounds(25, 3600)).toEqual({ lo: 25, hi: 300 });
     expect(gapBounds(600, 900)).toEqual({ lo: 300, hi: 300 });
   });
-  it("every drawn gap is within [90, 300]", () => {
-    for (const [min, max] of [[0, 0], [0, 10_000], [500, 10_000], [90, 300]]) {
+  it("every drawn gap is within [25, 300]", () => {
+    for (const [min, max] of [[0, 0], [0, 10_000], [500, 10_000], [25, 35]]) {
       const { lo, hi } = gapBounds(min, max);
       for (const r of [0, 0.5, 0.999999]) {
         const g = nextGapSeconds(lo, hi, () => r);
-        expect(g).toBeGreaterThanOrEqual(90);
+        expect(g).toBeGreaterThanOrEqual(25);
         expect(g).toBeLessThanOrEqual(300);
       }
     }
+  });
+  it("with the default 25-35 s range, every drawn gap is within [25, 35]", () => {
+    const { lo, hi } = gapBounds(DEFAULT_MIN_GAP_S, DEFAULT_MAX_GAP_S);
+    for (const r of [0, 0.1, 0.5, 0.9, 0.999999]) {
+      const g = nextGapSeconds(lo, hi, () => r);
+      expect(g).toBeGreaterThanOrEqual(25);
+      expect(g).toBeLessThanOrEqual(35);
+    }
+    for (let i = 0; i < 1000; i++) {
+      const g = nextGapSeconds(lo, hi);
+      expect(g).toBeGreaterThanOrEqual(25);
+      expect(g).toBeLessThanOrEqual(35);
+    }
+  });
+  it("canSend refuses inside a 25-35 s gap and allows once it has passed", () => {
+    const t0 = new Date("2026-12-14T10:00:00Z");
+    const next = new Date(t0.getTime() + 25_000);
+    const base = { sentToday: 1, cap: 100, domainSentToday: 1, domainCap: 500, nextSendAt: next };
+    expect(canSend({ ...base, now: new Date(t0.getTime() + 24_999) })).toEqual({ ok: false, reason: "gap" });
+    expect(canSend({ ...base, now: next })).toEqual({ ok: true });
   });
 });

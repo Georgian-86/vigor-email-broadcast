@@ -10,7 +10,7 @@ Reference: `docs/02-architecture.md` (section 7 is the checklist this runbook ex
 - Everywhere else (local, Vercel Preview, any test project) `SENDING_ENABLED=false`. Even if `SENDING_ENABLED=true` is copied there by mistake, the app uses the dry-run sender outside `VERCEL_ENV=production` (nothing reaches Gmail).
 - In production, if `SENDING_ENABLED` is not `true`, every tick stops before touching any message (`aborted: "config"`). That is the safe state.
 - `AUTH_DEV_USER_EMAIL` and `AUTH_DEV_USER_ROLE` must **never** be set on Vercel, in any environment. Every request errors when `NODE_ENV=production` and `AUTH_DEV_USER_EMAIL` is set, and Vercel sets `NODE_ENV=production` on every deployment, previews included.
-- Never add open or click tracking. Never raise caps in the database (the code caps: 100 per mailbox per day, 500 per domain per day, 90-300 s gaps, warm-up ramp 20/40/70/100 per week).
+- Never add open or click tracking. Never raise caps in the database (the code caps: 100 per mailbox per day, 500 per domain per day, 25–35 s random gaps (owner decision 2026-12-12), warm-up ramp 20/40/70/100 per week).
 - Never auto-retry a message that may have reached Gmail. Section 9 explains how to handle `unknown` messages by hand.
 - `UNSUBSCRIBE_SECRET` must never change after the first real email goes out. Every unsubscribe link already sitting in prospects' inboxes is signed with it; changing it breaks them all.
 
@@ -86,7 +86,7 @@ If a check fails: SPF/DKIM/DMARC records not showing -> wrong host name or not y
    ```sql
    select jobid, jobname, schedule, active from cron.job where jobname = 'engine-tick';
    ```
-   Expect 1 row, schedule `* * * * *`, active `t`. **If 0 rows**: the migration's guard skipped the job because `pg_cron`, `pg_net` or Vault was not available. Enable both extensions (Dashboard -> Database -> Extensions), then re-run the `do $guard$ ... $guard$;` block from `supabase/migrations/0004_cron.sql` in the SQL editor.
+   Expect 1 row, schedule `30 seconds` (migration 0010; 25–35 s random gaps, owner decision 2026-12-12), active `t`. A schedule of `* * * * *` means pg_cron is older than 1.5 and 0010 left the 0004 every-minute job: sending still works, but every gap is then at least 60 s. **If 0 rows**: the migration's guard skipped the job because `pg_cron`, `pg_net` or Vault was not available. Enable both extensions (Dashboard -> Database -> Extensions), then re-run the `do $guard$ ... $guard$;` block from `supabase/migrations/0004_cron.sql` and then the one from `0010_fast_gap.sql` in the SQL editor.
 6. **Close the Data API and other sign-up routes.** The app never uses Supabase's REST Data API (PostgREST); leaving it open lets anyone who can create a Supabase account query it.
    - Dashboard -> Project Settings -> Data API (API settings): remove `public` from **Exposed schemas** (or switch the Data API off entirely). Save.
    - Dashboard -> Authentication -> Sign In / Providers: **disable Email, Phone and Anonymous sign-ins**. Google must be the only enabled provider.
@@ -137,7 +137,7 @@ Set `APP` to your production URL and `SECRET` to the CRON_SECRET value.
    ```
    curl -i -X POST -H "Authorization: Bearer $SECRET" $APP/api/engine/tick
    ```
-   Expected: `HTTP 200` and JSON containing `"aborted":"config"`. That is correct and safe: production refuses to run while sending is off. While `SENDING_ENABLED` is unset or `false` in production, Vercel logs an `engine.config_error` (`dry_run_in_production`) every minute; this is expected until sending is switched on. (`500 tick_failed` -> look at Vercel runtime logs for `engine.tick_failed`; usually a bad `DATABASE_URL`, `ALLOWED_DOMAIN`, `APP_BASE_URL` not https, missing `COMPANY_POSTAL_ADDRESS` / `UNSUBSCRIBE_SECRET`, or migration `0008`/`0009` not applied to this database: the code reads the new `mailboxes` columns.)
+   Expected: `HTTP 200` and JSON containing `"aborted":"config"`. That is correct and safe: production refuses to run while sending is off. While `SENDING_ENABLED` is unset or `false` in production, Vercel logs an `engine.config_error` (`dry_run_in_production`) on every tick (every 30 s); this is expected until sending is switched on. (`500 tick_failed` -> look at Vercel runtime logs for `engine.tick_failed`; usually a bad `DATABASE_URL`, `ALLOWED_DOMAIN`, `APP_BASE_URL` not https, missing `COMPANY_POSTAL_ADDRESS` / `UNSUBSCRIBE_SECRET`, or migration `0008`/`0009` not applied to this database: the code reads the new `mailboxes` columns.)
 3. Wait 2-3 minutes, then check the scheduler. See section 3: **both** queries must look good.
 
 ### Step 5. Pilot (one rep, five test inboxes)
@@ -155,7 +155,7 @@ Note on order: the engine refuses to run in production while `SENDING_ENABLED` i
    - "Gmail rejected the test message (HTTP ...)": the mailbox is not a real user.
    If Test connection fails, set `SENDING_ENABLED=false` again until fixed.
 5. Import 5 test contacts: Contacts -> Import. Use: one Gmail address, one Outlook/Microsoft 365 address, the unique address from mail-tester.com, and two more internal inboxes you can read.
-6. Create a template with a signature, then Campaigns -> New: that template, those contacts, mode **Send**, **Send now** (the default: starts at once, any hour) or **Schedule for later** with a sending window (default Mon-Fri 09:00-17:00 in the campaign time zone). Either way emails go one at a time; five emails take roughly 8-25 minutes because of the 90-300 s gaps.
+6. Create a template with a signature, then Campaigns -> New: that template, those contacts, mode **Send**, **Send now** (the default: starts at once, any hour) or **Schedule for later** with a sending window (default Mon-Fri 09:00-17:00 in the campaign time zone). Either way emails go one at a time; five emails take roughly 2-5 minutes because of the 25–35 s random gaps (owner decision 2026-12-12) and the 30 s engine tick.
 7. Expected results (all must pass):
    - All five arrive in the **inbox**, not spam.
    - In Gmail: open a message -> three dots -> **Show original**: SPF `PASS`, DKIM `PASS`, DMARC `PASS`.

@@ -166,8 +166,8 @@ describe("runTick: send path", () => {
 
     const mb = (await q<{ next_send_at: Date }>("select next_send_at from mailboxes where id = $1", [mailboxId]))[0];
     const gap = mb.next_send_at.getTime();
-    expect(gap).toBeGreaterThanOrEqual(before + 90_000);
-    expect(gap).toBeLessThanOrEqual(after + 300_000);
+    expect(gap).toBeGreaterThanOrEqual(before + 25_000);
+    expect(gap).toBeLessThanOrEqual(after + 35_000);
 
     const sent = await events("message.sent");
     expect(sent).toHaveLength(1);
@@ -356,6 +356,45 @@ describe("runTick: caps and gap (checked before claim)", () => {
     const r = await runTick(deps(f.senderFor, { env: { ...ENV, DOMAIN_DAILY_CAP: "1" } }));
     expect(f.calls).toHaveLength(0);
     expect(r.skipped.domain_cap).toBe(2);
+  });
+
+  it("25-35 s gap (owner decision 2026-12-12): a second message from the same mailbox waits for the gap", async () => {
+    const mb = (await q<{ min_gap_s: number; max_gap_s: number }>(
+      "select min_gap_s, max_gap_s from mailboxes where id = $1",
+      [mailboxId],
+    ))[0];
+    expect(mb).toEqual({ min_gap_s: 25, max_gap_s: 35 });
+    const first = await seed();
+    const second = await seed();
+    const f = fakeSender();
+    const t0 = new Date();
+
+    // One tick sends at most one message per mailbox, then reserves a 25-35 s gap.
+    const r1 = await runTick(deps(f.senderFor, { now: () => t0, rng: () => 0 }));
+    expect(r1.sent).toBe(1);
+    expect(f.calls).toHaveLength(1);
+    const next = (await q<{ next_send_at: Date }>("select next_send_at from mailboxes where id = $1", [mailboxId]))[0]
+      .next_send_at;
+    expect(next.getTime()).toBe(t0.getTime() + 25_000);
+
+    // A tick inside the gap sends nothing and claims nothing.
+    const r2 = await runTick(deps(f.senderFor, { now: () => new Date(t0.getTime() + 24_999) }));
+    expect(r2.sent).toBe(0);
+    expect(r2.skipped.gap).toBe(1);
+    expect(f.calls).toHaveLength(1);
+    const statuses = (await q<{ status: string }>("select status from messages where id = any($1) order by status", [
+      [first.messageId, second.messageId],
+    ])).map((m) => m.status);
+    expect(statuses).toEqual(["queued", "sent"]);
+
+    // Once the gap has passed the next message goes; the new gap stays within [25, 35] s.
+    const t1 = new Date(t0.getTime() + 25_000);
+    const r3 = await runTick(deps(f.senderFor, { now: () => t1, rng: () => 0.999999 }));
+    expect(r3.sent).toBe(1);
+    expect(f.calls).toHaveLength(2);
+    const next2 = (await q<{ next_send_at: Date }>("select next_send_at from mailboxes where id = $1", [mailboxId]))[0]
+      .next_send_at;
+    expect(next2.getTime()).toBe(t1.getTime() + 35_000);
   });
 
   it("next_send_at in the future: skipped.gap", async () => {
@@ -1171,7 +1210,7 @@ describe("per-user OAuth mailboxes", () => {
     );
     expect(c.mine).toBe(1);
     expect(c.domain).toBe(1);
-    expect(c.next_send_at.getTime()).toBeGreaterThanOrEqual(before + 90_000);
+    expect(c.next_send_at.getTime()).toBeGreaterThanOrEqual(before + 25_000);
   });
 
   it("suppressed contact on oauth mailbox -> cancelled, sender never called", async () => {

@@ -21,7 +21,7 @@ const OPTIONS: { value: CampaignMode; title: string; body: string; Icon: typeof 
   {
     value: "send",
     title: "Send automatically",
-    body: "Emails go out from your mailbox inside the sending window, 90 to 300 seconds apart, within your daily cap.",
+    body: "Emails go out from your mailbox inside the sending window, 25 to 35 seconds apart, within your daily cap.",
     Icon: Send,
   },
 ];

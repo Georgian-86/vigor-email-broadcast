@@ -109,7 +109,7 @@ export type ScheduleInput = {
   /**
    * "now" (the default): start as soon as the campaign is scheduled, any hour, every day; the
    * fields below except `timezone` are ignored. "later": the start time and window below apply.
-   * Pacing is the same either way (caps, 90-300 s gaps, suppression re-check).
+   * Pacing is the same either way (caps, 25-35 s gaps, suppression re-check).
    */
   when: "now" | "later";
   /** YYYY-MM-DD in `timezone` */
