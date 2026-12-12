@@ -185,14 +185,14 @@ Also complete section 6 (auth checks) and section 5 (role check) before real rep
 
 ---
 
-## 3. Checking that the minute-by-minute tick really works
+## 3. Checking that the 5-second tick really works
 
 Supabase runs `engine-tick` every 5 seconds (migration 0010; every minute on pg_cron < 1.5) (pg_cron calls `net.http_post` on `APP_BASE_URL/api/engine/tick` with `Authorization: Bearer <cron_secret>`, both read from Vault at run time).
 
 `cron.job_run_details` only tells you the request was **queued**. It does not tell you whether the app accepted it. Always check both:
 
 ```sql
--- 1. Was the request queued each minute?
+-- 1. Was the request queued every 5 seconds?
 select start_time, status, return_message
 from cron.job_run_details
 where jobid = (select jobid from cron.job where jobname = 'engine-tick')
@@ -204,12 +204,11 @@ from net._http_response
 order by created desc limit 10;
 ```
 
-Healthy: `status = succeeded` and `status_code = 200` every 5 seconds (idle ticks return `{"idle":true}`).
+Healthy: `status = succeeded` every 5 seconds, and each answer is `status_code = 200` with a body that is either `{"idle":true}` (nothing due) or the tick counts. A body containing `"aborted"` is never healthy: see the table.
 
 | Symptom | Meaning | Fix |
 |---|---|---|
 | `status_code = 401` | Vault `cron_secret` differs from Vercel `CRON_SECRET` | Make them identical (`vault.update_secret`, or change Vercel and redeploy) |
-| `status_code = 500` | App misconfigured, or `CRON_SECRET` missing on Vercel | Vercel runtime logs: `engine.tick_failed` |
 | `status_code = 404/308` | Wrong `app_base_url` (typo, trailing slash, redirecting domain) | Fix the Vault secret |
 | `error_msg` set / `timed_out` | URL unreachable, or a tick took over 60 s | Check the domain and Vercel status |
 | `cron_run_details.status = failed` with a null-url message | A Vault secret is missing | Create `app_base_url` / `cron_secret` |

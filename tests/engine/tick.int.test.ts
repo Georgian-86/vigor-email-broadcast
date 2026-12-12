@@ -896,7 +896,7 @@ describe("hasDueWork (review I1: the 5 s tick returns early when idle)", () => {
     expect(await hasDueWork("vigor.test")).toBe(false);
   });
 
-  it("review R2: a capped mailbox is pushed to the next UTC midnight, so the next tick is idle", async () => {
+  it("review R2/N1: a capped mailbox is parked for min(next UTC midnight, 10 min), so the next tick is idle", async () => {
     await pool.query("update mailboxes set max_daily = 1 where id = $1", [mailboxId]);
     const done = await seed();
     await pool.query("update messages set status = 'sent', sent_at = now() where id = $1", [done.messageId]);
@@ -905,13 +905,25 @@ describe("hasDueWork (review I1: the 5 s tick returns early when idle)", () => {
     const now = new Date();
     const r = await runTick(deps(fakeSender().senderFor, { now: () => now }));
     expect(r.skipped.cap).toBe(1);
-    const midnight = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1);
+    const parked = Math.min(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1), now.getTime() + 600_000);
     const mb = (await q<{ next_send_at: Date }>("select next_send_at from mailboxes where id = $1", [mailboxId]))[0];
-    expect(mb.next_send_at.getTime()).toBe(midnight);
+    expect(mb.next_send_at.getTime()).toBe(parked);
     expect(await hasDueWork("vigor.test")).toBe(false);
+    // N1: late in the UTC day midnight is the bound; otherwise 10 minutes, so a raised cap applies soon.
+    // (The cap count itself comes from the DB clock; only the parking time follows deps.now.)
+    const late = new Date(Date.UTC(2026, 11, 14, 23, 55, 0));
+    await pool.query("update mailboxes set next_send_at = null where id = $1", [mailboxId]);
+    await runTick(deps(fakeSender().senderFor, { now: () => late }));
+    const lateMb = (await q<{ next_send_at: Date }>("select next_send_at from mailboxes where id = $1", [mailboxId]))[0];
+    expect(lateMb.next_send_at.getTime()).toBe(Date.UTC(2026, 11, 15));
+    const early = new Date(Date.UTC(2026, 11, 14, 9, 0, 0));
+    await pool.query("update mailboxes set next_send_at = null where id = $1", [mailboxId]);
+    await runTick(deps(fakeSender().senderFor, { now: () => early }));
+    const earlyMb = (await q<{ next_send_at: Date }>("select next_send_at from mailboxes where id = $1", [mailboxId]))[0];
+    expect(earlyMb.next_send_at.getTime()).toBe(early.getTime() + 600_000);
   });
 
-  it("review R2: the domain cap pushes the skipped mailboxes to the next UTC midnight too", async () => {
+  it("review R2/N1: the domain cap parks the skipped mailboxes the same way", async () => {
     const other = await createMailbox(ownerId, { email: "other@vigor.test" });
     const done = await seed({ mailbox: other });
     await pool.query("update messages set status = 'sent', sent_at = now() where id = $1", [done.messageId]);
@@ -919,9 +931,9 @@ describe("hasDueWork (review I1: the 5 s tick returns early when idle)", () => {
     const now = new Date();
     const r = await runTick(deps(fakeSender().senderFor, { now: () => now, env: { ...ENV, DOMAIN_DAILY_CAP: "1" } }));
     expect(r.skipped.domain_cap).toBeGreaterThanOrEqual(1);
-    const midnight = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1);
+    const parked = Math.min(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1), now.getTime() + 600_000);
     const mb = (await q<{ next_send_at: Date }>("select next_send_at from mailboxes where id = $1", [mailboxId]))[0];
-    expect(mb.next_send_at.getTime()).toBe(midnight);
+    expect(mb.next_send_at.getTime()).toBe(parked);
   });
 
   it("is true when a stale `sending` row needs the crash sweep", async () => {

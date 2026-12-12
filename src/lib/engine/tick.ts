@@ -97,6 +97,8 @@ const STALE_SENDING_MINUTES = 10;
  * (10 s) and a send (20 s timeout), which must finish inside the route's 60 s maxDuration.
  */
 export const DEFAULT_DEADLINE_MS = 25_000;
+/** Longest a capped mailbox is parked before the next tick re-checks it (review N1). */
+const CAP_PARK_MS = 10 * 60_000;
 const RETRY_DELAY_MS = 5 * 60_000;
 const MAX_ATTEMPTS = 3;
 const RATE_LIMIT_REASONS = new Set(["rateLimitExceeded", "userRateLimitExceeded", "dailyLimitExceeded"]);
@@ -438,12 +440,14 @@ async function prepare(
     nextSendAt: mb.next_send_at,
   });
   if (!gate.ok) {
-    // Review R2: caps reset at UTC midnight, so park the mailbox until then; the idle check then
-    // ignores it instead of running a full tick every 5 s. Never moves next_send_at earlier.
+    // Review R2/N1: park the mailbox so the idle check ignores it instead of running a full tick
+    // every 5 s: until the next UTC midnight (caps reset there) but at most 10 minutes, so a raised
+    // cap or a domain count that drops takes effect soon. Never moves next_send_at earlier.
     if (gate.reason === "cap" || gate.reason === "domain_cap") {
+      const until = new Date(Math.min(nextUtcMidnight(now).getTime(), now.getTime() + CAP_PARK_MS));
       await c.query("update mailboxes set next_send_at = greatest(coalesce(next_send_at, $2), $2) where id = $1", [
         mb.id,
-        nextUtcMidnight(now),
+        until,
       ]);
     }
     return { kind: "skip", reason: gate.reason };
