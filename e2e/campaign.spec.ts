@@ -89,7 +89,7 @@ async function seed() {
   await pool.query("update profiles set full_name = 'Maya Chen' where id = $1", [userId]);
   // Warming, started 9 days ago: week 2 of the ramp, 40 a day.
   const mb = await pool.query<{ id: string }>(
-    "insert into mailboxes (email, owner_id, status, warmup_started_on) values ($1, $2, 'warming', current_date - 9) returning id",
+    "insert into mailboxes (email, owner_id, status, warmup_started_on, auth_mode) values ($1, $2, 'warming', current_date - 9, 'dwd') returning id",
     [MAILBOX, userId],
   );
   const mailboxId = mb.rows[0].id;
@@ -456,7 +456,7 @@ test.describe("end to end", () => {
     await expect(page.locator('[aria-current="step"]')).toContainText("Schedule");
     const sendNow = page.getByRole("radio", { name: /Send now/ });
     await expect(sendNow).toHaveAttribute("aria-checked", "true");
-    await expect(sendNow).toContainText("Emails go out one at a time, about half a minute apart, within today's limit.");
+    await expect(sendNow).toContainText("Emails go out one at a time, about 25–35 seconds apart, within today's limit.");
     await expect(page.getByLabel("Window opens")).toHaveCount(0);
     await settle(page);
     await shot(page, "wizard-schedule-send-now-dark");
@@ -475,7 +475,7 @@ test.describe("end to end", () => {
     const id = page.url().split("/").pop()!;
     await expect(page.locator("main header").getByText("Scheduled", { exact: true })).toBeVisible();
     await expect(page.locator("main header")).toContainText(`Send automatically from ${MAILBOX}, any time.`);
-    await expect(page.getByText("Sending about half a minute apart")).toBeVisible();
+    await expect(page.getByText("Sending about 25–35 seconds apart")).toBeVisible();
     type Row = { timezone: string; window_start: string; window_end: string; send_days: number[]; start_at: Date };
     const camp = await pool.query<Row>(
       "select timezone, window_start::text, window_end::text, send_days, start_at from campaigns where id = $1",

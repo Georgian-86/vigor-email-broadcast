@@ -84,11 +84,12 @@ export async function createUser(email: string, role: UserRole = "rep"): Promise
 
 export async function createMailbox(
   ownerId: string,
-  opts: { email?: string; status?: "warming" | "active" | "paused"; maxDaily?: number } = {},
+  opts: { email?: string; status?: "warming" | "active" | "paused"; maxDaily?: number; authMode?: "dwd" | "oauth" } = {},
 ): Promise<string> {
+  // Explicit auth_mode: the DB default is 'oauth' since 0010, but most engine tests use delegation.
   const { rows } = await testPool().query<{ id: string }>(
-    "insert into mailboxes (email, owner_id, status, max_daily) values ($1, $2, $3, $4) returning id",
-    [opts.email ?? `mb-${uniq()}@example.com`, ownerId, opts.status ?? "active", opts.maxDaily ?? 100],
+    "insert into mailboxes (email, owner_id, status, max_daily, auth_mode) values ($1, $2, $3, $4, $5) returning id",
+    [opts.email ?? `mb-${uniq()}@example.com`, ownerId, opts.status ?? "active", opts.maxDaily ?? 100, opts.authMode ?? "dwd"],
   );
   return rows[0].id;
 }

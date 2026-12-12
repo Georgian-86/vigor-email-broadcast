@@ -39,13 +39,13 @@ describe("queuedNote", () => {
     expect(queuedNote(base, new Date("2026-12-07T23:00:00Z"))).toBe("Waiting for the window");
     expect(queuedNote(base, new Date("2026-12-12T15:00:00Z"))).toBe("Waiting for the window"); // Saturday
   });
-  it("open window sends about half a minute apart", () => {
-    expect(queuedNote(base, now)).toBe("Sending about half a minute apart");
-    expect(queuedNote({ ...base, status: "scheduled" }, now)).toBe("Sending about half a minute apart");
+  it("open window sends about 25–35 seconds apart", () => {
+    expect(queuedNote(base, now)).toBe("Sending about 25–35 seconds apart");
+    expect(queuedNote({ ...base, status: "scheduled" }, now)).toBe("Sending about 25–35 seconds apart");
   });
   it("Send now is always sending, at any hour", () => {
     expect(queuedNote({ ...KOL_SEND_NOW, status: "running", start_at: null }, new Date("2026-12-06T18:30:00Z"))).toBe(
-      "Sending about half a minute apart",
+      "Sending about 25–35 seconds apart",
     );
   });
   it("a future start waits for the start", () => {

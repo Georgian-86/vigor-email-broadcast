@@ -1,19 +1,24 @@
--- Owner decision 2026-12-12: 25-35 s random gaps between sends from one mailbox (was 90-300 s).
+-- Owner decision 2026-12-12: gap drawn 25-30 s + <=5 s tick latency ~ 25-35 s between sends from
+-- one mailbox (was 90-300 s).
 -- Daily caps, the warm-up ramp, the 500/day domain cap, the suppression re-check before each send
 -- and at-most-once delivery are unchanged. The engine floor is 25 s (src/lib/engine/pacing.ts);
 -- the 0007 check mailboxes_max_gap_le_300 stays as is.
--- Additive / data only: safe to re-run.
+-- Additive / data only: safe to re-run. NOTE: it resets every mailbox's gap, custom ones included.
 
 alter table mailboxes
   alter column min_gap_s set default 25,
-  alter column max_gap_s set default 35;
+  alter column max_gap_s set default 30,
+  -- Task 11: new mailboxes use Connect Gmail unless an admin chooses delegation (raw inserts too).
+  alter column auth_mode set default 'oauth';
 
 -- One statement, so the existing max_gap_s >= min_gap_s check holds for every row.
-update mailboxes set min_gap_s = 25, max_gap_s = 35;
+update mailboxes set min_gap_s = 25, max_gap_s = 30;
 
--- With a 1-minute tick every gap would really be >= 60 s, so the engine tick runs every 30 s.
+-- With a 1-minute tick every gap would really be >= 60 s, so the engine tick runs every 5 s; the
+-- route returns after one cheap query when nothing is due (hasDueWork), and overlapping ticks are
+-- safe per mailbox (row lock, in-flight check, next_send_at).
 -- Same guard as 0004: only where pg_cron, pg_net and Supabase Vault exist (native Postgres in
--- tests skips it), and only on pg_cron >= 1.5, the first version that accepts '30 seconds'.
+-- tests skips it), and only on pg_cron >= 1.5, the first version that accepts '5 seconds'.
 -- Older pg_cron keeps the 0004 every-minute schedule. Re-scheduling the same job name updates it
 -- in place; the command is identical to 0004.
 do $guard$
@@ -28,7 +33,7 @@ begin
       execute $sql$
         select cron.schedule(
           'engine-tick',
-          '30 seconds',
+          '5 seconds',
           $job$
             select net.http_post(
               url := (select decrypted_secret from vault.decrypted_secrets where name = 'app_base_url')

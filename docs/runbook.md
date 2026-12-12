@@ -10,7 +10,7 @@ Reference: `docs/02-architecture.md` (section 7 is the checklist this runbook ex
 - Everywhere else (local, Vercel Preview, any test project) `SENDING_ENABLED=false`. Even if `SENDING_ENABLED=true` is copied there by mistake, the app uses the dry-run sender outside `VERCEL_ENV=production` (nothing reaches Gmail).
 - In production, if `SENDING_ENABLED` is not `true`, every tick stops before touching any message (`aborted: "config"`). That is the safe state.
 - `AUTH_DEV_USER_EMAIL` and `AUTH_DEV_USER_ROLE` must **never** be set on Vercel, in any environment. Every request errors when `NODE_ENV=production` and `AUTH_DEV_USER_EMAIL` is set, and Vercel sets `NODE_ENV=production` on every deployment, previews included.
-- Never add open or click tracking. Never raise caps in the database (the code caps: 100 per mailbox per day, 500 per domain per day, 25–35 s random gaps (owner decision 2026-12-12), warm-up ramp 20/40/70/100 per week).
+- Never add open or click tracking. Never raise caps in the database (the code caps: 100 per mailbox per day, 500 per domain per day, gap drawn 25–30 s + ≤5 s tick latency ≈ 25–35 s (owner decision 2026-12-12), warm-up ramp 20/40/70/100 per week).
 - Never auto-retry a message that may have reached Gmail. Section 9 explains how to handle `unknown` messages by hand.
 - `UNSUBSCRIBE_SECRET` must never change after the first real email goes out. Every unsubscribe link already sitting in prospects' inboxes is signed with it; changing it breaks them all.
 
@@ -86,7 +86,8 @@ If a check fails: SPF/DKIM/DMARC records not showing -> wrong host name or not y
    ```sql
    select jobid, jobname, schedule, active from cron.job where jobname = 'engine-tick';
    ```
-   Expect 1 row, schedule `30 seconds` (migration 0010; 25–35 s random gaps, owner decision 2026-12-12), active `t`. A schedule of `* * * * *` means pg_cron is older than 1.5 and 0010 left the 0004 every-minute job: sending still works, but every gap is then at least 60 s. **If 0 rows**: the migration's guard skipped the job because `pg_cron`, `pg_net` or Vault was not available. Enable both extensions (Dashboard -> Database -> Extensions), then re-run the `do $guard$ ... $guard$;` block from `supabase/migrations/0004_cron.sql` and then the one from `0010_fast_gap.sql` in the SQL editor.
+   Expect 1 row, schedule `5 seconds` (migration 0010; gap drawn 25–30 s + ≤5 s tick latency ≈ 25–35 s (owner decision 2026-12-12)), active `t`. Idle ticks return `{"idle":true}` after one cheap query. A schedule of `* * * * *` means pg_cron is older than 1.5 and 0010 left the 0004 every-minute job: sending still works, but every gap is then at least 60 s. **If 0 rows**: the migration's guard skipped the job because `pg_cron`, `pg_net` or Vault was not available. Enable both extensions (Dashboard -> Database -> Extensions), then re-run the `do $guard$ ... $guard$;` block from `supabase/migrations/0004_cron.sql` and then the one from `0010_fast_gap.sql` in the SQL editor.
+   **Note:** applying `0010_fast_gap.sql` resets every mailbox's `min_gap_s`/`max_gap_s` to 25/30, including any gap an admin had widened on purpose; re-apply custom gaps afterwards. It also makes `auth_mode` default to `oauth` for new rows.
 6. **Close the Data API and other sign-up routes.** The app never uses Supabase's REST Data API (PostgREST); leaving it open lets anyone who can create a Supabase account query it.
    - Dashboard -> Project Settings -> Data API (API settings): remove `public` from **Exposed schemas** (or switch the Data API off entirely). Save.
    - Dashboard -> Authentication -> Sign In / Providers: **disable Email, Phone and Anonymous sign-ins**. Google must be the only enabled provider.
@@ -137,7 +138,7 @@ Set `APP` to your production URL and `SECRET` to the CRON_SECRET value.
    ```
    curl -i -X POST -H "Authorization: Bearer $SECRET" $APP/api/engine/tick
    ```
-   Expected: `HTTP 200` and JSON containing `"aborted":"config"`. That is correct and safe: production refuses to run while sending is off. While `SENDING_ENABLED` is unset or `false` in production, Vercel logs an `engine.config_error` (`dry_run_in_production`) on every tick (every 30 s); this is expected until sending is switched on. (`500 tick_failed` -> look at Vercel runtime logs for `engine.tick_failed`; usually a bad `DATABASE_URL`, `ALLOWED_DOMAIN`, `APP_BASE_URL` not https, missing `COMPANY_POSTAL_ADDRESS` / `UNSUBSCRIBE_SECRET`, or migration `0008`/`0009` not applied to this database: the code reads the new `mailboxes` columns.)
+   Expected: `HTTP 200` and JSON containing `"aborted":"config"`. That is correct and safe: production refuses to run while sending is off. While `SENDING_ENABLED` is unset or `false` in production, Vercel logs an `engine.config_error` (`dry_run_in_production`) on every tick that finds due work; this is expected until sending is switched on. (`500 tick_failed` -> look at Vercel runtime logs for `engine.tick_failed`; usually a bad `DATABASE_URL`, `ALLOWED_DOMAIN`, `APP_BASE_URL` not https, missing `COMPANY_POSTAL_ADDRESS` / `UNSUBSCRIBE_SECRET`, or migration `0008`/`0009` not applied to this database: the code reads the new `mailboxes` columns.)
 3. Wait 2-3 minutes, then check the scheduler. See section 3: **both** queries must look good.
 
 ### Step 5. Pilot (one rep, five test inboxes)
@@ -155,7 +156,7 @@ Note on order: the engine refuses to run in production while `SENDING_ENABLED` i
    - "Gmail rejected the test message (HTTP ...)": the mailbox is not a real user.
    If Test connection fails, set `SENDING_ENABLED=false` again until fixed.
 5. Import 5 test contacts: Contacts -> Import. Use: one Gmail address, one Outlook/Microsoft 365 address, the unique address from mail-tester.com, and two more internal inboxes you can read.
-6. Create a template with a signature, then Campaigns -> New: that template, those contacts, mode **Send**, **Send now** (the default: starts at once, any hour) or **Schedule for later** with a sending window (default Mon-Fri 09:00-17:00 in the campaign time zone). Either way emails go one at a time; five emails take roughly 2-5 minutes because of the 25–35 s random gaps (owner decision 2026-12-12) and the 30 s engine tick.
+6. Create a template with a signature, then Campaigns -> New: that template, those contacts, mode **Send**, **Send now** (the default: starts at once, any hour) or **Schedule for later** with a sending window (default Mon-Fri 09:00-17:00 in the campaign time zone). Either way emails go one at a time; five emails take roughly 2-3 minutes: gap drawn 25–30 s + ≤5 s tick latency ≈ 25–35 s (owner decision 2026-12-12).
 7. Expected results (all must pass):
    - All five arrive in the **inbox**, not spam.
    - In Gmail: open a message -> three dots -> **Show original**: SPF `PASS`, DKIM `PASS`, DMARC `PASS`.
@@ -186,7 +187,7 @@ Also complete section 6 (auth checks) and section 5 (role check) before real rep
 
 ## 3. Checking that the minute-by-minute tick really works
 
-Supabase runs `engine-tick` every minute (pg_cron calls `net.http_post` on `APP_BASE_URL/api/engine/tick` with `Authorization: Bearer <cron_secret>`, both read from Vault at run time).
+Supabase runs `engine-tick` every 5 seconds (migration 0010; every minute on pg_cron < 1.5) (pg_cron calls `net.http_post` on `APP_BASE_URL/api/engine/tick` with `Authorization: Bearer <cron_secret>`, both read from Vault at run time).
 
 `cron.job_run_details` only tells you the request was **queued**. It does not tell you whether the app accepted it. Always check both:
 
@@ -203,7 +204,7 @@ from net._http_response
 order by created desc limit 10;
 ```
 
-Healthy: `status = succeeded` and `status_code = 200` every minute.
+Healthy: `status = succeeded` and `status_code = 200` every 5 seconds (idle ticks return `{"idle":true}`).
 
 | Symptom | Meaning | Fix |
 |---|---|---|
@@ -212,7 +213,7 @@ Healthy: `status = succeeded` and `status_code = 200` every minute.
 | `status_code = 404/308` | Wrong `app_base_url` (typo, trailing slash, redirecting domain) | Fix the Vault secret |
 | `error_msg` set / `timed_out` | URL unreachable, or a tick took over 60 s | Check the domain and Vercel status |
 | `cron_run_details.status = failed` with a null-url message | A Vault secret is missing | Create `app_base_url` / `cron_secret` |
-| Body contains `"aborted":"config"` with status 200 | Production but `SENDING_ENABLED` is not `true`, or config invalid | Expected while sending is off (Vercel logs `engine.config_error` with `dry_run_in_production` every minute); otherwise fix env vars |
+| Body contains `"aborted":"config"` with status 200 | Production but `SENDING_ENABLED` is not `true`, or config invalid | Expected while sending is off (Vercel logs `engine.config_error` with `dry_run_in_production` on every tick that finds due work); otherwise fix env vars |
 | Body contains `"aborted":"auth"` | Google refused delegation (see `events` type `engine.auth_error`) | Re-check Step 1.2, key, user suspended |
 
 Any 200 response also lists counts (`sent`, `deferred`, `unknown`, `failed`, `skipped...`); it never contains addresses.
@@ -316,7 +317,7 @@ where type in ('engine.auth_error','engine.config_error','engine.record_failed',
   and created_at > now() - interval '2 days'
 order by created_at desc limit 20;
 ```
-Anything under `unknown`, `failed`, or those event types needs attention. `mailbox.engine_error` means one mailbox's turn hit an unexpected error (payload: `stage` and error name only); the tick carried on with the other mailboxes. If it repeats every minute for the same mailbox, pause that mailbox and check Vercel logs for `engine.mailbox_error`. The campaign page also flags failed/unknown messages.
+Anything under `unknown`, `failed`, or those event types needs attention. `mailbox.engine_error` means one mailbox's turn hit an unexpected error (payload: `stage` and error name only); the tick carried on with the other mailboxes. If it repeats on every tick for the same mailbox, pause that mailbox and check Vercel logs for `engine.mailbox_error`. The campaign page also flags failed/unknown messages.
 
 ### `unknown` messages: never auto-retried
 A message becomes `unknown` when the engine cannot be sure whether Gmail accepted it (crash, timeout, a 5xx, a failed record step; or a message stuck in `sending` for over 10 minutes). Sending it again could email the same prospect twice, so the engine never retries it. It still counts toward the daily caps. You decide by hand:
@@ -441,7 +442,7 @@ Order matters: the code reads the `0008` and `0009` columns, so the database mig
 9. Sign in on the production domain, confirm your role is admin, add your own mailbox (Warming up, Connect Gmail), then Connect Gmail on Overview. Check `oauth_status='connected'`, `warmup_started_on` is today and there is exactly one token row (never select the token column). Make sure no other mailboxes or scheduled campaigns exist.
 10. Test connection with sending off: "dry run". Set `SENDING_ENABLED=true` (Production), redeploy, Test connection again: a real "connection test" mail arrives in your inbox.
 11. Safe first test: import 2 or 3 contacts that are your own addresses (a personal Gmail, an Outlook address, a mail-tester.com address), a template with signature, campaign mode **Send automatically**, **Send now** (or a window that is open). Day 1 cap is 20; three messages take about 5 to 15 minutes. Check inbox placement, Show original shows SPF, DKIM and DMARC PASS, the List-Unsubscribe header is shown, the plain-text part and postal address are present, one-click unsubscribe adds a suppression, and the campaign ends with 0 failed and 0 unknown. Do this only after the DNS checks in Step 1 pass.
-12. Afterwards set `SENDING_ENABLED=false` and redeploy until the next deliberate test: the cron runs every minute. The test contacts are now in the 90-day cooldown, which is expected.
+12. Afterwards set `SENDING_ENABLED=false` and redeploy until the next deliberate test: the cron runs every 5 seconds. The test contacts are now in the 90-day cooldown, which is expected.
 
 Never paste tokens, keys or client secrets into chat, tickets or shell history. Messages and logs for this feature carry error codes only.
 

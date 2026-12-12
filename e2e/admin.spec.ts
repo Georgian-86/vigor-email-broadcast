@@ -53,10 +53,10 @@ async function seed() {
   await pool.query("update profiles set full_name = 'Ravi Shah' where id = $1", [ravi.id]);
   // Maya warming, 9 days in (week 2, 40 a day); Ravi active at 100.
   await pool.query(
-    "insert into mailboxes (email, owner_id, status, warmup_started_on) values ($1, $2, 'warming', current_date - 9)",
+    "insert into mailboxes (email, owner_id, status, warmup_started_on, auth_mode) values ($1, $2, 'warming', current_date - 9, 'dwd')",
     [MAYA_BOX, dev.id],
   );
-  await pool.query("insert into mailboxes (email, owner_id, status) values ($1, $2, 'active')", [RAVI_BOX, ravi.id]);
+  await pool.query("insert into mailboxes (email, owner_id, status, auth_mode) values ($1, $2, 'active', 'dwd')", [RAVI_BOX, ravi.id]);
   for (const [kind, value, reason] of SUPPRESSIONS)
     await pool.query("insert into suppressions (kind, value, reason) values ($1, $2, $3)", [kind, value, reason]);
 }

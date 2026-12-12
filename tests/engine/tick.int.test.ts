@@ -3,7 +3,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { google } from "googleapis";
 import { GmailAuthError, GmailConfigError, GmailSendError, senderFromEnv, type Sender } from "@/lib/gmail/client";
 import { nextWindowStart } from "@/lib/engine/pacing";
-import { runTick, type TickDeps } from "@/lib/engine/tick";
+import { hasDueWork, runTick, type TickDeps } from "@/lib/engine/tick";
 import { POST } from "@/app/api/engine/tick/route";
 import { isPublicPath } from "@/lib/auth/paths";
 import { closeDb, createCampaignWithMessage, createMailbox, createUser, resetDb } from "../helpers/db";
@@ -167,7 +167,7 @@ describe("runTick: send path", () => {
     const mb = (await q<{ next_send_at: Date }>("select next_send_at from mailboxes where id = $1", [mailboxId]))[0];
     const gap = mb.next_send_at.getTime();
     expect(gap).toBeGreaterThanOrEqual(before + 25_000);
-    expect(gap).toBeLessThanOrEqual(after + 35_000);
+    expect(gap).toBeLessThanOrEqual(after + 30_000);
 
     const sent = await events("message.sent");
     expect(sent).toHaveLength(1);
@@ -358,18 +358,18 @@ describe("runTick: caps and gap (checked before claim)", () => {
     expect(r.skipped.domain_cap).toBe(2);
   });
 
-  it("25-35 s gap (owner decision 2026-12-12): a second message from the same mailbox waits for the gap", async () => {
+  it("25-30 s drawn gap (owner decision 2026-12-12): a second message from the same mailbox waits for the gap", async () => {
     const mb = (await q<{ min_gap_s: number; max_gap_s: number }>(
       "select min_gap_s, max_gap_s from mailboxes where id = $1",
       [mailboxId],
     ))[0];
-    expect(mb).toEqual({ min_gap_s: 25, max_gap_s: 35 });
+    expect(mb).toEqual({ min_gap_s: 25, max_gap_s: 30 });
     const first = await seed();
     const second = await seed();
     const f = fakeSender();
     const t0 = new Date();
 
-    // One tick sends at most one message per mailbox, then reserves a 25-35 s gap.
+    // One tick sends at most one message per mailbox, then reserves a 25-30 s gap.
     const r1 = await runTick(deps(f.senderFor, { now: () => t0, rng: () => 0 }));
     expect(r1.sent).toBe(1);
     expect(f.calls).toHaveLength(1);
@@ -387,14 +387,86 @@ describe("runTick: caps and gap (checked before claim)", () => {
     ])).map((m) => m.status);
     expect(statuses).toEqual(["queued", "sent"]);
 
-    // Once the gap has passed the next message goes; the new gap stays within [25, 35] s.
+    // Once the gap has passed the next message goes; the new gap stays within [25, 30] s.
     const t1 = new Date(t0.getTime() + 25_000);
     const r3 = await runTick(deps(f.senderFor, { now: () => t1, rng: () => 0.999999 }));
     expect(r3.sent).toBe(1);
     expect(f.calls).toHaveLength(2);
     const next2 = (await q<{ next_send_at: Date }>("select next_send_at from mailboxes where id = $1", [mailboxId]))[0]
       .next_send_at;
-    expect(next2.getTime()).toBe(t1.getTime() + 35_000);
+    expect(next2.getTime()).toBe(t1.getTime() + 30_000);
+  });
+
+  it("review C1: a send still pending does not let an overlapping tick 30 s later send from the same mailbox", async () => {
+    const first = await seed();
+    const second = await seed();
+    const calls: string[] = [];
+    let release!: (v: { id: string; threadId: string }) => void;
+    let called!: () => void;
+    const sendCalled = new Promise<void>((r) => (called = r));
+    const slow = (mailbox: string): Sender => ({
+      dryRun: false,
+      send: async () => {
+        calls.push(mailbox);
+        called();
+        return new Promise((r) => (release = r));
+      },
+      createDraft: async () => {
+        throw new Error("unused");
+      },
+    });
+    const t0 = new Date();
+    let nowA = t0;
+    const tickA = runTick(deps(slow, { now: () => nowA, rng: () => 0 }));
+    await sendCalled;
+
+    // 30 s later the gap reserved at claim time (t0 + 25 s) has passed, but the first send is in flight.
+    const rB = await runTick(deps(slow, { now: () => new Date(t0.getTime() + 30_000), rng: () => 0 }));
+    expect(calls).toHaveLength(1);
+    expect(rB.sent).toBe(0);
+    expect(rB.skipped.inflight).toBe(1);
+
+    // The send completes at t0 + 31 s: the gap is reserved again from completion time.
+    nowA = new Date(t0.getTime() + 31_000);
+    release({ id: "gm_slow", threadId: "th_slow" });
+    expect((await tickA).sent).toBe(1);
+    const next = (await q<{ next_send_at: Date }>("select next_send_at from mailboxes where id = $1", [mailboxId]))[0]
+      .next_send_at;
+    expect(next.getTime()).toBe(t0.getTime() + 31_000 + 25_000);
+
+    // A tick inside that renewed gap still sends nothing.
+    const rC = await runTick(deps(slow, { now: () => new Date(t0.getTime() + 40_000) }));
+    expect(rC.sent).toBe(0);
+    expect(rC.skipped.gap).toBe(1);
+    expect(calls).toHaveLength(1);
+    expect((await msg(first.messageId)).status).toBe("sent");
+    expect((await msg(second.messageId)).status).toBe("queued");
+  });
+
+  it("review C1: an ambiguous outcome (e.g. a send timeout) is unknown, never retried, and re-reserves the gap", async () => {
+    const s = await seed();
+    await seed();
+    const f = fakeSender();
+    f.state.fail = () => new GmailSendError("timeout of 20000ms exceeded", undefined, undefined, "ECONNABORTED");
+    const t0 = new Date();
+    let now = t0;
+    const r = await runTick(
+      deps((mb) => {
+        const real = f.senderFor(mb);
+        return {
+          ...real,
+          send: async (raw, th) => {
+            now = new Date(t0.getTime() + 20_000); // the call took 20 s
+            return real.send(raw, th);
+          },
+        };
+      }, { now: () => now, rng: () => 0 }),
+    );
+    expect(r.unknown).toBe(1);
+    expect(await msg(s.messageId)).toMatchObject({ status: "unknown", error: "gmail_ambiguous:no_status" });
+    const next = (await q<{ next_send_at: Date }>("select next_send_at from mailboxes where id = $1", [mailboxId]))[0]
+      .next_send_at;
+    expect(next.getTime()).toBe(t0.getTime() + 20_000 + 25_000);
   });
 
   it("next_send_at in the future: skipped.gap", async () => {
@@ -769,6 +841,39 @@ describe("runTick: dry run and config", () => {
   });
 });
 
+describe("hasDueWork (review I1: the 5 s tick returns early when idle)", () => {
+  it("is false with nothing queued, and true once a message is due on a sendable mailbox", async () => {
+    expect(await hasDueWork()).toBe(false);
+    const s = await seed({ dueIn: "1 minute" });
+    expect(await hasDueWork()).toBe(false); // not due yet
+    await pool.query("update messages set due_at = now() - interval '1 second' where id = $1", [s.messageId]);
+    expect(await hasDueWork()).toBe(true);
+  });
+
+  it("is false while the mailbox is inside its gap, paused, or the campaign is not live", async () => {
+    const s = await seed();
+    await pool.query("update mailboxes set next_send_at = now() + interval '20 seconds' where id = $1", [mailboxId]);
+    expect(await hasDueWork()).toBe(false);
+    await pool.query("update mailboxes set next_send_at = null, status = 'paused' where id = $1", [mailboxId]);
+    expect(await hasDueWork()).toBe(false);
+    await pool.query("update mailboxes set status = 'active' where id = $1", [mailboxId]);
+    await pool.query("update campaigns set status = 'paused' where id = $1", [s.campaignId]);
+    expect(await hasDueWork()).toBe(false);
+    await pool.query("update campaigns set status = 'running' where id = $1", [s.campaignId]);
+    expect(await hasDueWork()).toBe(true);
+  });
+
+  it("is true when a stale `sending` row needs the crash sweep", async () => {
+    const s = await seed({ dueIn: "1 hour" });
+    await pool.query("update messages set status = 'sending', claimed_at = now() - interval '11 minutes' where id = $1", [
+      s.messageId,
+    ]);
+    expect(await hasDueWork()).toBe(true);
+    await pool.query("update messages set claimed_at = now() - interval '1 minute' where id = $1", [s.messageId]);
+    expect(await hasDueWork()).toBe(false);
+  });
+});
+
 describe("POST /api/engine/tick", () => {
   const call = (auth?: string) =>
     POST(
@@ -812,6 +917,13 @@ describe("POST /api/engine/tick", () => {
     await seed();
     delete process.env.CRON_SECRET;
     expect((await call(`Bearer ${"c".repeat(40)}`)).status).toBe(500);
+    expect(await events("message.claimed")).toHaveLength(0);
+  });
+
+  it("returns idle at once when nothing is due (no Gmail, lock or token work)", async () => {
+    const res = await call(`Bearer ${"c".repeat(40)}`);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ idle: true });
     expect(await events("message.claimed")).toHaveLength(0);
   });
 

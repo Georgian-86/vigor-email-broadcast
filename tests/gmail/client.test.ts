@@ -42,6 +42,8 @@ import { randomBytes } from "node:crypto";
 const KEY = { client_email: "sa@proj.iam.gserviceaccount.com", private_key: "-----BEGIN PRIVATE KEY-----\nXX\n-----END PRIVATE KEY-----\n" };
 const KEY_B64 = Buffer.from(JSON.stringify(KEY)).toString("base64");
 const NO_RETRY = { retry: false, retryConfig: { retry: 0, noResponseRetries: 0 } };
+// Review C1: send and draft calls are bounded well below the 25 s gap; still no retry.
+const SEND_OPTS = { ...NO_RETRY, timeout: 20_000 };
 const allowed = new Set(["a@vigor.com"]);
 
 beforeEach(() => {
@@ -89,7 +91,7 @@ describe("gmailSenderFor", () => {
     expect(send).toHaveBeenCalledTimes(1);
     const [params, opts] = send.mock.calls[0];
     expect(params).toEqual({ userId: "me", requestBody: { raw: "RAW", threadId: "thr" } });
-    expect(opts).toEqual(NO_RETRY);
+    expect(opts).toEqual(SEND_OPTS);
     expect(out).toEqual({ id: "m1", threadId: "t1" });
   });
 
@@ -104,7 +106,7 @@ describe("gmailSenderFor", () => {
   it("createDraft returns ids and omits undefined threadId", async () => {
     draftsCreate.mockResolvedValue({ data: { id: "d1", message: { id: "m9", threadId: "t9" } } });
     const out = await gmailSenderFor("a@vigor.com", allowed).createDraft("RAW");
-    expect(draftsCreate.mock.calls[0][1]).toEqual(NO_RETRY);
+    expect(draftsCreate.mock.calls[0][1]).toEqual(SEND_OPTS);
     expect(draftsCreate.mock.calls[0][0]).toEqual({
       userId: "me",
       requestBody: { message: { raw: "RAW" } },
@@ -123,6 +125,16 @@ describe("gmailSenderFor", () => {
       gmailSenderFor("a@vigor.com", allowed).send("RAW"),
     ).rejects.toMatchObject({ status: 429, message: "Rate Limit Exceeded" });
     expect(send).toHaveBeenCalledTimes(2); // one call per send, no internal retry
+  });
+
+  it("a request timeout is a GmailSendError with no status (ambiguous: the engine marks it unknown, never retries)", async () => {
+    const { classifySendError } = await import("@/lib/engine/tick");
+    send.mockRejectedValue(Object.assign(new Error("timeout of 20000ms exceeded"), { code: "ECONNABORTED" }));
+    const err = await gmailSenderFor("a@vigor.com", allowed).send("RAW").catch((e) => e);
+    expect(err).toBeInstanceOf(GmailSendError);
+    expect(err.status).toBeUndefined();
+    expect(classifySendError(err)).toEqual({ kind: "ambiguous", code: "no_status" });
+    expect(send).toHaveBeenCalledTimes(1);
   });
 
   it("reads the status from numeric err.code when err.status is absent", async () => {
@@ -370,7 +382,7 @@ describe("oauthSenderFor", () => {
     expect(setCredentials).toHaveBeenCalledWith({ access_token: "AT-SECRET" });
     expect(send).toHaveBeenCalledWith(
       { userId: "me", requestBody: { raw: "RAW", threadId: "T" } },
-      NO_RETRY,
+      SEND_OPTS,
     );
     expect(JWT).not.toHaveBeenCalled();
   });
@@ -501,7 +513,7 @@ describe("oauthSenderFor", () => {
       expect(draftsCreate).toHaveBeenCalledTimes(1);
       expect(draftsCreate).toHaveBeenCalledWith(
         { userId: "me", requestBody: { message: { raw: "RAW", threadId: "T" } } },
-        NO_RETRY,
+        SEND_OPTS,
       );
       expect(send).not.toHaveBeenCalled();
       expect(JWT).not.toHaveBeenCalled();

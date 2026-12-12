@@ -144,6 +144,13 @@ function wrap(err: unknown): GmailSendError | GmailAuthError {
 
 // At-most-once: no gaxios retry, even if a global google.options({ retryConfig }) is set.
 export const NO_RETRY = { retry: false, retryConfig: { retry: 0, noResponseRetries: 0 } } as const;
+/**
+ * messages.send / drafts.create: no retry, and bounded at 20 s so a hung call ends well inside the
+ * 25 s minimum gap and the 60 s route limit (review C1). A timeout has no HTTP status, so the engine
+ * classifies it as ambiguous and the message becomes `unknown`: never retried (at-most-once).
+ */
+export const SEND_TIMEOUT_MS = 20_000;
+export const SEND_OPTS = { ...NO_RETRY, timeout: SEND_TIMEOUT_MS } as const;
 
 function decodeKey(b64: string | undefined): { client_email: string; private_key: string } {
   if (!b64) throw new GmailConfigError("GOOGLE_SA_KEY_B64 is not set");
@@ -200,7 +207,7 @@ export function gmailSenderFor(
       try {
         const res = await api.users.messages.send(
           { userId: "me", requestBody: { raw, ...(threadId !== undefined ? { threadId } : {}) } },
-          NO_RETRY,
+          SEND_OPTS,
         );
         return { id: res.data.id as string, threadId: res.data.threadId as string };
       } catch (err) {
@@ -215,7 +222,7 @@ export function gmailSenderFor(
             userId: "me",
             requestBody: { message: { raw, ...(threadId !== undefined ? { threadId } : {}) } },
           },
-          NO_RETRY,
+          SEND_OPTS,
         );
         return {
           id: res.data.id as string,
@@ -275,7 +282,7 @@ export function oauthSenderFor(
       try {
         const res = await api.users.messages.send(
           { userId: "me", requestBody: { raw, ...(threadId !== undefined ? { threadId } : {}) } },
-          NO_RETRY,
+          SEND_OPTS,
         );
         return { id: res.data.id as string, threadId: res.data.threadId as string };
       } catch (err) {
@@ -293,7 +300,7 @@ export function oauthSenderFor(
             userId: "me",
             requestBody: { message: { raw, ...(threadId !== undefined ? { threadId } : {}) } },
           },
-          NO_RETRY,
+          SEND_OPTS,
         );
         return {
           id: res.data.id as string,

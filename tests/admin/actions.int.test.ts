@@ -407,7 +407,7 @@ describe("testMailbox", () => {
 
 describe("testMailbox allowlist", () => {
   it("refuses to impersonate a mailbox row that is not on ALLOWED_DOMAIN", async () => {
-    await pool.query("insert into mailboxes (email, owner_id, status) values ('victim@other.org', $1, 'active')", [ownerId]);
+    await pool.query("insert into mailboxes (email, owner_id, status, auth_mode) values ('victim@other.org', $1, 'active', 'dwd')", [ownerId]);
     const [{ id }] = await q<{ id: string }>("select id from mailboxes where email = 'victim@other.org'");
     const res = await testMailbox(admin, id, { env: { ...ENV, SENDING_ENABLED: "true", VERCEL_ENV: "production" } });
     expect(res.ok).toBe(false);

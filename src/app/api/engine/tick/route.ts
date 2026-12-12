@@ -1,6 +1,6 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { withService } from "@/lib/db/server";
-import { runTick } from "@/lib/engine/tick";
+import { hasDueWork, runTick } from "@/lib/engine/tick";
 import { senderFromEnv } from "@/lib/gmail/client";
 import { loadAuths } from "@/lib/gmail/oauth-store";
 
@@ -22,13 +22,18 @@ function authorised(header: string | null, secret: string): boolean {
   return m !== null && timingSafeEqual(digest(m[1]), digest(secret));
 }
 
-/** Called every minute by pg_cron (migration 0004_cron.sql). Returns the PII-free TickResult. */
+/**
+ * Called every 5 s by pg_cron (migrations 0004, 0010). Returns `{ idle: true }` after one cheap query
+ * when nothing is due, otherwise the PII-free TickResult.
+ */
 export async function POST(req: Request): Promise<Response> {
   const secret = process.env.CRON_SECRET;
   if (!secret) return json({ error: "not_configured" }, 500);
   if (!authorised(req.headers.get("authorization"), secret)) return json({ error: "unauthorized" }, 401);
 
   try {
+    // Cheap early exit before any token, lock or Gmail work (review I1).
+    if (!(await hasDueWork())) return json({ idle: true }, 200);
     // Only mailboxes registered by an admin, on our own domain, may be impersonated.
     const domain = process.env.ALLOWED_DOMAIN?.trim().toLowerCase();
     const { allowed, auths } = await withService(async (c) => {

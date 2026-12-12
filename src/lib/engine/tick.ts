@@ -52,7 +52,9 @@ export type SkipReason =
   | "gap"
   | "empty"
   | "deadline"
-  | "not_connected";
+  | "not_connected"
+  /** A message from this mailbox is still `sending` (Gmail call in flight): review C1. */
+  | "inflight";
 
 export type AbortReason = "config" | "auth" | "gmail_unavailable";
 
@@ -149,7 +151,7 @@ function emptyResult(): TickResult {
     requeued: 0,
     staleMarkedUnknown: 0,
     errored: 0,
-    skipped: { paused: 0, locked: 0, not_allowed: 0, cap: 0, domain_cap: 0, gap: 0, empty: 0, deadline: 0, not_connected: 0 },
+    skipped: { paused: 0, locked: 0, not_allowed: 0, cap: 0, domain_cap: 0, gap: 0, empty: 0, deadline: 0, not_connected: 0, inflight: 0 },
   };
 }
 
@@ -212,6 +214,8 @@ interface SendJob {
   sender: Sender;
   /** oauth_connected_at the sender's grant was loaded under; a newer connect must not be overwritten. */
   oauthConnectedAt: Date | null;
+  /** The gap drawn in T1; T2 reserves it again from completion time (review C1). */
+  gapS: number;
 }
 
 type Phase1 =
@@ -219,6 +223,32 @@ type Phase1 =
   | { kind: "skip"; reason: SkipReason }
   | { kind: "abort"; reason: AbortReason }
   | { kind: "send"; job: SendJob };
+
+/**
+ * Review I1: pg_cron calls the tick every 5 s, so the route first asks this one cheap query and
+ * returns before any token, lock or Gmail work when it is false. True when some live campaign has a
+ * queued message due on an unpaused mailbox that is outside its gap, or when a stale `sending` row
+ * needs the crash sweep. runTick re-checks everything (caps, gap, in-flight, suppression).
+ */
+export async function hasDueWork(): Promise<boolean> {
+  return withService(async (c) => {
+    const { rows } = await c.query<{ due: boolean }>(
+      `select exists (
+                select 1 from messages m
+                  join mailboxes mb on mb.id = m.mailbox_id
+                  join campaign_contacts cc on cc.id = m.campaign_contact_id
+                  join campaigns ca on ca.id = cc.campaign_id
+                 where m.status = 'queued' and m.due_at <= now()
+                   and mb.status <> 'paused' and (mb.next_send_at is null or mb.next_send_at <= now())
+                   and ca.status in ('scheduled', 'running'))
+              or exists (
+                select 1 from messages where status = 'sending'
+                   and claimed_at < now() - make_interval(mins => $1)) as due`,
+      [STALE_SENDING_MINUTES],
+    );
+    return rows[0].due;
+  });
+}
 
 export async function runTick(deps: TickDeps): Promise<TickResult> {
   const env = deps.env ?? process.env;
@@ -329,6 +359,11 @@ async function prepare(
   const mb = mbRows[0];
   if (!mb) return { kind: "skip", reason: "locked" };
   if (mb.status === "paused") return { kind: "skip", reason: "paused" };
+  // Review C1: an earlier tick's Gmail call may still be running (its row lock is gone, and the gap
+  // reserved at claim time may have passed). Never start a second send from this mailbox meanwhile.
+  // A crashed `sending` row turns `unknown` after STALE_SENDING_MINUTES and stops blocking.
+  const inflight = await c.query("select 1 from messages where mailbox_id = $1 and status = 'sending' limit 1", [mb.id]);
+  if (inflight.rowCount) return { kind: "skip", reason: "inflight" };
 
   // Checked in every environment (senderFromEnv only throws this in production), before the
   // domain-cap lock and any sender work. The message stays queued, nothing is claimed.
@@ -572,6 +607,7 @@ async function prepare(
       raw,
       sender,
       oauthConnectedAt,
+      gapS,
     },
   };
 }
@@ -666,11 +702,19 @@ async function record(
 ): Promise<AbortReason | undefined> {
   const id = job.messageId;
   const guard = "status in ('sending', 'unknown')";
+  // Review C1: the gap counts from when the message may have reached Gmail, not only from the
+  // claim, so a slow call can never shorten it. Never moves next_send_at earlier.
+  const reserveGapFromNow = () =>
+    c.query("update mailboxes set next_send_at = greatest(coalesce(next_send_at, $2), $2) where id = $1", [
+      job.mailboxId,
+      new Date(now.getTime() + job.gapS * 1000),
+    ]);
 
   switch (outcome.kind) {
     case "ok": {
       const status = job.mode === "draft" ? "drafted" : "sent";
       const dryRun = job.sender.dryRun;
+      await reserveGapFromNow();
       await c.query(
         `update messages set status = $2, sent_at = $3, gmail_message_id = $4, gmail_thread_id = $5, error = null
           where id = $1 and ${guard}`,
@@ -733,6 +777,7 @@ async function record(
     case "ambiguous": {
       // May have been delivered: never retried, counts toward caps, surfaced for manual review.
       const error = `gmail_ambiguous:${outcome.code}`;
+      await reserveGapFromNow();
       await c.query(`update messages set status = 'unknown', error = $2 where id = $1 and ${guard}`, [id, error]);
       await auditWith(c, "message.unknown", "message", id, { error });
       result.unknown++;

@@ -77,7 +77,7 @@ describe("0008 gmail oauth", () => {
     const rep = await createUser("rep@vigor.test");
     await expect(
       pool.query(
-        "insert into mailboxes (email, owner_id, oauth_status) values ('x@example.com', $1, 'connected')",
+        "insert into mailboxes (email, owner_id, auth_mode, oauth_status) values ('x@example.com', $1, 'dwd', 'connected')",
         [rep],
       ),
     ).rejects.toMatchObject({ code: "23514" });

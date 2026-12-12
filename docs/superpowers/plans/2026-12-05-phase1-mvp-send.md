@@ -17,7 +17,7 @@
 - Node 22 LTS (Node 20 is EOL since 2026-04-30); TypeScript `strict: true`; no `any` in `src/lib`.
 - Emails stored `trim().toLowerCase()`.
 - Hard per-mailbox max **100/day**; `DOMAIN_DAILY_CAP` default **500**; warm-up `RAMP = [20, 40, 70, 100]` by week.
-- Random gap between sends per mailbox: **90–300 s** default.
+- Random gap between sends per mailbox: **90–300 s** default. *Superseded 2026-12-12 (Task 11): gap drawn 25–30 s + ≤5 s tick latency ≈ 25–35 s (owner decision 2026-12-12).*
 - Every outgoing message carries `List-Unsubscribe` (mailto + https) and `List-Unsubscribe-Post: List-Unsubscribe=One-Click`, a plain-text part, an opt-out line, and `COMPANY_POSTAL_ADDRESS`.
 - No tracking pixels, no link rewriting — ever.
 - Gmail scopes exactly: `gmail.compose`, `gmail.readonly`.

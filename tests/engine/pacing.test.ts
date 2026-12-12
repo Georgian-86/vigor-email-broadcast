@@ -299,11 +299,11 @@ describe("domainCapFromEnv", () => {
   });
 });
 
-describe("gapBounds (owner decision 2026-12-12: gaps are 25-35 s by default, never below 25 or above 300)", () => {
-  it("the default mailbox range is 25-35 s and passes through unchanged", () => {
+describe("gapBounds (owner decision 2026-12-12: gap drawn 25-30 s + <=5 s tick latency ~ 25-35 s; never below 25 or above 300)", () => {
+  it("the default drawn range is 25-30 s and passes through unchanged", () => {
     expect(DEFAULT_MIN_GAP_S).toBe(25);
-    expect(DEFAULT_MAX_GAP_S).toBe(35);
-    expect(gapBounds(25, 35)).toEqual({ lo: 25, hi: 35 });
+    expect(DEFAULT_MAX_GAP_S).toBe(30);
+    expect(gapBounds(25, 30)).toEqual({ lo: 25, hi: 30 });
     expect(gapBounds(90, 300)).toEqual({ lo: 90, hi: 300 });
     expect(gapBounds(120, 200)).toEqual({ lo: 120, hi: 200 });
   });
@@ -318,7 +318,7 @@ describe("gapBounds (owner decision 2026-12-12: gaps are 25-35 s by default, nev
     expect(gapBounds(600, 900)).toEqual({ lo: 300, hi: 300 });
   });
   it("every drawn gap is within [25, 300]", () => {
-    for (const [min, max] of [[0, 0], [0, 10_000], [500, 10_000], [25, 35]]) {
+    for (const [min, max] of [[0, 0], [0, 10_000], [500, 10_000], [25, 30]]) {
       const { lo, hi } = gapBounds(min, max);
       for (const r of [0, 0.5, 0.999999]) {
         const g = nextGapSeconds(lo, hi, () => r);
@@ -327,20 +327,20 @@ describe("gapBounds (owner decision 2026-12-12: gaps are 25-35 s by default, nev
       }
     }
   });
-  it("with the default 25-35 s range, every drawn gap is within [25, 35]", () => {
+  it("with the default range, every drawn gap is within [25, 30]", () => {
     const { lo, hi } = gapBounds(DEFAULT_MIN_GAP_S, DEFAULT_MAX_GAP_S);
     for (const r of [0, 0.1, 0.5, 0.9, 0.999999]) {
       const g = nextGapSeconds(lo, hi, () => r);
       expect(g).toBeGreaterThanOrEqual(25);
-      expect(g).toBeLessThanOrEqual(35);
+      expect(g).toBeLessThanOrEqual(30);
     }
     for (let i = 0; i < 1000; i++) {
       const g = nextGapSeconds(lo, hi);
       expect(g).toBeGreaterThanOrEqual(25);
-      expect(g).toBeLessThanOrEqual(35);
+      expect(g).toBeLessThanOrEqual(30);
     }
   });
-  it("canSend refuses inside a 25-35 s gap and allows once it has passed", () => {
+  it("canSend refuses inside a 25 s gap and allows once it has passed", () => {
     const t0 = new Date("2026-12-14T10:00:00Z");
     const next = new Date(t0.getTime() + 25_000);
     const base = { sentToday: 1, cap: 100, domainSentToday: 1, domainCap: 500, nextSendAt: next };

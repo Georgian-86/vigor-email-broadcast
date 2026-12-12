@@ -74,7 +74,7 @@ export function queuedNote(c: WindowConfig & { status: string; start_at: Date | 
   } catch {
     open = false;
   }
-  return open ? "Sending about half a minute apart" : "Waiting for the window";
+  return open ? "Sending about 25–35 seconds apart" : "Waiting for the window";
 }
 
 /** "Mon 7 Dec 2026, 09:30" in the campaign's timezone. */

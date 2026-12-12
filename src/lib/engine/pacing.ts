@@ -6,11 +6,12 @@ export const RAMP = [20, 40, 70, 100] as const;
 export const MAILBOX_HARD_CAP = 100;
 export const DOMAIN_DAILY_CAP_DEFAULT = 500;
 /**
- * CLAUDE.md invariant: 25-35 s random gaps (owner decision 2026-12-12). These are the mailbox
- * defaults (DB defaults since migration 0010).
+ * CLAUDE.md invariant (owner decision 2026-12-12): gap drawn 25-30 s + <=5 s tick latency ~ 25-35 s.
+ * The engine draws uniformly from [min_gap_s, max_gap_s]; pg_cron ticks every 5 s (migration 0010),
+ * so the real spacing is the drawn gap plus up to 5 s. Mailbox defaults (DB defaults since 0010).
  */
 export const DEFAULT_MIN_GAP_S = 25;
-export const DEFAULT_MAX_GAP_S = 35;
+export const DEFAULT_MAX_GAP_S = 30;
 /** No gap is ever shorter than this, whatever the mailbox row says; a row can only widen it. */
 export const MIN_GAP_FLOOR_S = 25;
 /** Upper bound of the random gap. Also a DB check on mailboxes.max_gap_s (0007). */
