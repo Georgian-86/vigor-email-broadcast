@@ -1,6 +1,6 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { withService } from "@/lib/db/server";
-import { hasDueWork, runTick } from "@/lib/engine/tick";
+import { assertTickConfig, hasDueWork, runTick } from "@/lib/engine/tick";
 import { senderFromEnv } from "@/lib/gmail/client";
 import { loadAuths } from "@/lib/gmail/oauth-store";
 
@@ -32,10 +32,17 @@ export async function POST(req: Request): Promise<Response> {
   if (!authorised(req.headers.get("authorization"), secret)) return json({ error: "unauthorized" }, 401);
 
   try {
-    // Cheap early exit before any token, lock or Gmail work (review I1).
-    if (!(await hasDueWork())) return json({ idle: true }, 200);
+    // Review R1: config and the dry-run-in-production refusal are checked on every tick, idle or not,
+    // so a bad deploy or the kill switch shows up at once. Pure env checks: no DB or network cost.
+    const config = assertTickConfig(process.env);
+    if (!config.ok) {
+      console.error("engine.config_error", { reason: config.reason });
+      return json({ aborted: "config" }, 200);
+    }
     // Only mailboxes registered by an admin, on our own domain, may be impersonated.
     const domain = process.env.ALLOWED_DOMAIN?.trim().toLowerCase();
+    // Cheap early exit before any token, lock or Gmail work (review I1).
+    if (!(await hasDueWork(domain ?? ""))) return json({ idle: true }, 200);
     const { allowed, auths } = await withService(async (c) => {
       const auths = await loadAuths(c);
       const allowed = new Set([...auths.keys()].filter((e) => domain && e.endsWith(`@${domain}`)));

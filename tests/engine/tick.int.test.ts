@@ -3,7 +3,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { google } from "googleapis";
 import { GmailAuthError, GmailConfigError, GmailSendError, senderFromEnv, type Sender } from "@/lib/gmail/client";
 import { nextWindowStart } from "@/lib/engine/pacing";
-import { hasDueWork, runTick, type TickDeps } from "@/lib/engine/tick";
+import { DEFAULT_DEADLINE_MS, assertTickConfig, hasDueWork, runTick, type TickDeps } from "@/lib/engine/tick";
 import { POST } from "@/app/api/engine/tick/route";
 import { isPublicPath } from "@/lib/auth/paths";
 import { closeDb, createCampaignWithMessage, createMailbox, createUser, resetDb } from "../helpers/db";
@@ -494,6 +494,20 @@ describe("runTick: caps and gap (checked before claim)", () => {
     expect(r.skipped.empty).toBe(1);
   });
 
+  it("review R3: the default deadline leaves room for a late refresh (10 s) + send (20 s) inside 60 s", () => {
+    expect(DEFAULT_DEADLINE_MS).toBe(25_000);
+    expect(DEFAULT_DEADLINE_MS + 10_000 + 20_000).toBeLessThanOrEqual(60_000);
+  });
+
+  it("assertTickConfig is pure: ok for valid env, a reason otherwise", () => {
+    expect(assertTickConfig({ ...ENV })).toEqual({ ok: true });
+    expect(assertTickConfig({ ...ENV, APP_BASE_URL: "http://x.test" })).toEqual({ ok: false, reason: "APP_BASE_URL must be https" });
+    expect(assertTickConfig({ ...ENV, SENDING_ENABLED: "false", VERCEL_ENV: "production" })).toEqual({
+      ok: false,
+      reason: "dry_run_in_production",
+    });
+  });
+
   it("deadline passed: remaining mailboxes are skipped", async () => {
     await seed();
     const f = fakeSender();
@@ -843,24 +857,71 @@ describe("runTick: dry run and config", () => {
 
 describe("hasDueWork (review I1: the 5 s tick returns early when idle)", () => {
   it("is false with nothing queued, and true once a message is due on a sendable mailbox", async () => {
-    expect(await hasDueWork()).toBe(false);
+    expect(await hasDueWork("vigor.test")).toBe(false);
     const s = await seed({ dueIn: "1 minute" });
-    expect(await hasDueWork()).toBe(false); // not due yet
+    expect(await hasDueWork("vigor.test")).toBe(false); // not due yet
     await pool.query("update messages set due_at = now() - interval '1 second' where id = $1", [s.messageId]);
-    expect(await hasDueWork()).toBe(true);
+    expect(await hasDueWork("vigor.test")).toBe(true);
   });
 
   it("is false while the mailbox is inside its gap, paused, or the campaign is not live", async () => {
     const s = await seed();
     await pool.query("update mailboxes set next_send_at = now() + interval '20 seconds' where id = $1", [mailboxId]);
-    expect(await hasDueWork()).toBe(false);
+    expect(await hasDueWork("vigor.test")).toBe(false);
     await pool.query("update mailboxes set next_send_at = null, status = 'paused' where id = $1", [mailboxId]);
-    expect(await hasDueWork()).toBe(false);
+    expect(await hasDueWork("vigor.test")).toBe(false);
     await pool.query("update mailboxes set status = 'active' where id = $1", [mailboxId]);
     await pool.query("update campaigns set status = 'paused' where id = $1", [s.campaignId]);
-    expect(await hasDueWork()).toBe(false);
+    expect(await hasDueWork("vigor.test")).toBe(false);
     await pool.query("update campaigns set status = 'running' where id = $1", [s.campaignId]);
-    expect(await hasDueWork()).toBe(true);
+    expect(await hasDueWork("vigor.test")).toBe(true);
+  });
+
+  it("review R2: is false for mailboxes that cannot send (not connected, no token, off the allowlist)", async () => {
+    await seed();
+    expect(await hasDueWork("vigor.test")).toBe(true);
+    expect(await hasDueWork("other.test")).toBe(false); // rita@vigor.test is not on that allowlist
+    expect(await hasDueWork("")).toBe(false);
+    await pool.query("update mailboxes set auth_mode = 'oauth', oauth_status = null where id = $1", [mailboxId]);
+    expect(await hasDueWork("vigor.test")).toBe(false);
+    await pool.query("update mailboxes set oauth_status = 'connected' where id = $1", [mailboxId]);
+    expect(await hasDueWork("vigor.test")).toBe(false); // connected but no stored token
+    await pool.query(
+      `insert into private.mailbox_oauth_tokens (mailbox_id, google_sub, refresh_token_enc, scopes, connected_by)
+       values ($1, 'sub', 'v1.x.y.z', array['openid'], $2)`,
+      [mailboxId, ownerId],
+    );
+    expect(await hasDueWork("vigor.test")).toBe(true);
+    await pool.query("update mailboxes set oauth_status = 'needs_reconnect' where id = $1", [mailboxId]);
+    expect(await hasDueWork("vigor.test")).toBe(false);
+  });
+
+  it("review R2: a capped mailbox is pushed to the next UTC midnight, so the next tick is idle", async () => {
+    await pool.query("update mailboxes set max_daily = 1 where id = $1", [mailboxId]);
+    const done = await seed();
+    await pool.query("update messages set status = 'sent', sent_at = now() where id = $1", [done.messageId]);
+    await seed();
+    expect(await hasDueWork("vigor.test")).toBe(true);
+    const now = new Date();
+    const r = await runTick(deps(fakeSender().senderFor, { now: () => now }));
+    expect(r.skipped.cap).toBe(1);
+    const midnight = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1);
+    const mb = (await q<{ next_send_at: Date }>("select next_send_at from mailboxes where id = $1", [mailboxId]))[0];
+    expect(mb.next_send_at.getTime()).toBe(midnight);
+    expect(await hasDueWork("vigor.test")).toBe(false);
+  });
+
+  it("review R2: the domain cap pushes the skipped mailboxes to the next UTC midnight too", async () => {
+    const other = await createMailbox(ownerId, { email: "other@vigor.test" });
+    const done = await seed({ mailbox: other });
+    await pool.query("update messages set status = 'sent', sent_at = now() where id = $1", [done.messageId]);
+    await seed();
+    const now = new Date();
+    const r = await runTick(deps(fakeSender().senderFor, { now: () => now, env: { ...ENV, DOMAIN_DAILY_CAP: "1" } }));
+    expect(r.skipped.domain_cap).toBeGreaterThanOrEqual(1);
+    const midnight = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1);
+    const mb = (await q<{ next_send_at: Date }>("select next_send_at from mailboxes where id = $1", [mailboxId]))[0];
+    expect(mb.next_send_at.getTime()).toBe(midnight);
   });
 
   it("is true when a stale `sending` row needs the crash sweep", async () => {
@@ -868,9 +929,9 @@ describe("hasDueWork (review I1: the 5 s tick returns early when idle)", () => {
     await pool.query("update messages set status = 'sending', claimed_at = now() - interval '11 minutes' where id = $1", [
       s.messageId,
     ]);
-    expect(await hasDueWork()).toBe(true);
+    expect(await hasDueWork("vigor.test")).toBe(true);
     await pool.query("update messages set claimed_at = now() - interval '1 minute' where id = $1", [s.messageId]);
-    expect(await hasDueWork()).toBe(false);
+    expect(await hasDueWork("vigor.test")).toBe(false);
   });
 });
 
@@ -918,6 +979,36 @@ describe("POST /api/engine/tick", () => {
     delete process.env.CRON_SECRET;
     expect((await call(`Bearer ${"c".repeat(40)}`)).status).toBe(500);
     expect(await events("message.claimed")).toHaveLength(0);
+  });
+
+  it("review R1: with nothing due, a bad config still aborts with config (not idle)", async () => {
+    process.env.APP_BASE_URL = "http://not-https.test";
+    const err = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      const res = await call(`Bearer ${"c".repeat(40)}`);
+      expect(res.status).toBe(200);
+      expect(await res.json()).toMatchObject({ aborted: "config" });
+      expect(err).toHaveBeenCalledWith("engine.config_error", expect.objectContaining({ reason: "APP_BASE_URL must be https" }));
+    } finally {
+      err.mockRestore();
+    }
+  });
+
+  it("review R1: with nothing due, production with sending off aborts with config (not idle)", async () => {
+    const saved = process.env.VERCEL_ENV;
+    process.env.VERCEL_ENV = "production";
+    delete process.env.SENDING_ENABLED;
+    const err = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      const res = await call(`Bearer ${"c".repeat(40)}`);
+      expect(res.status).toBe(200);
+      expect(await res.json()).toMatchObject({ aborted: "config" });
+      expect(err).toHaveBeenCalledWith("engine.config_error", { reason: "dry_run_in_production" });
+    } finally {
+      err.mockRestore();
+      if (saved === undefined) delete process.env.VERCEL_ENV;
+      else process.env.VERCEL_ENV = saved;
+    }
   });
 
   it("returns idle at once when nothing is due (no Gmail, lock or token work)", async () => {
@@ -1530,9 +1621,8 @@ describe("per-user OAuth mailboxes", () => {
         }),
       );
       expect(res.status).toBe(200);
-      const body = await res.json();
-      expect(body.skipped.not_connected).toBe(1);
-      expect(body.aborted).toBeUndefined();
+      // Review R2: a mailbox that cannot send is not due work, so the route stays idle.
+      expect(await res.json()).toEqual({ idle: true });
     } finally {
       for (const k of keys) {
         if (saved[k] === undefined) delete process.env[k];

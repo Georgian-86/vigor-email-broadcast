@@ -92,7 +92,11 @@ export interface TickDeps {
 }
 
 const STALE_SENDING_MINUTES = 10;
-const DEFAULT_DEADLINE_MS = 40_000;
+/**
+ * No new mailbox turn starts after this (review R3): a late turn may still need an OAuth refresh
+ * (10 s) and a send (20 s timeout), which must finish inside the route's 60 s maxDuration.
+ */
+export const DEFAULT_DEADLINE_MS = 25_000;
 const RETRY_DELAY_MS = 5 * 60_000;
 const MAX_ATTEMPTS = 3;
 const RATE_LIMIT_REASONS = new Set(["rateLimitExceeded", "userRateLimitExceeded", "dailyLimitExceeded"]);
@@ -230,7 +234,8 @@ type Phase1 =
  * queued message due on an unpaused mailbox that is outside its gap, or when a stale `sending` row
  * needs the crash sweep. runTick re-checks everything (caps, gap, in-flight, suppression).
  */
-export async function hasDueWork(): Promise<boolean> {
+export async function hasDueWork(allowedDomain: string): Promise<boolean> {
+  const domain = allowedDomain.trim().toLowerCase();
   return withService(async (c) => {
     const { rows } = await c.query<{ due: boolean }>(
       `select exists (
@@ -240,14 +245,41 @@ export async function hasDueWork(): Promise<boolean> {
                   join campaigns ca on ca.id = cc.campaign_id
                  where m.status = 'queued' and m.due_at <= now()
                    and mb.status <> 'paused' and (mb.next_send_at is null or mb.next_send_at <= now())
+                   -- Review R2: only mailboxes the engine could actually send from (same gates as prepare
+                   -- and the route's allowlist): on our domain, and DWD or a connected OAuth grant.
+                   and $2 <> '' and right(mb.email, length($2) + 1) = '@' || $2
+                   and (mb.auth_mode = 'dwd'
+                        or (mb.oauth_status = 'connected'
+                            and exists (select 1 from private.mailbox_oauth_tokens t where t.mailbox_id = mb.id)))
                    and ca.status in ('scheduled', 'running'))
               or exists (
                 select 1 from messages where status = 'sending'
                    and claimed_at < now() - make_interval(mins => $1)) as due`,
-      [STALE_SENDING_MINUTES],
+      [STALE_SENDING_MINUTES, domain],
     );
     return rows[0].due;
   });
+}
+
+/**
+ * Review R1: the env checks runTick starts with (loadConfig and the R24 dry-run-in-production
+ * refusal), without any DB or network work, so the route can run them before the idle early exit.
+ * `reason` is a fixed message naming the setting, never its value.
+ */
+export function assertTickConfig(env: Env): { ok: true } | { ok: false; reason: string } {
+  let cfg: Config;
+  try {
+    cfg = loadConfig(env);
+  } catch (err) {
+    return { ok: false, reason: err instanceof Error ? err.message : "invalid_config" };
+  }
+  if (cfg.dryRun && cfg.production) return { ok: false, reason: "dry_run_in_production" };
+  return { ok: true };
+}
+
+/** The next UTC midnight after `now`: daily caps (sent_today 'UTC') reset there. */
+function nextUtcMidnight(now: Date): Date {
+  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1));
 }
 
 export async function runTick(deps: TickDeps): Promise<TickResult> {
@@ -405,7 +437,17 @@ async function prepare(
     now,
     nextSendAt: mb.next_send_at,
   });
-  if (!gate.ok) return { kind: "skip", reason: gate.reason };
+  if (!gate.ok) {
+    // Review R2: caps reset at UTC midnight, so park the mailbox until then; the idle check then
+    // ignores it instead of running a full tick every 5 s. Never moves next_send_at earlier.
+    if (gate.reason === "cap" || gate.reason === "domain_cap") {
+      await c.query("update mailboxes set next_send_at = greatest(coalesce(next_send_at, $2), $2) where id = $1", [
+        mb.id,
+        nextUtcMidnight(now),
+      ]);
+    }
+    return { kind: "skip", reason: gate.reason };
+  }
 
   const claimed = (await c.query<ClaimedRow>("select * from claim_next_message($1)", [mb.id])).rows[0];
   if (!claimed?.id) return { kind: "skip", reason: "empty" };
