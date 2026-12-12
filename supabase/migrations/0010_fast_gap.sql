@@ -28,6 +28,16 @@ begin
      and exists (select 1 from pg_namespace where nspname = 'vault') then
     execute 'create extension if not exists pg_cron';
     execute 'create extension if not exists pg_net';
+    -- A 5 s tick logs ~17k cron.job_run_details rows a day: purge rows older than a day, hourly.
+    -- Run logging itself stays on (changing it needs superuser, and the logs help debugging).
+    if exists (select 1 from cron.job where jobname = 'purge-cron-run-details') then
+      perform cron.unschedule('purge-cron-run-details');
+    end if;
+    perform cron.schedule(
+      'purge-cron-run-details',
+      '0 * * * *',
+      $purge$delete from cron.job_run_details where end_time < now() - interval '1 day'$purge$
+    );
     if (select string_to_array(extversion, '.')::int[] >= array[1, 5]
           from pg_extension where extname = 'pg_cron') then
       execute $sql$

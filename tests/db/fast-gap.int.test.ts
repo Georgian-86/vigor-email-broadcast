@@ -57,4 +57,17 @@ describe("migration 0010_fast_gap", () => {
     expect(MIGRATION).not.toContain("'30 seconds'");
     expect(guarded).toMatch(/extversion[\s\S]*array\[1, 5\]/);
   });
+
+  it("schedules an hourly purge of cron.job_run_details older than a day, inside the guard only", () => {
+    const guardAt = MIGRATION.indexOf("do $guard$");
+    const guarded = MIGRATION.slice(guardAt);
+    expect(MIGRATION.indexOf("purge-cron-run-details")).toBeGreaterThan(guardAt);
+    // Unschedule-if-exists, then schedule (re-runnable).
+    expect(guarded).toMatch(
+      /if exists \(select 1 from cron\.job where jobname = 'purge-cron-run-details'\)[\s\S]*cron\.unschedule\('purge-cron-run-details'\)[\s\S]*cron\.schedule\(\s*'purge-cron-run-details',\s*'0 \* \* \* \*'/,
+    );
+    expect(guarded).toContain("delete from cron.job_run_details where end_time < now() - interval '1 day'");
+    // Logging stays on (needs superuser to change, and the logs help debugging).
+    expect(MIGRATION).not.toMatch(/cron\.log_run/);
+  });
 });
