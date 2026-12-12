@@ -30,7 +30,7 @@ export interface AddMailboxInput {
   /** ISO date (YYYY-MM-DD); warming mailboxes default to today. */
   warmupStartedOn?: string | null;
   maxDaily: number;
-  /** 'dwd' (domain-wide delegation, default) or 'oauth' (the owner connects their own Gmail). */
+  /** 'oauth' (the owner connects their own Gmail; default since Task 11) or 'dwd' (domain-wide delegation). */
   authMode?: MailboxAuthMode;
 }
 
@@ -62,7 +62,7 @@ export async function addMailbox(
   if (!UUID.test(ownerId)) errors.ownerId = "Choose who owns this mailbox.";
   if (!STATUSES.includes(input.status)) errors.status = "Choose warming, active or paused.";
 
-  const authMode: MailboxAuthMode = input.authMode ?? "dwd";
+  const authMode: MailboxAuthMode = input.authMode ?? "oauth";
   if (authMode !== "dwd" && authMode !== "oauth") errors.authMode = "Choose domain-wide delegation or Connect Gmail.";
 
   const maxDaily = input.maxDaily;
@@ -93,6 +93,43 @@ export async function addMailbox(
       actor.id,
     );
     return { id: rows[0].id };
+  });
+}
+
+const AUTH_MODES: MailboxAuthMode[] = ["dwd", "oauth"];
+
+/**
+ * Admin only: switches a mailbox between domain-wide delegation and Connect Gmail. Moving to DWD
+ * is refused while an OAuth connection exists (status set or a token stored): the admin or owner
+ * must disconnect first, so the token is revoked and deleted. Moving to OAuth changes nothing else;
+ * the owner then sees Connect Gmail on Overview. Audited with the modes only, never the address.
+ */
+export async function changeMailboxAuthMode(
+  actor: AuthUser,
+  id: string,
+  mode: MailboxAuthMode,
+): Promise<"changed" | "unchanged" | "not_found"> {
+  assertAdmin(actor);
+  if (!AUTH_MODES.includes(mode)) throw new AdminValidationError({ authMode: "Choose domain-wide delegation or Connect Gmail." });
+  if (!UUID.test(String(id))) return "not_found";
+  return withService(async (c) => {
+    const { rows } = await c.query<{ auth_mode: MailboxAuthMode; oauth_status: string | null; has_token: boolean }>(
+      `select m.auth_mode, m.oauth_status,
+              exists (select 1 from private.mailbox_oauth_tokens t where t.mailbox_id = m.id) as has_token
+         from mailboxes m where m.id = $1 for update of m`,
+      [id],
+    );
+    const mb = rows[0];
+    if (!mb) return "not_found";
+    if (mb.auth_mode === mode) return "unchanged";
+    if (mode === "dwd" && (mb.oauth_status !== null || mb.has_token)) {
+      throw new AdminValidationError({
+        authMode: "Disconnect Gmail on this mailbox first, then switch it to domain-wide delegation.",
+      });
+    }
+    await c.query("update mailboxes set auth_mode = $2 where id = $1", [id, mode]);
+    await auditWith(c, "mailbox.auth_mode_changed", "mailbox", id, { from: mb.auth_mode, to: mode }, actor.id);
+    return "changed";
   });
 }
 

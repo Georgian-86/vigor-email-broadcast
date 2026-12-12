@@ -4,7 +4,7 @@ import type { AuthUser } from "@/lib/auth/require";
 import { ForbiddenError } from "@/lib/auth/require";
 import type { Sender } from "@/lib/gmail/client";
 import { GmailAuthError } from "@/lib/gmail/client";
-import { AdminValidationError, addMailbox, testMailbox } from "@/lib/admin/mailboxes";
+import { AdminValidationError, addMailbox, changeMailboxAuthMode, testMailbox } from "@/lib/admin/mailboxes";
 import {
   MAX_CSV_BYTES,
   addSuppression,
@@ -35,6 +35,8 @@ const mailboxInput = (over: Partial<Parameters<typeof addMailbox>[1]> = {}) => (
   status: "warming" as const,
   warmupStartedOn: "2026-12-01",
   maxDaily: 100,
+  // Most tests exercise the delegation path; the default (oauth) has its own test.
+  authMode: "dwd" as const,
   ...over,
 });
 
@@ -60,6 +62,7 @@ describe("admin only", () => {
     const calls = [
       () => addMailbox(rep, mailboxInput({ email: "x@vigor.test" }), ENV),
       () => testMailbox(rep, mb, { env: ENV }),
+      () => changeMailboxAuthMode(rep, mb, "oauth"),
       () => addSuppression(rep, { kind: "email", value: "a@b.com", reason: "manual" }),
       () => bulkAddSuppressions(rep, "a.com\nb.com", "manual"),
       () => removeSuppression(rep, sup!),
@@ -75,14 +78,14 @@ describe("admin only", () => {
 });
 
 describe("addMailbox", () => {
-  it("stores authMode oauth, defaults to dwd and rejects anything else", async () => {
-    const dflt = await addMailbox(admin, mailboxInput({ email: "a@vigor.test" }), ENV);
-    const oauth = await addMailbox(admin, mailboxInput({ email: "b@vigor.test", authMode: "oauth" }), ENV);
+  it("defaults authMode to oauth (Task 11), stores dwd when asked and rejects anything else", async () => {
+    const dflt = await addMailbox(admin, mailboxInput({ email: "a@vigor.test", authMode: undefined }), ENV);
+    const dwd = await addMailbox(admin, mailboxInput({ email: "b@vigor.test", authMode: "dwd" }), ENV);
     const rows = await q<{ id: string; auth_mode: string; oauth_status: string | null }>(
       "select id, auth_mode, oauth_status from mailboxes",
     );
-    expect(rows.find((r) => r.id === dflt.id)).toMatchObject({ auth_mode: "dwd", oauth_status: null });
-    expect(rows.find((r) => r.id === oauth.id)).toMatchObject({ auth_mode: "oauth", oauth_status: null });
+    expect(rows.find((r) => r.id === dflt.id)).toMatchObject({ auth_mode: "oauth", oauth_status: null });
+    expect(rows.find((r) => r.id === dwd.id)).toMatchObject({ auth_mode: "dwd", oauth_status: null });
     const bad = await addMailbox(admin, mailboxInput({ email: "c@vigor.test", authMode: "x" as never }), ENV).catch((e) => e);
     expect(bad).toBeInstanceOf(AdminValidationError);
     expect(Object.keys(bad.errors)).toEqual(["authMode"]);
@@ -136,6 +139,65 @@ describe("addMailbox", () => {
     ).catch((e) => e);
     expect(owner).toBeInstanceOf(AdminValidationError);
     expect(owner.errors.ownerId).toBeTruthy();
+  });
+});
+
+describe("changeMailboxAuthMode (Task 11)", () => {
+  const authOf = async (id: string) =>
+    (await q<{ auth_mode: string; oauth_status: string | null; status: string; max_daily: number }>(
+      "select auth_mode, oauth_status, status, max_daily from mailboxes where id = $1",
+      [id],
+    ))[0];
+  const connect = async (id: string) => {
+    await pool.query("update mailboxes set oauth_status = 'connected', oauth_connected_at = now() where id = $1", [id]);
+    await pool.query(
+      `insert into private.mailbox_oauth_tokens (mailbox_id, google_sub, refresh_token_enc, scopes, connected_by)
+       values ($1, 'sub', 'v1.x.y.z', array['openid'], $2)`,
+      [id, ownerId],
+    );
+  };
+
+  it("switches dwd -> oauth, changes nothing else and audits without the address", async () => {
+    const { id } = await addMailbox(admin, mailboxInput({ authMode: "dwd", maxDaily: 40 }), ENV);
+    expect(await changeMailboxAuthMode(admin, id, "oauth")).toBe("changed");
+    expect(await authOf(id)).toEqual({ auth_mode: "oauth", oauth_status: null, status: "warming", max_daily: 40 });
+    const ev = await q<{ entity_id: string; actor_id: string; payload: Record<string, unknown> }>(
+      "select entity_id, actor_id, payload from events where type = 'mailbox.auth_mode_changed'",
+    );
+    expect(ev).toEqual([{ entity_id: id, actor_id: admin.id, payload: { from: "dwd", to: "oauth" } }]);
+    expect(JSON.stringify(ev)).not.toContain("@");
+  });
+
+  it("switches an unconnected oauth mailbox back to dwd", async () => {
+    const { id } = await addMailbox(admin, mailboxInput({ authMode: "oauth" }), ENV);
+    expect(await changeMailboxAuthMode(admin, id, "dwd")).toBe("changed");
+    expect((await authOf(id)).auth_mode).toBe("dwd");
+    expect(await q("select 1 from events where type = 'mailbox.auth_mode_changed'")).toHaveLength(1);
+  });
+
+  it("refuses oauth -> dwd while Gmail is connected (or needs reconnect), with a clear message and no audit", async () => {
+    const { id } = await addMailbox(admin, mailboxInput({ authMode: "oauth" }), ENV);
+    await connect(id);
+    for (const state of ["connected", "needs_reconnect"]) {
+      await pool.query("update mailboxes set oauth_status = $2 where id = $1", [id, state]);
+      const err = await changeMailboxAuthMode(admin, id, "dwd").catch((e) => e);
+      expect(err).toBeInstanceOf(AdminValidationError);
+      expect(err.errors.authMode).toMatch(/Disconnect Gmail/);
+      expect((await authOf(id)).auth_mode).toBe("oauth");
+    }
+    // A stored token alone (status cleared by hand) still counts as connected.
+    await pool.query("update mailboxes set oauth_status = null where id = $1", [id]);
+    expect(await changeMailboxAuthMode(admin, id, "dwd").catch((e) => e)).toBeInstanceOf(AdminValidationError);
+    expect(await q("select 1 from events where type = 'mailbox.auth_mode_changed'")).toHaveLength(0);
+  });
+
+  it("is a no-op for the current mode and reports a missing mailbox or bad mode", async () => {
+    const { id } = await addMailbox(admin, mailboxInput({ authMode: "oauth" }), ENV);
+    expect(await changeMailboxAuthMode(admin, id, "oauth")).toBe("unchanged");
+    expect(await changeMailboxAuthMode(admin, "00000000-0000-4000-8000-000000000009", "dwd")).toBe("not_found");
+    expect(await changeMailboxAuthMode(admin, "not-a-uuid", "dwd")).toBe("not_found");
+    expect(await changeMailboxAuthMode(admin, id, "x" as never).catch((e) => e)).toBeInstanceOf(AdminValidationError);
+    expect(await q("select 1 from events where type = 'mailbox.auth_mode_changed'")).toHaveLength(0);
   });
 });
 

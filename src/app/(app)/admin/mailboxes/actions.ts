@@ -2,7 +2,14 @@
 
 import { revalidatePath } from "next/cache";
 import { ForbiddenError, requireAdmin } from "@/lib/auth/require";
-import { AdminValidationError, addMailbox, testMailbox, type AddMailboxInput } from "@/lib/admin/mailboxes";
+import {
+  AdminValidationError,
+  addMailbox,
+  changeMailboxAuthMode,
+  testMailbox,
+  type AddMailboxInput,
+} from "@/lib/admin/mailboxes";
+import type { MailboxAuthMode } from "@/lib/db/types";
 
 export type AddMailboxResult =
   | { ok: true; id: string }
@@ -20,7 +27,8 @@ export async function addMailboxAction(input: AddMailboxInput): Promise<AddMailb
       status: input?.status,
       warmupStartedOn: input?.warmupStartedOn ? String(input.warmupStartedOn) : null,
       maxDaily: Number(input?.maxDaily),
-      authMode: input?.authMode === undefined ? "dwd" : input.authMode,
+      // Undefined falls to the library default: oauth (Task 11).
+      authMode: input?.authMode,
     });
     revalidatePath("/admin/mailboxes");
     return { ok: true, id };
@@ -39,5 +47,23 @@ export async function testMailboxAction(id: string): Promise<{ ok: boolean; erro
   } catch (e) {
     if (e instanceof ForbiddenError) return { ok: false, error: FORBIDDEN.error };
     return { ok: false, error: "The connection test could not run. Try again in a moment." };
+  }
+}
+
+export async function changeAuthModeAction(
+  id: string,
+  mode: MailboxAuthMode,
+): Promise<{ ok: true; changed: boolean } | { ok: false; error: string }> {
+  try {
+    const admin = await requireAdmin();
+    const res = await changeMailboxAuthMode(admin, String(id ?? ""), mode);
+    if (res === "not_found") return { ok: false, error: "That mailbox no longer exists." };
+    revalidatePath("/admin/mailboxes");
+    return { ok: true, changed: res === "changed" };
+  } catch (e) {
+    if (e instanceof ForbiddenError) return { ok: false, error: FORBIDDEN.error };
+    if (e instanceof AdminValidationError) return { ok: false, error: e.message };
+    console.error("change auth mode failed", e instanceof Error ? e.name : "unknown");
+    return { ok: false, error: "We could not change the sign-in type. Try again in a moment." };
   }
 }

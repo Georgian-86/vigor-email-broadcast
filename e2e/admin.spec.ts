@@ -168,6 +168,37 @@ test.describe("behaviour", () => {
     await expect(page.getByText("APP_BASE_URL is not set").first()).toBeVisible();
   });
 
+  test("new mailboxes default to Connect Gmail; an admin can change the sign-in type (Task 11)", async ({ page }) => {
+    await page.goto("/admin/mailboxes");
+    const row = page.getByRole("row", { name: new RegExp(NEW_BOX) });
+    // Added by the previous test without touching the Auth field: Connect Gmail is the default.
+    await expect(row).toContainText("Not connected");
+
+    await row.getByRole("button", { name: `Change sign-in type for ${NEW_BOX}` }).click();
+    let dialog = page.getByRole("dialog", { name: "Change sign-in type?" });
+    await dialog.getByRole("button", { name: "Switch to Domain-wide delegation" }).click();
+    await expect(page.getByText("Sign-in type changed", { exact: true })).toBeVisible();
+    await expect(row).toContainText("Delegation");
+
+    await row.getByRole("button", { name: `Change sign-in type for ${NEW_BOX}` }).click();
+    dialog = page.getByRole("dialog", { name: "Change sign-in type?" });
+    await dialog.getByRole("button", { name: "Switch to Connect Gmail (owner)" }).click();
+    await expect(row).toContainText("Not connected");
+
+    // Connected: switching to delegation is refused with a clear reason, and nothing changes.
+    await pool.query("update mailboxes set oauth_status = 'connected', oauth_connected_at = now() where email = $1", [NEW_BOX]);
+    await page.reload();
+    await expect(row).toContainText("Gmail connected");
+    await row.getByRole("button", { name: `Change sign-in type for ${NEW_BOX}` }).click();
+    dialog = page.getByRole("dialog", { name: "Change sign-in type?" });
+    await dialog.getByRole("button", { name: "Switch to Domain-wide delegation" }).click();
+    await expect(page.getByText("Sign-in type not changed", { exact: true })).toBeVisible();
+    await expect(page.getByText("Disconnect Gmail on this mailbox first").first()).toBeVisible();
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(dialog).toBeHidden();
+    await expect(row).toContainText("Gmail connected");
+  });
+
   test("uploads a CSV of three domains and reports added and skipped", async ({ page }) => {
     await page.goto("/admin/suppressions");
     await page.getByRole("button", { name: "Upload CSV" }).click();

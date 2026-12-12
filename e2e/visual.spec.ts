@@ -67,6 +67,10 @@ for (const theme of THEMES) {
         const cta = page.getByRole("link", { name: "Import contacts" });
         await expect(cta).toHaveAttribute("href", "/contacts/import");
         await expect(cta).toBeInViewport({ ratio: 1 }); // first screen, mobile included
+        // Task 11: the dev user (an admin) owns no mailbox, so Overview says so and links to Admin -> Mailboxes.
+        const gmail = page.getByRole("region", { name: "My Gmail" });
+        await expect(gmail).toContainText("No mailbox yet");
+        await expect(gmail.getByRole("link", { name: "Add my mailbox" })).toHaveAttribute("href", "/admin/mailboxes");
         if (theme === "light") await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
         else await expect(page.locator("html")).not.toHaveAttribute("data-theme", /.*/);
         await settle(page);

@@ -8,7 +8,7 @@ import { Badge } from "@/components/ui/badge";
 import { requireAdminPage } from "@/lib/auth/require";
 import { listMailboxes, listOwners } from "@/lib/admin/queries";
 import { dailyCap } from "@/lib/engine/pacing";
-import { AddMailboxDialog, TestMailboxButton } from "./mailbox-actions";
+import { AddMailboxDialog, ChangeAuthModeButton, TestMailboxButton } from "./mailbox-actions";
 import { DisconnectGmailButton } from "../../disconnect-gmail-button";
 import { liveSendingEnabled } from "@/lib/gmail/client";
 
@@ -86,11 +86,12 @@ export default async function MailboxesPage() {
                       <Badge tone="neutral" icon={<CircleDashed {...ICON} />}>Not connected</Badge>
                     )}
                   </TableCell>
-                  <TableCell numeric>
+                  <TableCell numeric className="whitespace-nowrap">
                     {m.sent} <span className="text-faint">/ {dailyCap(m, now)}</span>
                   </TableCell>
                   <TableCell className="text-right whitespace-nowrap">
                     {m.auth_mode === "oauth" && m.oauth_status && <DisconnectGmailButton id={m.id} email={m.email} size="sm" />}
+                    <ChangeAuthModeButton id={m.id} email={m.email} mode={m.auth_mode} />
                     <TestMailboxButton id={m.id} />
                   </TableCell>
                 </TableRow>

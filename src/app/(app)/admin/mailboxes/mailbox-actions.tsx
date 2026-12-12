@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { useRouter } from "next/navigation";
-import { Plus, Send } from "lucide-react";
+import { ArrowLeftRight, Plus, Send } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Callout } from "@/components/ui/callout";
 import {
@@ -21,7 +21,7 @@ import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { useToast } from "@/components/ui/toast";
 import type { MailboxAuthMode, MailboxStatus } from "@/lib/db/types";
-import { addMailboxAction, testMailboxAction } from "./actions";
+import { addMailboxAction, changeAuthModeAction, testMailboxAction } from "./actions";
 
 /** Runs the connection test and reports the readable result inline (the row stays put). */
 export function TestMailboxButton({ id }: { id: string }) {
@@ -53,6 +53,71 @@ export function TestMailboxButton({ id }: { id: string }) {
   );
 }
 
+/**
+ * Switches the row between Connect Gmail and domain-wide delegation after a confirm. The server
+ * refuses OAuth -> DWD while Gmail is connected and the readable reason is shown in a toast.
+ */
+export function ChangeAuthModeButton({ id, email, mode }: { id: string; email: string; mode: MailboxAuthMode }) {
+  const router = useRouter();
+  const toast = useToast();
+  const [open, setOpen] = React.useState(false);
+  const [busy, setBusy] = React.useState(false);
+  const to: MailboxAuthMode = mode === "oauth" ? "dwd" : "oauth";
+  const toLabel = to === "oauth" ? "Connect Gmail (owner)" : "Domain-wide delegation";
+  async function run() {
+    setBusy(true);
+    try {
+      const res = await changeAuthModeAction(id, to);
+      if (res.ok) {
+        toast({
+          title: "Sign-in type changed",
+          description:
+            to === "oauth"
+              ? "The owner now sees Connect Gmail on Overview. Sending waits until they connect."
+              : "This mailbox now sends through domain-wide delegation. Run a connection test.",
+          tone: "success",
+        });
+        setOpen(false);
+        router.refresh();
+      } else {
+        toast({ title: "Sign-in type not changed", description: res.error, tone: "danger" });
+      }
+    } catch {
+      toast({ title: "Sign-in type not changed", description: "Try again in a moment.", tone: "danger" });
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger asChild>
+        <Button size="sm" variant="ghost" icon={<ArrowLeftRight {...ICON} />} aria-label={`Change sign-in type for ${email}`}>
+          Sign-in type
+        </Button>
+      </DialogTrigger>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Change sign-in type?</DialogTitle>
+          <DialogDescription>
+            Switch <span className="font-mono">{email}</span> to {toLabel}.{" "}
+            {to === "oauth"
+              ? "The owner must then choose Connect Gmail on Overview before anything sends."
+              : "Gmail must be disconnected first. Delegation must be granted for this workspace."}
+          </DialogDescription>
+        </DialogHeader>
+        <DialogFooter>
+          <DialogClose asChild>
+            <Button type="button">Cancel</Button>
+          </DialogClose>
+          <Button type="button" variant="primary" loading={busy} onClick={run}>
+            Switch to {toLabel}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 const STATUS_OPTIONS = [
   { value: "warming", label: "Warming up" },
   { value: "active", label: "Active" },
@@ -60,8 +125,8 @@ const STATUS_OPTIONS = [
 ];
 
 const AUTH_OPTIONS = [
-  { value: "dwd", label: "Domain-wide delegation" },
   { value: "oauth", label: "Connect Gmail (owner)" },
+  { value: "dwd", label: "Domain-wide delegation" },
 ];
 
 export function AddMailboxDialog({
@@ -78,7 +143,7 @@ export function AddMailboxDialog({
   const [ownerId, setOwnerId] = React.useState("");
   const [status, setStatus] = React.useState<MailboxStatus>("warming");
   const [warmup, setWarmup] = React.useState("");
-  const [authMode, setAuthMode] = React.useState<MailboxAuthMode>("dwd");
+  const [authMode, setAuthMode] = React.useState<MailboxAuthMode>("oauth");
   const [maxDaily, setMaxDaily] = React.useState("100");
   const [errors, setErrors] = React.useState<Record<string, string>>({});
   const [error, setError] = React.useState<string | null>(null);

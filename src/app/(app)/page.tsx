@@ -9,13 +9,16 @@ import { Stat, StatGroup } from "@/components/ui/stat";
 import { requireUser } from "@/lib/auth/require";
 import { myOauthMailboxes } from "@/lib/gmail/my-gmail";
 import { gmailNotice } from "@/lib/gmail/result-copy";
+import { repQuota } from "@/lib/quota";
 import { MyGmailCard } from "./my-gmail-card";
+import { NoMailboxCard } from "./no-mailbox-card";
 
 export const metadata = { title: "Overview" };
 
 export default async function OverviewPage({ searchParams }: { searchParams: Promise<{ gmail?: string | string[] }> }) {
   const user = await requireUser();
-  const mailboxes = await myOauthMailboxes(user.id);
+  // repQuota is null when the user owns no mailbox of any kind (DWD or OAuth).
+  const [mailboxes, quota] = await Promise.all([myOauthMailboxes(user.id), repQuota(user.id)]);
   const { gmail } = await searchParams;
   // Fixed vocabulary only; unknown values render nothing. The mailbox shown is the user's own.
   const notice = gmailNotice(gmail, mailboxes[0]?.email);
@@ -27,7 +30,11 @@ export default async function OverviewPage({ searchParams }: { searchParams: Pro
           {notice.body}
         </Callout>
       )}
-      <MyGmailCard mailboxes={mailboxes} />
+      {quota === null ? (
+        <NoMailboxCard email={user.email} isAdmin={user.role === "admin"} />
+      ) : (
+        <MyGmailCard mailboxes={mailboxes} />
+      )}
       <StatGroup>
         <Stat label="Sent today" value="—" sub="No sends yet" />
         <Stat label="Replies" value="—" sub="No sends yet" />
