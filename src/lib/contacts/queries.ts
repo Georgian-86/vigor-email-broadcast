@@ -9,9 +9,9 @@ export interface ContactListRow {
   last_name: string | null;
   company: string | null;
   created_at: Date;
-  /** Latest real send to this address from any rep's campaign (set by the engine; dry runs never set it). */
+  /** sent_at of the latest message with status 'sent' to this contact, from any rep's campaign. */
   last_contacted_at: Date | null;
-  /** Full name of the rep who owned that campaign, or their email when unnamed. */
+  /** Full name of the rep whose campaign sent it, or their email when unnamed. */
   last_contacted_by_name: string | null;
 }
 
@@ -33,34 +33,40 @@ export async function listContacts(
     const total = (
       await c.query<{ n: number }>(`select count(*)::int as n from contacts c where ${where}`, [like])
     ).rows[0].n;
-    const { rows } = await c.query<Omit<ContactListRow, "last_contacted_by_name"> & { last_contacted_by: string | null }>(
-      `select c.id, c.email, c.first_name, c.last_name, c.company, c.created_at,
-              c.last_contacted_at, c.last_contacted_by
+    const { rows } = await c.query<Omit<ContactListRow, "last_contacted_at" | "last_contacted_by_name">>(
+      `select c.id, c.email, c.first_name, c.last_name, c.company, c.created_at
          from contacts c where ${where}
         order by c.created_at desc, c.email limit $2 offset $3`,
       [like, CONTACTS_PAGE_SIZE, offset],
     );
     return { total, rows };
   });
+  if (!found.rows.length) return { total: found.total, rows: [] };
 
-  // Profiles are readable only by their owner under RLS, so rep names come from the service role,
-  // limited to the reps named on this page (same approach as the import preview).
-  const repIds = [...new Set(found.rows.map((r) => r.last_contacted_by).filter((id): id is string => !!id))];
-  const names = repIds.length
-    ? await withService(async (c) => {
-        const { rows } = await c.query<{ id: string; name: string }>(
-          "select id, coalesce(nullif(btrim(full_name), ''), email) as name from profiles where id = any($1::uuid[])",
-          [repIds],
-        );
-        return new Map(rows.map((r) => [r.id, r.name]));
-      })
-    : new Map<string, string>();
+  // Review I3: the latest message actually sent (status 'sent', never drafts) to each contact on this
+  // page, across the team. Other reps' campaigns, messages and profiles are hidden under RLS, so this
+  // read uses the service role, limited to this page's contact ids, and returns a date and a name only.
+  const last = await withService(async (c) => {
+    const { rows } = await c.query<{ contact_id: string; sent_at: Date; by_name: string }>(
+      `select distinct on (cc.contact_id) cc.contact_id, m.sent_at,
+              coalesce(nullif(btrim(p.full_name), ''), p.email) as by_name
+         from messages m
+         join campaign_contacts cc on cc.id = m.campaign_contact_id
+         join campaigns ca on ca.id = cc.campaign_id
+         join profiles p on p.id = ca.owner_id
+        where m.status = 'sent' and m.sent_at is not null and cc.contact_id = any($1::uuid[])
+        order by cc.contact_id, m.sent_at desc`,
+      [found.rows.map((r) => r.id)],
+    );
+    return new Map(rows.map((r) => [r.contact_id, r]));
+  });
 
   return {
     total: found.total,
-    rows: found.rows.map(({ last_contacted_by, ...r }) => ({
+    rows: found.rows.map((r) => ({
       ...r,
-      last_contacted_by_name: last_contacted_by ? (names.get(last_contacted_by) ?? null) : null,
+      last_contacted_at: last.get(r.id)?.sent_at ?? null,
+      last_contacted_by_name: last.get(r.id)?.by_name ?? null,
     })),
   };
 }

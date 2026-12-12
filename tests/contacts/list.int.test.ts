@@ -1,7 +1,7 @@
 import type { Pool } from "pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { CONTACTS_PAGE_SIZE, listContacts } from "@/lib/contacts/queries";
-import { closeDb, createUser, resetDb } from "../helpers/db";
+import { closeDb, createMailbox, createUser, resetDb } from "../helpers/db";
 
 // Task 11 B: /contacts list. Contacts are one team-wide pool (0001 email unique, 0007 RLS: any
 // signed-in profile reads them); reads run under withUser so RLS applies.
@@ -18,7 +18,7 @@ afterAll(async () => {
   await closeDb();
 });
 beforeEach(async () => {
-  await pool.query("truncate events, suppressions, mailboxes, contacts restart identity cascade");
+  await pool.query("truncate events, suppressions, messages, campaign_contacts, campaigns, mailboxes, contacts restart identity cascade");
   await pool.query("delete from profiles");
   await pool.query("delete from auth.users");
   rita = await createUser("rita@vigor.test");
@@ -83,19 +83,51 @@ describe("listContacts", () => {
     expect(p2.rows.at(-1)?.email).toBe("p55@acme.com");
   });
 
-  it("shows when the address was last contacted across the team, and by whom", async () => {
+  /** One campaign of `owner` on a mailbox, one message to `contactId` with the given status. */
+  const message = async (owner: string, contactId: string, status: string, sentAt: string | null) => {
+    const mb =
+      (await pool.query<{ id: string }>("select id from mailboxes where owner_id = $1", [owner])).rows[0]?.id ??
+      (await createMailbox(owner));
+    const camp = (
+      await pool.query<{ id: string }>(
+        "insert into campaigns (owner_id, mailbox_id, name, mode, status) values ($1, $2, $3, 'send', 'running') returning id",
+        [owner, mb, `c-${Math.random()}`],
+      )
+    ).rows[0].id;
+    const cc = (
+      await pool.query<{ id: string }>(
+        "insert into campaign_contacts (campaign_id, contact_id) values ($1, $2) returning id",
+        [camp, contactId],
+      )
+    ).rows[0].id;
+    await pool.query(
+      "insert into messages (campaign_contact_id, step_no, mailbox_id, due_at, status, sent_at) values ($1, 0, $2, now(), $3, $4)",
+      [cc, mb, status, sentAt],
+    );
+  };
+
+  it("review I3: last contacted is the latest 'sent' message to the address across the team, with its sender", async () => {
     const id = await addContact("lead@acme.com");
-    // Set by the engine on a real (non-dry-run) send from any rep's campaign.
-    await pool.query("update contacts set status = 'contacted', last_contacted_at = '2026-12-11T15:00:00Z', last_contacted_by = $2 where id = $1", [
-      id,
-      rita,
-    ]);
-    // Sam cannot read Rita's profile under RLS, yet sees who contacted the address.
+    await message(sam, id, "sent", "2026-12-01T09:00:00Z");
+    await message(rita, id, "sent", "2026-12-11T15:00:00Z");
+    // Sam cannot read Rita's campaigns, messages or profile under RLS, yet sees the team-wide answer.
     const [row] = (await listContacts(sam, 1, "lead")).rows;
     expect(row.last_contacted_at?.toISOString()).toBe("2026-12-11T15:00:00.000Z");
     expect(row.last_contacted_by_name).toBe("Rita Rep");
     // Falls back to the email when the rep has no name.
-    await pool.query("update contacts set last_contacted_by = $2 where id = $1", [id, sam]);
+    await message(sam, id, "sent", "2026-12-12T08:00:00Z");
     expect((await listContacts(rita, 1, "lead")).rows[0].last_contacted_by_name).toBe("sam@vigor.test");
+  });
+
+  it("review I3: drafts, queued, failed, unknown and cancelled messages do not count; contacts.last_contacted_* is ignored", async () => {
+    const id = await addContact("draft@acme.com");
+    for (const status of ["drafted", "queued", "failed", "unknown", "cancelled"]) {
+      await message(rita, id, status, status === "drafted" ? "2026-12-11T15:00:00Z" : null);
+    }
+    // The engine sets these on drafts too; the list must not use them.
+    await pool.query("update contacts set last_contacted_at = now(), last_contacted_by = $2 where id = $1", [id, rita]);
+    const [row] = (await listContacts(sam, 1, "draft")).rows;
+    expect(row.last_contacted_at).toBeNull();
+    expect(row.last_contacted_by_name).toBeNull();
   });
 });

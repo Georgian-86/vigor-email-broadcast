@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { Upload, Users } from "lucide-react";
 import { formatInTimeZone } from "date-fns-tz";
 import { PageHeader } from "@/components/shell/page-header";
@@ -26,6 +27,8 @@ export default async function ContactsPage({
   const { rows, total } = await listContacts(user.id, page, q);
   const pages = Math.max(1, Math.ceil(total / CONTACTS_PAGE_SIZE));
   const href = (p: number) => `/contacts?${new URLSearchParams({ ...(q ? { q } : {}), page: String(p) })}`;
+  // Review M5: a page past the end goes to the last page instead of reading as "No contacts yet".
+  if (page > pages) redirect(href(pages));
   const importButton = (
     <Button asChild variant="primary">
       <Link href="/contacts/import">

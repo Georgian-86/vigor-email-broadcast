@@ -11,7 +11,14 @@ const pool = new Pool({
   connectionString: process.env.DATABASE_URL ?? "postgresql://postgres:postgres@localhost:5432/vigor_dev",
 });
 
+const MATE_BOX = "outreach.jonas@vigorlaunchpad.example";
+
 async function cleanup() {
+  await pool.query(
+    "delete from campaigns where mailbox_id in (select id from mailboxes where email = $1)",
+    [MATE_BOX],
+  );
+  await pool.query("delete from mailboxes where email = $1", [MATE_BOX]);
   await pool.query("delete from contacts where email = any($1)", [[A, B]]);
   await pool.query("delete from auth.users where lower(email) = $1", [TEAMMATE]);
 }
@@ -26,10 +33,36 @@ test.beforeAll(async () => {
     `insert into contacts (email, first_name, last_name, company) values ($1, 'Amara', 'Okafor', 'Brightwell Media')`,
     [A],
   );
+  const kenji = (
+    await pool.query<{ id: string }>(
+      `insert into contacts (email, first_name, last_name, company, status)
+       values ($1, 'Kenji', 'Watanabe', 'Copperline', 'contacted') returning id`,
+      [B],
+    )
+  ).rows[0];
+  // "Last contacted" comes from the latest message with status 'sent' (review I3).
+  const box = (
+    await pool.query<{ id: string }>(
+      "insert into mailboxes (email, owner_id, status, auth_mode) values ($1, $2, 'active', 'dwd') returning id",
+      [MATE_BOX, mate.id],
+    )
+  ).rows[0];
+  const camp = (
+    await pool.query<{ id: string }>(
+      "insert into campaigns (owner_id, mailbox_id, name, mode, status) values ($1, $2, 'e2e contacts', 'send', 'completed') returning id",
+      [mate.id, box.id],
+    )
+  ).rows[0];
+  const cc = (
+    await pool.query<{ id: string }>(
+      "insert into campaign_contacts (campaign_id, contact_id) values ($1, $2) returning id",
+      [camp.id, kenji.id],
+    )
+  ).rows[0];
   await pool.query(
-    `insert into contacts (email, first_name, last_name, company, status, last_contacted_at, last_contacted_by)
-     values ($1, 'Kenji', 'Watanabe', 'Copperline', 'contacted', '2026-12-10T14:00:00Z', $2)`,
-    [B, mate.id],
+    `insert into messages (campaign_contact_id, step_no, mailbox_id, due_at, status, sent_at)
+     values ($1, 0, $2, '2026-12-10T14:00:00Z', 'sent', '2026-12-10T14:00:00Z')`,
+    [cc.id, box.id],
   );
 });
 test.afterAll(async () => {
@@ -55,6 +88,11 @@ test("sidebar -> Contacts renders the list (no 404), with search and the import 
   await expect(amara).toContainText("Never");
   const kenji = page.getByRole("row", { name: new RegExp(B.replace(/\./g, "\\.")) });
   await expect(kenji).toContainText("2026-12-10 by Jonas Berg");
+
+  // Review M5: a page past the end lands on the last page, not an empty "No contacts yet".
+  await page.goto("/contacts?q=e2e.contacts&page=99");
+  await expect(page).toHaveURL(/page=1/);
+  await expect(page.getByRole("row", { name: new RegExp(A.replace(/\./g, "\\.")) })).toBeVisible();
 
   await page.getByLabel("Search contacts").fill("no-such-contact-xyz");
   await page.getByRole("button", { name: "Search" }).click();
