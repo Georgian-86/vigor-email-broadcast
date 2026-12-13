@@ -58,9 +58,12 @@ export function myMailboxes(userId: string): Promise<MailboxOption[]> {
   });
 }
 
+export type AttachmentSummary = { filename: string; size_bytes: number };
+
 export type CampaignView = Campaign & {
   mailbox: MailboxOption & { min_gap_s: number; max_gap_s: number };
-  template: { id: string; name: string } | null;
+  /** Step 0's template, with its attachments (Task 14: name and size, in send order). */
+  template: { id: string; name: string; attachments: AttachmentSummary[] } | null;
   contacts: number;
   counts: Partial<Record<MessageStatus, number>>;
 };
@@ -82,8 +85,13 @@ export function getCampaign(userId: string, id: string): Promise<CampaignView | 
          from mailboxes where id = $1`,
       [camp.mailbox_id],
     );
-    const tpl = await c.query<{ id: string; name: string }>(
-      `select t.id, t.name from campaign_steps s join templates t on t.id = s.template_id
+    const tpl = await c.query<{ id: string; name: string; attachments: AttachmentSummary[] }>(
+      `select t.id, t.name,
+              (select coalesce(json_agg(json_build_object('filename', ta.filename, 'size_bytes', b.size_bytes)
+                                order by ta.position, ta.created_at), '[]'::json)
+                 from template_attachments ta join attachment_blobs b on b.sha256 = ta.blob_sha256
+                where ta.template_id = t.id) as attachments
+         from campaign_steps s join templates t on t.id = s.template_id
         where s.campaign_id = $1 and s.step_no = 0`,
       [id],
     );
@@ -140,12 +148,24 @@ export function recentMessages(userId: string, campaignId: string, limit = 25): 
   });
 }
 
-export type TemplateOption = { id: string; name: string; subject: string; body_text: string; body_html: string | null };
+export type TemplateOption = {
+  id: string;
+  name: string;
+  subject: string;
+  body_text: string;
+  body_html: string | null;
+  attachments: AttachmentSummary[];
+};
 
 export function myTemplateOptions(userId: string): Promise<TemplateOption[]> {
   return withUser(userId, async (c) => {
     const { rows } = await c.query<TemplateOption>(
-      "select id, name, subject, body_text, body_html from templates where owner_id = $1 order by created_at desc",
+      `select t.id, t.name, t.subject, t.body_text, t.body_html,
+              (select coalesce(json_agg(json_build_object('filename', ta.filename, 'size_bytes', b.size_bytes)
+                                order by ta.position, ta.created_at), '[]'::json)
+                 from template_attachments ta join attachment_blobs b on b.sha256 = ta.blob_sha256
+                where ta.template_id = t.id) as attachments
+         from templates t where t.owner_id = $1 order by t.created_at desc`,
       [userId],
     );
     return rows;

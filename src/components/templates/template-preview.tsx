@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { TriangleAlert } from "lucide-react";
+import { Paperclip, TriangleAlert } from "lucide-react";
 import { Callout } from "@/components/ui/callout";
 import { EmailPreview } from "@/components/ui/email-preview";
 import { ICON } from "@/components/ui/icon";
@@ -9,6 +9,8 @@ import { Select } from "@/components/ui/select";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { renderTemplate } from "@/lib/template/render";
 import { templateVars, type TemplateVarSource } from "@/lib/template/vars";
+import { formatSize } from "@/lib/attachments/limits";
+import { cn } from "@/lib/utils";
 
 export type PreviewContact = TemplateVarSource & { id: string };
 
@@ -23,6 +25,8 @@ export interface TemplatePreviewProps {
   signature?: { text: string; html: string } | null;
   /** Shown when there are no contacts to preview with. */
   emptyHint?: string;
+  /** Task 14: files every email from this template carries (name and size). */
+  attachments?: { filename: string; size_bytes: number }[];
 }
 
 function contactLabel(c: PreviewContact) {
@@ -34,7 +38,17 @@ function contactLabel(c: PreviewContact) {
  * Live preview over real contacts, rendered exactly as the tick renders: same vars, same seed
  * scheme, HTML values escaped. Lists the placeholders this contact has no value for.
  */
-export function TemplatePreview({ subject, text, html, contacts, sender, postalAddress, signature, emptyHint }: TemplatePreviewProps) {
+export function TemplatePreview({
+  subject,
+  text,
+  html,
+  contacts,
+  sender,
+  postalAddress,
+  signature,
+  emptyHint,
+  attachments = [],
+}: TemplatePreviewProps) {
   const [contactId, setContactId] = React.useState(contacts[0]?.id ?? "");
   const [view, setView] = React.useState<"text" | "html">("text");
   const contact = contacts.find((c) => c.id === contactId) ?? contacts[0];
@@ -108,6 +122,25 @@ export function TemplatePreview({ subject, text, html, contacts, sender, postalA
         postalAddress={postalAddress}
         signature={signature}
       />
+      {attachments.length > 0 && <AttachmentList files={attachments} />}
     </section>
+  );
+}
+
+/** Task 14: the files attached to every email, as the recipient sees them (name and size). */
+export function AttachmentList({ files, className }: { files: { filename: string; size_bytes: number }[]; className?: string }) {
+  return (
+    <ul aria-label="Attachments" className={cn("flex flex-wrap gap-2", className)}>
+      {files.map((f) => (
+        <li
+          key={f.filename}
+          className="flex min-w-0 items-center gap-2 rounded-md bg-surface-2 px-3 py-1.5 text-sm text-text"
+        >
+          <Paperclip {...ICON} className="shrink-0 text-muted" aria-hidden />
+          <span className="min-w-0 truncate">{f.filename}</span>
+          <span className="tabular shrink-0 text-xs text-muted">{formatSize(f.size_bytes)}</span>
+        </li>
+      ))}
+    </ul>
   );
 }

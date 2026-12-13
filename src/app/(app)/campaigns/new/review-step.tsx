@@ -1,6 +1,8 @@
 import Link from "next/link";
+import { AttachmentList } from "@/components/templates/template-preview";
 import { Callout } from "@/components/ui/callout";
 import { Stat, StatGroup } from "@/components/ui/stat";
+import { ATTACHMENT_WARNING } from "@/lib/attachments/limits";
 import { estimateSchedule } from "@/lib/campaign/eta";
 import { MODE_LABEL, dayList, formatLocalDay, formatWhen, tzLabel } from "@/lib/campaign/format";
 import type { CampaignView, ReviewCheck } from "@/lib/campaign/queries";
@@ -103,6 +105,11 @@ export function ReviewStep({
         <Row label="Template" href={stepHref(id, "template")}>
           {camp.template?.name ?? <span className="text-danger">None chosen</span>}
         </Row>
+        {camp.template && camp.template.attachments.length > 0 && (
+          <Row label="Attachments" href={`/templates/${camp.template.id}`}>
+            <AttachmentList files={camp.template.attachments} />
+          </Row>
+        )}
         <Row label="Mode" href={stepHref(id, "mode")}>
           {MODE_LABEL[camp.mode]}
         </Row>
@@ -140,6 +147,11 @@ export function ReviewStep({
           <Callout tone="info" title="Sending is off in this environment">
             Messages will be recorded as {camp.mode === "draft" ? "drafted" : "sent"} on schedule, but nothing is
             delivered to Gmail. Only production delivers.
+          </Callout>
+        )}
+        {camp.template && camp.template.attachments.length > 0 && (
+          <Callout tone="warning" title="This campaign sends attachments">
+            {ATTACHMENT_WARNING}
           </Callout>
         )}
         {camp.mode === "draft" && (

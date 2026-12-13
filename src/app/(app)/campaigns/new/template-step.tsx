@@ -128,6 +128,7 @@ export function TemplateStep({
             postalAddress={postalAddress}
             signature={sender.signature}
             emptyHint="Add contacts in the first step to preview with their details."
+            attachments={tpl.attachments}
           />
         )}
       </div>

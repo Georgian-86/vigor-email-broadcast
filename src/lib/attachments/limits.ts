@@ -23,6 +23,10 @@ export const ATTACHMENT_TYPES: Record<AttachmentMime, readonly string[]> = {
 
 export const ATTACHMENT_ACCEPT = ".pdf,.png,.jpg,.jpeg,.docx";
 
+/** Shown wherever a template with attachments is edited or scheduled. */
+export const ATTACHMENT_WARNING =
+  "Attachments on a first email lower inbox placement and are often blocked by recipient servers above 10 MB. Prefer a link when you can.";
+
 export const isAttachmentMime = (m: string): m is AttachmentMime => Object.hasOwn(ATTACHMENT_TYPES, m);
 
 /** MIME type for an allowed extension, else null. The bytes are checked again (sniff.ts). */
@@ -37,10 +41,16 @@ export function mimeForFilename(name: string): AttachmentMime | null {
 
 const MB = 1024 * 1024;
 
-/** "12.4 MB", "17 MB". */
+/** "12.4 MB", "17 MB"; a small non-empty total reads "< 0.1 MB", never "0 MB". */
 export function formatMB(bytes: number): string {
   const v = Math.round((bytes / MB) * 10) / 10;
+  if (bytes > 0 && v === 0) return "< 0.1 MB";
   return `${Number.isInteger(v) ? v.toFixed(0) : v.toFixed(1)} MB`;
+}
+
+/** A file's size: KB under 1 MB ("48 KB"), else MB ("12.4 MB"). */
+export function formatSize(bytes: number): string {
+  return bytes < MB ? `${Math.max(1, Math.ceil(bytes / 1024))} KB` : formatMB(bytes);
 }
 
 export type LimitCode = "too_many" | "too_large" | "total_too_large" | "empty";

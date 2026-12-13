@@ -94,6 +94,13 @@ export async function duplicateTemplate(userId: string, id: string): Promise<{ i
       [userId, name, t.subject, t.body_text, t.body_html],
     );
     const copy = res.rows[0].id;
+    // Task 14: attachments belong to the template, so the copy carries them (same stored files).
+    await c.query(
+      `insert into template_attachments (template_id, blob_sha256, filename, position)
+       select $1, blob_sha256, filename, position from template_attachments where template_id = $2
+        order by position, created_at`,
+      [copy, id],
+    );
     await auditWith(c, "template.saved", "template", copy, { created: true, duplicated_from: id }, userId);
     return { id: copy };
   });

@@ -50,7 +50,7 @@ afterAll(async () => {
 beforeEach(async () => {
   await pool.query(
     `delete from events; delete from suppressions; delete from messages; delete from campaign_contacts;
-     delete from campaign_steps; delete from templates; delete from campaigns; delete from contacts;
+     delete from campaign_steps; delete from templates; delete from attachment_blobs; delete from campaigns; delete from contacts;
      delete from mailboxes; delete from profiles; delete from auth.users`,
   );
   rep = await createUser("rita@vigor.test");
@@ -309,6 +309,20 @@ describe("templates in use are locked (R28)", () => {
     await expect(saveTemplate(rep, { ...TPL, id: copy, subject: "Changed" })).resolves.toEqual({ id: copy });
     const ev = await q<{ payload: unknown }>("select payload from events where entity_id = $1 and type = 'template.saved'", [copy]);
     expect(ev[0].payload).toEqual({ created: true, duplicated_from: id });
+  });
+
+  it("Task 14: duplicate carries the attachments (same stored files, no new blobs) and the copy is unlocked", async () => {
+    const { id } = await saveTemplate(rep, TPL);
+    const sha = "d".repeat(64);
+    await q("insert into attachment_blobs (sha256, size_bytes, mime) values ($1, 10, 'application/pdf')", [sha]);
+    await q("insert into template_attachments (template_id, blob_sha256, filename, position) values ($1, $2, 'deck.pdf', 1)", [id, sha]);
+    await inCampaign(id, "running");
+    const { id: copy } = await duplicateTemplate(rep, id);
+    expect(await q("select blob_sha256, filename, position from template_attachments where template_id = $1", [copy])).toEqual([
+      { blob_sha256: sha, filename: "deck.pdf", position: 1 },
+    ]);
+    expect(await q("select 1 from attachment_blobs")).toHaveLength(1);
+    await expect(q("delete from template_attachments where template_id = $1", [copy])).resolves.toBeDefined();
   });
 
   it("a rep cannot duplicate another rep's template", async () => {

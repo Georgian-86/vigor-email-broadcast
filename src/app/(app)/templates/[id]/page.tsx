@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation";
 import { PageHeader } from "@/components/shell/page-header";
 import { requireUser } from "@/lib/auth/require";
+import { listTemplateAttachments } from "@/lib/attachments/upload";
 import { getTemplate, previewContacts, senderFor } from "@/lib/template/queries";
 import { TemplateForm } from "./template-form";
 
@@ -10,10 +11,11 @@ export default async function TemplatePage({ params }: { params: Promise<{ id: s
   const user = await requireUser();
   const { id } = await params;
   const isNew = id === "new";
-  const [template, contacts, sender] = await Promise.all([
+  const [template, contacts, sender, attachments] = await Promise.all([
     isNew ? null : getTemplate(user.id, id),
     previewContacts(user.id, 3),
     senderFor(user.id),
+    isNew ? [] : listTemplateAttachments(user.id, id),
   ]);
   if (!isNew && !template) notFound();
 
@@ -37,6 +39,7 @@ export default async function TemplatePage({ params }: { params: Promise<{ id: s
         contacts={contacts}
         sender={sender}
         postalAddress={process.env.COMPANY_POSTAL_ADDRESS?.trim() || null}
+        attachments={attachments}
       />
     </>
   );

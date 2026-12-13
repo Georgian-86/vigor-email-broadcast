@@ -4,6 +4,7 @@ import {
   DOCX_MIME,
   checkAttachmentLimits,
   formatMB,
+  formatSize,
   mimeForFilename,
 } from "@/lib/attachments/limits";
 
@@ -56,5 +57,10 @@ describe("attachment limits (owner-approved: 3 files, 15 MB each, 17 MB total)",
     expect(formatMB(12.4 * MB)).toBe("12.4 MB");
     expect(formatMB(17 * MB)).toBe("17 MB");
     expect(formatMB(512 * 1024)).toBe("0.5 MB");
+    expect(formatMB(0)).toBe("0 MB");
+    expect(formatMB(2000)).toBe("< 0.1 MB");
+    expect(formatSize(2000)).toBe("2 KB");
+    expect(formatSize(1)).toBe("1 KB");
+    expect(formatSize(3.25 * MB)).toBe("3.3 MB");
   });
 });

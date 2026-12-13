@@ -33,6 +33,8 @@ export default defineConfig({
       UNSUBSCRIBE_SECRET: "e2e-unsubscribe-secret-0123456789abcdef",
       // Shown in the template preview's compliance footer.
       COMPANY_POSTAL_ADDRESS: "Vigor Launchpad, 210 Harbor Street, Suite 4, Portland, ME 04101",
+      // Task 14: attachments go to a local folder instead of Supabase Storage (dev/e2e only).
+      ATTACHMENT_STORE_DIR: process.env.ATTACHMENT_STORE_DIR ?? "/tmp/vigor-e2e-attachments",
       DATABASE_URL: process.env.DATABASE_URL ?? "postgresql://postgres:postgres@localhost:5432/vigor_dev",
     },
   },

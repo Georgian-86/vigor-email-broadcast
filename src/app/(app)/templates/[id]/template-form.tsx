@@ -4,6 +4,7 @@ import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Copy, Plus, Send, X } from "lucide-react";
+import { AttachmentsSection } from "@/components/templates/attachments-section";
 import { LintPanel } from "@/components/templates/lint-panel";
 import { TemplatePreview, type PreviewContact } from "@/components/templates/template-preview";
 import { Button } from "@/components/ui/button";
@@ -13,6 +14,7 @@ import { Field } from "@/components/ui/field";
 import { ICON } from "@/components/ui/icon";
 import { Input } from "@/components/ui/input";
 import { TemplateEditor } from "@/components/ui/template-editor";
+import type { TemplateAttachment } from "@/lib/attachments/upload";
 import { useToast } from "@/components/ui/toast";
 import { htmlPolicyViolations } from "@/lib/template/html-policy";
 import { lintTemplate } from "@/lib/template/lint";
@@ -40,6 +42,7 @@ export function TemplateForm({
   contacts,
   sender,
   postalAddress,
+  attachments = [],
 }: {
   template: Draft | null;
   /** R28: live campaigns using this template. Above zero, the template is read-only. */
@@ -47,6 +50,8 @@ export function TemplateForm({
   contacts: PreviewContact[];
   sender: { name: string; email: string; signature: { text: string; html: string } | null };
   postalAddress: string | null;
+  /** Task 14: the saved template's files (attachments belong to the template). */
+  attachments?: TemplateAttachment[];
 }) {
   const router = useRouter();
   const toast = useToast();
@@ -233,6 +238,8 @@ export function TemplateForm({
           </div>
         )}
 
+        <AttachmentsSection templateId={template?.id ?? null} initial={attachments} locked={locked} />
+
         <div className="flex flex-wrap items-center gap-2">
           {locked ? (
             <Button variant="primary" icon={<Copy {...ICON} />} loading={duplicating} onClick={duplicate}>
@@ -267,6 +274,7 @@ export function TemplateForm({
           sender={sender}
           postalAddress={postalAddress}
           signature={sender.signature}
+          attachments={attachments}
         />
       </div>
     </div>
