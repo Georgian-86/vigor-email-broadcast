@@ -3,7 +3,7 @@ import { auditWith } from "@/lib/audit";
 import { leaveUserRole, withUser } from "@/lib/db/server";
 import type { CampaignStatus } from "@/lib/db/types";
 import { nextWindowStart } from "@/lib/engine/pacing";
-import { classifyCandidates, type Candidate, type Refusal, type RefusalReason } from "./candidates";
+import { ackCovers, classifyCandidates, type Candidate, type Refusal, type RefusalReason } from "./candidates";
 import { CampaignError, assertRenders, loadSendSetup, lockCampaign } from "./schedule";
 
 /** One call adds at most this many contacts (the wizard's list limit). */
@@ -68,7 +68,9 @@ export async function addContactsToCampaign(
 
     // Team-wide reads: other reps' campaigns and profiles are invisible under RLS.
     await leaveUserRole(c);
-    const { accepted: ok, refused } = await classifyCandidates(c, ids, { acked: () => opts.ackUnknown === true });
+    const { accepted: ok, refused } = await classifyCandidates(c, ids, {
+      acked: (_id, unknownAt) => opts.ackUnknown === true && ackCovers(now, unknownAt),
+    });
     const rounds = new Map(
       (
         await c.query<{ contact_id: string; max_round: number }>(
@@ -82,10 +84,11 @@ export async function addContactsToCampaign(
     for (const r of ok) {
       const max = rounds.get(r.id);
       if (isDraft && max !== undefined) {
-        // A draft has no messages yet: the contact is already in it. Keep a fresh acknowledgement.
+        // A draft has no messages yet: the contact is already in it. Record the fresh acknowledgement
+        // (review F1: it replaces an older one, which may predate the current unknown message).
         if (r.latest_unknown) {
           await c.query(
-            "update campaign_contacts set unknown_ack_at = coalesce(unknown_ack_at, $3) where campaign_id = $1 and contact_id = $2",
+            "update campaign_contacts set unknown_ack_at = $3 where campaign_id = $1 and contact_id = $2",
             [camp.id, r.id, now],
           );
         }

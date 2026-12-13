@@ -7,7 +7,7 @@ import { htmlPolicyViolations } from "@/lib/template/html-policy";
 import { renderTemplate } from "@/lib/template/render";
 import { validateTemplate, type TemplateInput } from "@/lib/template/validate";
 import { templateVars, type TemplateVarSource } from "@/lib/template/vars";
-import { classifyCandidates, type Refusal } from "./candidates";
+import { ackCovers, classifyCandidates, type Refusal } from "./candidates";
 
 export type CampaignErrorCode =
   | "not_found"
@@ -228,13 +228,18 @@ export async function scheduleCampaign(
     const { accepted, refused } = await classifyCandidates(
       c,
       unqueued.map((r) => r.contact_id),
-      { acked: (id) => byContact.get(id)?.unknown_ack_at != null, ownRows: unqueued.map((r) => r.cc_id) },
+      {
+        // Review F1: the wizard's acknowledgement counts only if not older than the unknown message.
+        acked: (id, unknownAt) => ackCovers(byContact.get(id)?.unknown_ack_at, unknownAt),
+        ownRows: unqueued.map((r) => r.cc_id),
+      },
     );
     const ok = new Set(accepted.map((a) => a.id));
     if (refused.length) {
-      await c.query("update campaign_contacts set status = 'skipped' where campaign_id = $1 and contact_id = any($2::uuid[])", [
-        camp.id,
-        refused.map((r) => r.contactId),
+      // Review F2: by row, so an earlier round of the same contact (already queued) is untouched.
+      const out = new Set(refused.map((r) => r.contactId));
+      await c.query("update campaign_contacts set status = 'skipped' where id = any($1::uuid[])", [
+        unqueued.filter((r) => out.has(r.contact_id)).map((r) => r.cc_id),
       ]);
     }
     if (ok.size === 0 && rows.every((r) => !r.queued)) {

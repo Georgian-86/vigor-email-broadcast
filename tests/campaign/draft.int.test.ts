@@ -189,6 +189,39 @@ describe("campaign drafts", () => {
     expect(Object.fromEntries(acks.map((a) => [a.contact_id, a.acked]))).toEqual({ [ok]: false, [unsure]: true });
   });
 
+  it("F1: a newer 'unknown' message needs a fresh acknowledgement; re-acknowledging moves unknown_ack_at to now", async () => {
+    const id = await createDraftCampaign(rep, { name: "x", mailboxId: mailbox });
+    const other = await createDraftCampaign(otherRep, { name: "y", mailboxId: otherMailbox });
+    const unsure = await contact("unsure@fine.example");
+    const unknownAt = async (claimedAt: Date) => {
+      const [cc] = await q<{ id: string }>(
+        "insert into campaign_contacts (campaign_id, contact_id, round) values ($1, $2, (select coalesce(max(round), 0) + 1 from campaign_contacts where campaign_id = $1 and contact_id = $2)) returning id",
+        [other, unsure],
+      );
+      await q(
+        "insert into messages (campaign_contact_id, step_no, mailbox_id, due_at, status, claimed_at) values ($1, 0, $2, now(), 'unknown', $3)",
+        [cc.id, otherMailbox, claimedAt],
+      );
+    };
+    const t0 = Date.now();
+    await unknownAt(new Date(t0 - 3 * 3_600_000)); // U1
+    const ack1 = new Date(t0 - 2 * 3_600_000);
+    expect(await setCampaignContacts(rep, id, [unsure], { ackUnknown: true, now: ack1 })).toMatchObject({ count: 1, refused: [] });
+    await unknownAt(new Date(t0 - 3_600_000)); // U2, after the first ack
+    const res = await setCampaignContacts(rep, id, [unsure]);
+    expect(res.refused).toEqual([expect.objectContaining({ contactId: unsure, reason: "unknown_unacked" })]);
+    expect(await inCampaignIds(id)).toEqual([]);
+
+    expect(await setCampaignContacts(rep, id, [unsure], { ackUnknown: true, now: ack1 })).toMatchObject({ refused: [expect.anything()] });
+    const ack2 = new Date(t0);
+    expect(await setCampaignContacts(rep, id, [unsure], { ackUnknown: true, now: ack2 })).toMatchObject({ count: 1, refused: [] });
+    // Re-acknowledging an existing row moves the timestamp forward (never kept at the older value).
+    const ack3 = new Date(t0 + 60_000);
+    await setCampaignContacts(rep, id, [unsure], { ackUnknown: true, now: ack3 });
+    const [row] = await q<{ unknown_ack_at: Date }>("select unknown_ack_at from campaign_contacts where campaign_id = $1", [id]);
+    expect(row.unknown_ack_at.getTime()).toBe(ack3.getTime());
+  });
+
   it("Send now stores the always-open window in the rep's timezone and no start time", async () => {
     const id = await createDraftCampaign(rep, { name: "x", mailboxId: mailbox });
     const later = { when: "later" as const, startDate: "2030-03-04", startTime: "09:30", timezone: "UTC", windowStart: "09:30", windowEnd: "17:30", sendDays: [1] };

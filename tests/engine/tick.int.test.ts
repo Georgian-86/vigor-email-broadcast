@@ -1233,6 +1233,30 @@ describe("fix round 1", () => {
     expect((await msg(e.messageId)).status).toBe("sent");
   });
 
+  it("F1: an acknowledgement older than the latest 'unknown' claim does not cover it", async () => {
+    // U1 went unknown two hours ago; U2 (another row) went unknown 30 minutes ago.
+    const u1 = await seed();
+    await pool.query("update messages set status = 'unknown', claimed_at = now() - interval '2 hours' where id = $1", [u1.messageId]);
+    const u2 = await seed();
+    await pool.query("update campaign_contacts set contact_id = $2 where id = $1", [u2.campaignContactId, u1.contactId]);
+    await pool.query("update messages set status = 'unknown', claimed_at = now() - interval '30 minutes' where id = $1", [u2.messageId]);
+    // This message acknowledged U1 only (ack an hour ago, before U2 was claimed).
+    const stale = await seed();
+    await pool.query("update campaign_contacts set contact_id = $2 where id = $1", [stale.campaignContactId, u1.contactId]);
+    await pool.query("update messages set recent_contact_ack_at = now() - interval '1 hour' where id = $1", [stale.messageId]);
+    const f = fakeSender();
+    await runTick(deps(f.senderFor));
+    expect(f.calls).toHaveLength(0);
+    expect(await msg(stale.messageId)).toMatchObject({ status: "cancelled", error: "unknown_unacked" });
+
+    // A fresh acknowledgement (after U2's claim) goes out.
+    const fresh = await seed();
+    await pool.query("update campaign_contacts set contact_id = $2 where id = $1", [fresh.campaignContactId, u1.contactId]);
+    await pool.query("update messages set recent_contact_ack_at = now() where id = $1", [fresh.messageId]);
+    await runTick(deps(f.senderFor));
+    expect((await msg(fresh.messageId)).status).toBe("sent");
+  });
+
   it("Task 13 race guard: the same campaign_contact row never cancels itself (a retried message)", async () => {
     const s = await seed();
     await pool.query("update messages set created_at = now() - interval '1 hour', attempt = 1 where id = $1", [s.messageId]);

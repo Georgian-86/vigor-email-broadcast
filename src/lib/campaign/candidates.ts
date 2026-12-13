@@ -11,7 +11,8 @@ import type { TemplateVarSource } from "@/lib/template/vars";
  *  - in_flight: a message to the contact is queued or sending anywhere on the team (other than the
  *    campaign_contacts rows in `ownRows`, e.g. the row being scheduled);
  *  - unknown_unacked: the contact's latest *attempted* message (sending, sent, drafted, unknown,
- *    newest by coalesce(claimed_at, created_at)) is 'unknown' and the caller has no acknowledgement.
+ *    newest by coalesce(claimed_at, created_at)) is 'unknown' and the caller has no acknowledgement
+ *    given at or after that message was claimed (review F1: an old ack never covers a newer unknown).
  * Recently contacted is never refused (a warning in the UI).
  *
  * Must run as service role (other reps' campaigns, messages and profiles are invisible under RLS);
@@ -35,9 +36,11 @@ export type Candidate = TemplateVarSource & {
   id: string;
   /** The latest attempted message is 'unknown' (accepted only with an acknowledgement). */
   latest_unknown: boolean;
+  /** When that 'unknown' message was claimed (null unless latest_unknown). */
+  latest_unknown_at: Date | null;
 };
 
-type Row = Candidate & {
+type Row = Omit<Candidate, "latest_unknown"> & {
   status: string;
   suppressed: boolean;
   busy_by: string | null;
@@ -47,6 +50,13 @@ type Row = Candidate & {
 /** SQL: the status of the contact's latest attempted message (I1: cancelled/failed never hide an unknown). */
 export const LATEST_ATTEMPTED_STATUS_SQL = (contactExpr: string) =>
   `(select m.status from messages m join campaign_contacts x on x.id = m.campaign_contact_id
+     where x.contact_id = ${contactExpr} and m.status in ('sending', 'sent', 'drafted', 'unknown')
+     order by coalesce(m.claimed_at, m.created_at) desc, m.id desc limit 1)`;
+
+/** SQL: when the contact's latest attempted message is 'unknown', the time it was claimed; else null. */
+export const LATEST_UNKNOWN_AT_SQL = (contactExpr: string) =>
+  `(select case when m.status = 'unknown' then coalesce(m.claimed_at, m.created_at) end
+      from messages m join campaign_contacts x on x.id = m.campaign_contact_id
      where x.contact_id = ${contactExpr} and m.status in ('sending', 'sent', 'drafted', 'unknown')
      order by coalesce(m.claimed_at, m.created_at) desc, m.id desc limit 1)`;
 
@@ -63,8 +73,11 @@ export async function classifyCandidates(
   c: PoolClient,
   contactIds: string[],
   opts: {
-    /** Whether the caller holds an acknowledgement for this contact's unknown latest message. */
-    acked?: (contactId: string) => boolean;
+    /**
+     * Whether the caller holds an acknowledgement for this contact's unknown latest message, which
+     * was claimed at `unknownAt`. Use `ackCovers` so an acknowledgement older than it never counts.
+     */
+    acked?: (contactId: string, unknownAt: Date) => boolean;
     /** campaign_contacts rows whose own queued messages do not count as in flight. */
     ownRows?: string[];
   } = {},
@@ -75,7 +88,7 @@ export async function classifyCandidates(
             null::jsonb as cc_vars,
             ${SUPPRESSED_SQL("co.email")} as suppressed,
             busy.by_name as busy_by, busy.campaign_name as busy_campaign,
-            coalesce(${LATEST_ATTEMPTED_STATUS_SQL("co.id")} = 'unknown', false) as latest_unknown
+            ${LATEST_UNKNOWN_AT_SQL("co.id")} as latest_unknown_at
        from contacts co
        left join lateral (
          select coalesce(nullif(btrim(p.full_name), ''), p.email) as by_name, ca.name as campaign_name
@@ -95,6 +108,7 @@ export async function classifyCandidates(
   const accepted: Candidate[] = [];
   const refused: Refusal[] = [];
   for (const r of rows) {
+    const latest_unknown = r.latest_unknown_at !== null;
     const refuse = (reason: RefusalReason, message: string, extra: Partial<Refusal> = {}) =>
       refused.push({ contactId: r.id, email: r.email, reason, message, ...extra });
     if (r.suppressed || r.status === "unsubscribed" || r.status === "bounced") {
@@ -107,15 +121,19 @@ export async function classifyCandidates(
         `Already queued in "${r.busy_campaign}" by ${r.busy_by}. Wait until that email goes out, or ask them to cancel it.`,
         { by: r.busy_by, campaignName: r.busy_campaign ?? undefined },
       );
-    } else if (r.latest_unknown && !opts.acked?.(r.id)) {
+    } else if (r.latest_unknown_at !== null && !opts.acked?.(r.id, r.latest_unknown_at)) {
       refuse(
         "unknown_unacked",
         "Their last email may already have been delivered (Gmail did not confirm). Check Sent in Gmail, then confirm to add them again.",
       );
     } else {
-      const { id, email, first_name, last_name, company, domain, custom, cc_vars, latest_unknown } = r;
-      accepted.push({ id, email, first_name, last_name, company, domain, custom, cc_vars, latest_unknown });
+      const { id, email, first_name, last_name, company, domain, custom, cc_vars, latest_unknown_at } = r;
+      accepted.push({ id, email, first_name, last_name, company, domain, custom, cc_vars, latest_unknown, latest_unknown_at });
     }
   }
   return { accepted, refused };
 }
+
+/** Review F1: an acknowledgement covers an 'unknown' message only if given at or after its claim. */
+export const ackCovers = (ackAt: Date | null | undefined, unknownAt: Date): boolean =>
+  ackAt != null && ackAt.getTime() >= unknownAt.getTime();

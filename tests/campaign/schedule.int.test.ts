@@ -480,6 +480,52 @@ describe("scheduleCampaign: Task 13 review C1 (shared classifier at schedule tim
     expect(m.recent_contact_ack_at).toBeInstanceOf(Date);
   });
 
+  it("F1: an acknowledgement older than a newer 'unknown' message does not cover it", async () => {
+    const c = await draft({ contacts: [{}, {}] });
+    const unsure = await unknownTo(c.emails[0]); // U1, claimed an hour ago
+    // The rep acknowledged U1 half an hour ago...
+    await q("update campaign_contacts set unknown_ack_at = now() - interval '30 minutes' where campaign_id = $1 and contact_id = $2", [
+      c.id,
+      unsure,
+    ]);
+    // ...then a teammate's later email (U2) to the same contact also went 'unknown'.
+    const [camp] = await q<{ id: string }>(
+      "insert into campaigns (owner_id, mailbox_id, name, mode, status) values ($1, $2, 'Later', 'send', 'running') returning id",
+      [otherRep, otherMailbox],
+    );
+    const [cc] = await q<{ id: string }>(
+      "insert into campaign_contacts (campaign_id, contact_id) values ($1, $2) returning id",
+      [camp.id, unsure],
+    );
+    await q(
+      "insert into messages (campaign_contact_id, step_no, mailbox_id, due_at, status, claimed_at) values ($1, 0, $2, now(), 'unknown', now() - interval '10 minutes')",
+      [cc.id, otherMailbox],
+    );
+    const res = await scheduleCampaign(c.id, rep);
+    expect(res).toMatchObject({ queued: 1, refused: [expect.objectContaining({ contactId: unsure, reason: "unknown_unacked" })] });
+
+    // A fresh acknowledgement (after U2) covers it.
+    await q("update campaign_contacts set status = 'active', unknown_ack_at = now() where campaign_id = $1 and contact_id = $2", [
+      c.id,
+      unsure,
+    ]);
+    expect(await scheduleCampaign(c.id, rep)).toMatchObject({ queued: 1, refused: [] });
+  });
+
+  it("F2: refused rows are skipped by row, not by contact (an earlier queued round stays active)", async () => {
+    const c = await draft({ contacts: [{}] });
+    const [r1] = await q<{ id: string; contact_id: string }>("select id, contact_id from campaign_contacts where campaign_id = $1", [c.id]);
+    await q("insert into messages (campaign_contact_id, step_no, mailbox_id, due_at) values ($1, 0, $2, now())", [r1.id, mailbox]);
+    const [r2] = await q<{ id: string }>(
+      "insert into campaign_contacts (campaign_id, contact_id, round) values ($1, $2, 2) returning id",
+      [c.id, r1.contact_id],
+    );
+    const res = await scheduleCampaign(c.id, rep);
+    expect(res).toMatchObject({ queued: 0, refused: [expect.objectContaining({ reason: "in_flight" })] });
+    const st = await q<{ id: string; status: string }>("select id, status from campaign_contacts where campaign_id = $1", [c.id]);
+    expect(Object.fromEntries(st.map((r) => [r.id, r.status]))).toEqual({ [r1.id]: "active", [r2.id]: "skipped" });
+  });
+
   it("suppressed (since the draft was built) and queued-elsewhere contacts are skipped too; all refused fails", async () => {
     const c = await draft({ contacts: [{}, {}] });
     await q("insert into suppressions (kind, value, reason) values ('email', $1, 'manual')", [c.emails[0]]);

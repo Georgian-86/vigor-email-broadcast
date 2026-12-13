@@ -6,7 +6,7 @@ import type { CampaignMode } from "@/lib/db/types";
 import { ALWAYS_OPEN, nextWindowStart } from "@/lib/engine/pacing";
 import { classifyRow } from "@/lib/import/classify";
 import { RECENT_CONTACT_DAYS } from "./recent";
-import { classifyCandidates, LATEST_ATTEMPTED_STATUS_SQL, SUPPRESSED_SQL, type Refusal } from "./candidates";
+import { ackCovers, classifyCandidates, LATEST_ATTEMPTED_STATUS_SQL, SUPPRESSED_SQL, type Refusal } from "./candidates";
 import { CampaignError } from "./schedule";
 
 /**
@@ -59,8 +59,9 @@ export async function createDraftCampaign(
  * shared classifier accepts are linked (review I2/C1): suppressed, role, queued-elsewhere and
  * unknown-latest contacts without an acknowledgement are refused, and removed if already linked.
  * `ackUnknown` is the wizard's "may already have been delivered" box: it records unknown_ack_at
- * on the rows that need it (scheduleCampaign copies it to the message). A row acknowledged before
- * stays acknowledged.
+ * (now) on the rows that need it (scheduleCampaign copies it to the message). An earlier
+ * acknowledgement still counts only if it is not older than the contact's current 'unknown'
+ * message (review F1); ticking the box again replaces it with now.
  */
 export async function setCampaignContacts(
   userId: string,
@@ -75,30 +76,32 @@ export async function setCampaignContacts(
     // Team-wide checks (other reps' campaigns are invisible under RLS); the draft lock above
     // already authorised the actor.
     await leaveUserRole(c);
-    const prior = new Set(
+    const prior = new Map(
       (
-        await c.query<{ contact_id: string }>(
-          "select contact_id from campaign_contacts where campaign_id = $1 and unknown_ack_at is not null",
+        await c.query<{ contact_id: string; unknown_ack_at: Date }>(
+          "select contact_id, unknown_ack_at from campaign_contacts where campaign_id = $1 and unknown_ack_at is not null",
           [camp.id],
         )
-      ).rows.map((r) => r.contact_id),
+      ).rows.map((r) => [r.contact_id, r.unknown_ack_at]),
     );
+    const fresh = (unknownAt: Date) => opts.ackUnknown === true && ackCovers(now, unknownAt);
     const { accepted, refused } = await classifyCandidates(c, ids, {
-      acked: (id) => opts.ackUnknown === true || prior.has(id),
+      acked: (id, unknownAt) => fresh(unknownAt) || ackCovers(prior.get(id), unknownAt),
     });
     const keep = accepted.map((a) => a.id);
     await c.query("delete from campaign_contacts where campaign_id = $1 and not (contact_id = any($2::uuid[]))", [
       camp.id,
       keep,
     ]);
-    const acked = accepted.filter((a) => a.latest_unknown).map((a) => a.id);
+    // The acknowledgement each kept row carries: a fresh one (now) when the box was ticked, else
+    // the earlier one that still covers the current unknown message; none when nothing is unknown.
+    const ackOf = (a: (typeof accepted)[number]) =>
+      a.latest_unknown_at === null ? null : fresh(a.latest_unknown_at) ? now : (prior.get(a.id) ?? null);
     await c.query(
       `insert into campaign_contacts (campaign_id, contact_id, unknown_ack_at)
-       select $1, co.id, case when co.id = any($3::uuid[]) then $4::timestamptz end
-         from contacts co where co.id = any($2::uuid[])
-       on conflict (campaign_id, contact_id, round) do update
-         set unknown_ack_at = coalesce(campaign_contacts.unknown_ack_at, excluded.unknown_ack_at)`,
-      [camp.id, keep, acked, now],
+       select $1, x.id, x.ack from unnest($2::uuid[], $3::timestamptz[]) as x(id, ack)
+       on conflict (campaign_id, contact_id, round) do update set unknown_ack_at = excluded.unknown_ack_at`,
+      [camp.id, keep, accepted.map(ackOf)],
     );
     const { rows } = await c.query<{ n: number }>(
       "select count(*)::int as n from campaign_contacts where campaign_id = $1",

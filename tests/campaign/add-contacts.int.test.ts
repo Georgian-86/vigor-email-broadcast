@@ -134,6 +134,19 @@ describe("addContactsToCampaign", () => {
     expect(r[0]).toMatchObject({ round: 1, message_id: null });
   });
 
+  it("F1: re-adding an unknown contact to a draft with a fresh acknowledgement moves unknown_ack_at to now", async () => {
+    const co = await contact();
+    await campaign({ contacts: [co] });
+    await q("update messages set status = 'unknown', sent_at = null, claimed_at = now() - interval '3 hours'");
+    const id = await campaign({ status: "draft" });
+    const t1 = new Date(Date.now() - 2 * 3_600_000);
+    await addContactsToCampaign(rep, id, [co], { ackUnknown: true, now: t1 });
+    const t2 = new Date();
+    await addContactsToCampaign(rep, id, [co], { ackUnknown: true, now: t2 });
+    const [row] = await q<{ unknown_ack_at: Date }>("select unknown_ack_at from campaign_contacts where campaign_id = $1", [id]);
+    expect(row.unknown_ack_at.getTime()).toBe(t2.getTime());
+  });
+
   it("a cancelled campaign refuses", async () => {
     const id = await campaign({ status: "cancelled" });
     await expect(addContactsToCampaign(rep, id, [await contact()])).rejects.toMatchObject({ code: "not_addable" });
