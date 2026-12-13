@@ -3,7 +3,7 @@ import { checkMx } from "./mx";
 import { classifyRow } from "./classify";
 import { normalizeEmail } from "./normalize";
 import { suppressionCandidates } from "@/lib/suppression/match";
-import { recentContacts, RECENT_CONTACT_DAYS } from "@/lib/campaign/recent";
+import { recentContacts, RECENT_CONTACT_DAYS, type RecentKind } from "@/lib/campaign/recent";
 import { withService, withUser } from "@/lib/db/server";
 import type { SuppressionReason } from "@/lib/db/types";
 
@@ -36,7 +36,7 @@ export type SuppressedReason = SuppressionReason;
  * Task 13: someone on the team sent to this address within RECENT_CONTACT_DAYS. A warning badge
  * ("Contacted N days ago by X"), never a block: the row is still imported.
  */
-export type RecentBadge = { by: string; at: string; daysAgo: number };
+export type RecentBadge = { by: string; at: string; daysAgo: number; kind: RecentKind };
 export type NewRow = Row & { recent?: RecentBadge };
 
 export type ImportPreview = {
@@ -65,8 +65,8 @@ const clean = (v: string | undefined): string | null => {
 };
 
 /**
- * Sorts sheet rows into new / suppressed / invalid; new rows that the team emailed within the last
- * 14 days carry a `recent` badge (a warning, not a block). Pure with respect to the database:
+ * Sorts sheet rows into new / suppressed / invalid; new rows that the team emailed (sent, drafted
+ * in Gmail, or may have been delivered) within the last 14 days carry a `recent` badge (a warning, not a block). Pure with respect to the database:
  * nothing is written. Never trust a classification computed anywhere else.
  */
 export async function buildImportPreview(
@@ -174,11 +174,12 @@ export async function buildImportPreview(
     opts.mxDeadlineMs,
   );
   const ok = remaining.filter((cand) => mx.get(cand.email.split("@")[1]) !== false);
+  const okSet = new Set(ok);
   for (const cand of remaining) {
-    if (!ok.includes(cand)) out.invalid.push({ ...cand, reason: "no_mx" });
+    if (!okSet.has(cand)) out.invalid.push({ ...cand, reason: "no_mx" });
   }
 
-  // 4. Task 13 warning: the latest real send to each address in the last 14 days (shared lookup).
+  // 4. Task 13 warning: the latest sent/drafted/unknown message to each address in 14 days (shared lookup).
   const known = ok.map((cand) => contacts.get(cand.email)?.id).filter((id): id is string => !!id);
   const recent = new Map(
     (await recentContacts(known, RECENT_CONTACT_DAYS, now)).map((r) => [r.email, r.messages[0]]),
@@ -189,7 +190,8 @@ export async function buildImportPreview(
       out.new.push({
         ...cand,
         recent: {
-          by: last.senderId === ownerId ? "You" : last.senderName,
+          by: last.campaignOwnerId === ownerId ? "You" : last.senderName,
+          kind: last.kind,
           at: last.sentAt,
           daysAgo: Math.round(last.daysAgo),
         },

@@ -41,7 +41,14 @@ export function ScheduleButton({
       const res = await scheduleAction(campaignId);
       if (res.ok) {
         const what = `${res.queued} ${res.queued === 1 ? "email" : "emails"}`;
-        toast({ title: startsNow ? `Started ${what}` : `Scheduled ${what}`, tone: "success" });
+        toast({
+          title: startsNow ? `Started ${what}` : `Scheduled ${what}`,
+          // Re-checked at schedule time (suppressed, queued elsewhere, unconfirmed delivery): marked skipped.
+          description: res.skipped
+            ? `${res.skipped} ${res.skipped === 1 ? "contact was" : "contacts were"} skipped: suppressed, already queued elsewhere, or last delivery unconfirmed.`
+            : undefined,
+          tone: "success",
+        });
         router.push(`/campaigns/${campaignId}`);
         return;
       }

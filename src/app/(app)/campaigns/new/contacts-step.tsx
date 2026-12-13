@@ -10,6 +10,8 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { ICON } from "@/components/ui/icon";
 import { ContactPicker } from "@/components/campaigns/contact-picker";
 import { RecentContactsPanel } from "@/components/campaigns/recent-contacts-panel";
+import { UNKNOWN_TAG, UnknownAck } from "@/components/campaigns/unknown-ack";
+import type { Refusal } from "@/lib/campaign/candidates";
 import type { EligibleContact } from "@/lib/campaign/draft";
 import { saveContactsAction } from "../actions";
 import { WizardFooter, stepHref } from "./wizard-footer";
@@ -18,6 +20,8 @@ import { WizardFooter, stepHref } from "./wizard-footer";
  * Pick prospects from the team's contacts that can be emailed now (see listEligibleContacts).
  * Task 13: contacts the team emailed in the last 14 days are listed with a badge and, once
  * selected, a warning panel showing what they already received; the rep can still continue.
+ * A contact whose latest email Gmail never confirmed needs the "may already have been delivered"
+ * box; the server re-checks the whole selection and reports anything it refused.
  * A searchable, selectable table is the simplest thing that works: contacts carry no owner or
  * import-batch column, and imports linked with ?campaign= arrive here preselected.
  */
@@ -26,17 +30,28 @@ export function ContactsStep({ campaignId, contacts, limited }: { campaignId: st
   const [selected, setSelected] = React.useState(() => new Set(contacts.filter((c) => c.selected).map((c) => c.id)));
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
+  const [ack, setAck] = React.useState(false);
+  const [refused, setRefused] = React.useState<Refusal[]>([]);
   const importHref = `/contacts/import?campaign=${campaignId}`;
   // Task 13: recently contacted contacts stay selectable; the panel warns with what they received.
   const recentSelected = contacts.filter((c) => c.recent_at && selected.has(c.id)).map((c) => c.id);
+  const unknownSelected = contacts.filter((c) => c.latest_unknown && selected.has(c.id)).length;
+  const blocked = unknownSelected > 0 && !ack;
 
   async function next() {
     setBusy(true);
     setError(null);
+    setRefused([]);
     try {
-      const res = await saveContactsAction(campaignId, [...selected]);
+      const res = await saveContactsAction(campaignId, [...selected], ack);
       if (!res.ok) setError(res.error);
-      else router.push(stepHref(campaignId, "template"));
+      else if (res.refused.length > 0) {
+        // Saved without them; show why and let the rep continue or adjust.
+        setRefused(res.refused);
+        const out = new Set(res.refused.map((r) => r.contactId));
+        setSelected(new Set([...selected].filter((id) => !out.has(id))));
+        router.refresh();
+      } else router.push(stepHref(campaignId, "template"));
     } catch {
       setError("We could not save the selection. Try again in a moment.");
     } finally {
@@ -71,8 +86,19 @@ export function ContactsStep({ campaignId, contacts, limited }: { campaignId: st
           {error}
         </Callout>
       )}
+      {refused.length > 0 && (
+        <Callout tone="warning" title={`${refused.length} not added`}>
+          <ul className="flex flex-col gap-1" aria-label="Not added">
+            {refused.map((r) => (
+              <li key={r.contactId}>
+                <span className="font-mono text-text">{r.email}</span> {r.message}
+              </li>
+            ))}
+          </ul>
+        </Callout>
+      )}
       <ContactPicker
-        contacts={contacts}
+        contacts={contacts.map((c) => (c.latest_unknown ? { ...c, tags: [UNKNOWN_TAG] } : c))}
         selected={selected}
         onChange={setSelected}
         limited={limited}
@@ -86,8 +112,9 @@ export function ContactsStep({ campaignId, contacts, limited }: { campaignId: st
         }
       />
       <RecentContactsPanel contactIds={recentSelected} />
+      <UnknownAck count={unknownSelected} ack={ack} onAck={setAck} />
       <WizardFooter back={{ href: "/campaigns", label: "Campaigns" }}>
-        <Button variant="primary" disabled={selected.size === 0} loading={busy} onClick={next}>
+        <Button variant="primary" disabled={selected.size === 0 || blocked} loading={busy} onClick={next}>
           Continue with {selected.size} {selected.size === 1 ? "contact" : "contacts"}
         </Button>
       </WizardFooter>

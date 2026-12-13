@@ -2,7 +2,8 @@
 
 import * as React from "react";
 import { Callout } from "@/components/ui/callout";
-import { recentContactsAction, type RecentView } from "@/app/(app)/campaigns/actions";
+import { recentContactsAction } from "@/app/(app)/campaigns/actions";
+import type { RecentView } from "@/lib/campaign/recent-view";
 import { recentLabel } from "@/lib/campaign/format";
 
 const when = new Intl.DateTimeFormat("en-GB", {
@@ -17,8 +18,9 @@ const when = new Intl.DateTimeFormat("en-GB", {
 export const PREVIEW_UNAVAILABLE = "Preview not available (older than 30 days or sent before this feature)";
 
 /**
- * Task 13 warning (never a block): for each selected contact the team emailed in the last 14 days,
- * who sent it, when, from which campaign, the subject and an expandable preview of the plain-text
+ * Task 13 warning (never a block): for each selected contact the team emailed in the last 14 days
+ * (sent, drafted in Gmail, or may have been delivered), who sent it, when, from which campaign (a
+ * link only when the viewer may open it), the subject and an expandable preview of the plain-text
  * part as sent. `contactIds` should be the selected contacts already flagged as recent; the panel
  * looks them up (one shared query) whenever the set changes. Text is rendered as text: React
  * escapes it, so nothing in a stored body is ever interpreted as HTML.
@@ -74,18 +76,22 @@ export function RecentContactsPanel({ contactIds }: { contactIds: string[] }) {
         {recent.map((r) => (
           <li key={r.contactId} className="flex flex-col gap-2 p-4" data-testid="recent-contact">
             <p className="font-mono text-sm text-text">{r.email}</p>
-            {r.messages.map((m) => (
-              <div key={m.messageId} className="flex flex-col gap-1 text-sm">
+            {r.messages.map((m, i) => (
+              <div key={i} className="flex flex-col gap-1 text-sm">
                 <p className="text-muted">
-                  <span className="text-warning">{recentLabel(m.daysAgo, m.senderName)}</span>
+                  <span className="text-warning">{recentLabel(m.daysAgo, m.senderName, m.kind)}</span>
                   {" · "}
                   <span className="tabular font-mono">{when.format(new Date(m.sentAt))}</span>
                   {" · from "}
                   <span className="font-mono">{m.mailboxEmail}</span>
                   {" · "}
-                  <a className="focus-ring rounded-sm underline hover:text-accent-text" href={`/campaigns/${m.campaignId}`}>
-                    {m.campaignName}
-                  </a>
+                  {m.campaignId ? (
+                    <a className="focus-ring rounded-sm underline hover:text-accent-text" href={`/campaigns/${m.campaignId}`}>
+                      {m.campaignName}
+                    </a>
+                  ) : (
+                    <span>{m.campaignName}</span>
+                  )}
                 </p>
                 <p className="text-text">
                   <span className="text-muted">Subject: </span>

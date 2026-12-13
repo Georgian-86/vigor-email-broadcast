@@ -135,7 +135,7 @@ describe("buildImportPreview", () => {
     const at = await sentTo("lee@globex-media.com", maya, 10);
     const p = await preview([row("lee@globex-media.com")]);
     expect(p.new.map((r) => r.email)).toEqual(["lee@globex-media.com"]);
-    expect(p.new[0].recent).toMatchObject({ by: "Maya Chen", daysAgo: 10 });
+    expect(p.new[0].recent).toMatchObject({ by: "Maya Chen", daysAgo: 10, kind: "sent" });
     expect(new Date(p.new[0].recent!.at).getTime()).toBe(at.getTime());
     expect(p.recentlyContacted).toBe(1);
   });
@@ -146,17 +146,31 @@ describe("buildImportPreview", () => {
     expect(p.new[0].recent?.by).toBe("You");
   });
 
-  it("shows nothing beyond 14 days, for drafts, or from last_contacted_at alone", async () => {
+  it("shows nothing beyond 14 days, for queued/failed/cancelled messages, or from last_contacted_at alone", async () => {
     await sentTo("old@globex-media.com", maya, 15);
-    await sentTo("draft@globex-media.com", maya, 1, "drafted");
+    await sentTo("queued@globex-media.com", maya, 1, "queued");
+    await sentTo("failed@globex-media.com", maya, 1, "failed");
+    await sentTo("cancelled@globex-media.com", maya, 1, "cancelled");
     await pool.query(
       "insert into contacts (email, status, last_contacted_at, last_contacted_by) values ('lee@globex-media.com', 'contacted', $1, $2)",
       [daysAgo(2), maya],
     );
-    const p = await preview([row("old@globex-media.com"), row("draft@globex-media.com"), row("lee@globex-media.com")]);
-    expect(p.new.map((r) => r.email)).toEqual(["old@globex-media.com", "draft@globex-media.com", "lee@globex-media.com"]);
-    expect(p.new.map((r) => r.recent)).toEqual([undefined, undefined, undefined]);
+    const emails = ["old", "queued", "failed", "cancelled", "lee"].map((n) => `${n}@globex-media.com`);
+    const p = await preview(emails.map((e) => row(e)));
+    expect(p.new.map((r) => r.email)).toEqual(emails);
+    expect(p.new.map((r) => r.recent)).toEqual(emails.map(() => undefined));
     expect(p.recentlyContacted).toBe(0);
+  });
+
+  it("M3: drafted and unknown messages badge too, with their kind", async () => {
+    await sentTo("draft@globex-media.com", maya, 1, "drafted");
+    await sentTo("unsure@globex-media.com", maya, 2, "unknown");
+    const p = await preview([row("draft@globex-media.com"), row("unsure@globex-media.com")]);
+    expect(p.new.map((r) => [r.email, r.recent?.kind, r.recent?.daysAgo])).toEqual([
+      ["draft@globex-media.com", "drafted", 1],
+      ["unsure@globex-media.com", "unknown", 2],
+    ]);
+    expect(p.recentlyContacted).toBe(2);
   });
 
   it("suppression still blocks a recently contacted address", async () => {

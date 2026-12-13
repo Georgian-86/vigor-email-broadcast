@@ -111,12 +111,36 @@ describe("recentContacts", () => {
     expect(wider.map((r) => r.contactId).sort()).toEqual([inside, outside].sort());
   });
 
-  it("counts only status 'sent' (not drafted, queued, unknown, failed or cancelled)", async () => {
+  it("M3: counts sent, drafted and unknown (with their kind), never queued, sending, failed or cancelled", async () => {
     const co = await contact();
-    for (const status of ["drafted", "queued", "sending", "unknown", "failed", "cancelled"]) {
-      await message({ owner: rita, mailbox: ritaMb, contactId: co, status, sentDaysAgo: status === "drafted" ? 1 : null });
+    for (const status of ["queued", "sending", "failed", "cancelled"]) {
+      await message({ owner: rita, mailbox: ritaMb, contactId: co, status, sentDaysAgo: null });
     }
     expect(await recentContacts([co])).toEqual([]);
+
+    const drafted = await message({ owner: rita, mailbox: ritaMb, contactId: co, status: "drafted", sentDaysAgo: 3 });
+    const unknown = await message({ owner: bob, mailbox: bobMb, contactId: co, status: "unknown", sentDaysAgo: null });
+    await q("update messages set claimed_at = now() - interval '1 day' where id = $1", [unknown.messageId]);
+    const [res] = await recentContacts([co]);
+    expect(res.messages.map((m) => [m.messageId, m.kind, Math.round(m.daysAgo)])).toEqual([
+      [unknown.messageId, "unknown", 1],
+      [drafted.messageId, "drafted", 3],
+    ]);
+    expect(res.messages[0].campaignOwnerId).toBe(bob);
+  });
+
+  it("I3: looks up any number of ids in batches instead of truncating", async () => {
+    const ids = (
+      await q<{ id: string }>(
+        "insert into contacts (email) select 'bulk' || g || '@prospect.example' from generate_series(1, 4500) g returning id",
+      )
+    ).map((r) => r.id);
+    const last = ids[ids.length - 1];
+    const first = ids[0];
+    await message({ owner: rita, mailbox: ritaMb, contactId: first, sentDaysAgo: 1 });
+    await message({ owner: rita, mailbox: ritaMb, contactId: last, sentDaysAgo: 1 });
+    const res = await recentContacts(ids);
+    expect(res.map((r) => r.contactId).sort()).toEqual([first, last].sort());
   });
 
   it("returns a null body when it was purged, and nothing for unknown ids or an empty list", async () => {

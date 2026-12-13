@@ -21,7 +21,12 @@ import {
 } from "@/lib/campaign/schedule";
 import type { CampaignMode } from "@/lib/db/types";
 import { addContactsToCampaign, type AddContactsResult } from "@/lib/campaign/add-contacts";
-import { recentContacts, RECENT_LOOKUP_MAX } from "@/lib/campaign/recent";
+import type { Refusal } from "@/lib/campaign/candidates";
+import { recentContacts } from "@/lib/campaign/recent";
+import { toRecentView, type RecentView } from "@/lib/campaign/recent-view";
+
+/** One panel lookup covers at most this many selected contacts (looked up in batches). */
+const RECENT_ACTION_MAX = 10_000;
 
 type Failure = { ok: false; error: string };
 type Done<T = object> = ({ ok: true } & T) | Failure;
@@ -58,9 +63,13 @@ export async function createDraftAction(name: string, mailboxId: string): Promis
   });
 }
 
-export async function saveContactsAction(id: string, contactIds: string[]): Promise<Done<{ count: number }>> {
+export async function saveContactsAction(
+  id: string,
+  contactIds: string[],
+  ackUnknown = false,
+): Promise<Done<{ count: number; refused: Refusal[] }>> {
   const user = await requireUser();
-  return run("save contacts", () => setCampaignContacts(user.id, id, contactIds));
+  return run("save contacts", () => setCampaignContacts(user.id, id, contactIds, { ackUnknown: ackUnknown === true }));
 }
 
 export async function saveTemplateStepAction(id: string, templateId: string): Promise<Done> {
@@ -88,7 +97,7 @@ export async function saveScheduleAction(id: string, input: ScheduleInput): Prom
 }
 
 export type ScheduleResult =
-  | { ok: true; queued: number }
+  | { ok: true; queued: number; skipped: number }
   | Failure
   | { ok: false; error: string; unresolved: { rows: UnresolvedRow[]; total: number } };
 
@@ -97,7 +106,7 @@ export async function scheduleAction(id: string): Promise<ScheduleResult> {
   try {
     const res = await scheduleCampaign(id, user.id);
     refresh(id);
-    return { ok: true, queued: res.queued };
+    return { ok: true, queued: res.queued, skipped: res.refused.length };
   } catch (e) {
     if (e instanceof UnresolvedPlaceholders) {
       return { ok: false, error: e.message, unresolved: { rows: e.rows, total: e.total } };
@@ -134,44 +143,13 @@ export async function cancelAction(id: string): Promise<Done<{ cancelled: number
   });
 }
 
-/** Task 13: a recently contacted contact, as the warning panel shows it (no internal ids). */
-export type RecentView = {
-  contactId: string;
-  email: string;
-  messages: {
-    messageId: string;
-    sentAt: string;
-    daysAgo: number;
-    senderName: string;
-    mailboxEmail: string;
-    campaignId: string;
-    campaignName: string;
-    subject: string | null;
-    bodyText: string | null;
-  }[];
-};
+export type { RecentView };
 
 /** The shared 14-day lookup for the wizard and add-contacts warning panels. Read-only. */
 export async function recentContactsAction(contactIds: string[]): Promise<Done<{ recent: RecentView[] }>> {
-  await requireUser();
-  const ids = Array.isArray(contactIds) ? contactIds.slice(0, RECENT_LOOKUP_MAX) : [];
-  return run("recent contacts", async () => ({
-    recent: (await recentContacts(ids)).map((r) => ({
-      contactId: r.contactId,
-      email: r.email,
-      messages: r.messages.map((m) => ({
-        messageId: m.messageId,
-        sentAt: m.sentAt,
-        daysAgo: m.daysAgo,
-        senderName: m.senderName,
-        mailboxEmail: m.mailboxEmail,
-        campaignId: m.campaignId,
-        campaignName: m.campaignName,
-        subject: m.subject,
-        bodyText: m.bodyText,
-      })),
-    })),
-  }));
+  const user = await requireUser();
+  const ids = Array.isArray(contactIds) ? contactIds.slice(0, RECENT_ACTION_MAX) : [];
+  return run("recent contacts", async () => ({ recent: toRecentView(await recentContacts(ids), user) }));
 }
 
 export type AddContactsActionResult =

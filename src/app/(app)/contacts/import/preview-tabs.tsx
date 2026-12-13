@@ -118,7 +118,7 @@ export function PreviewTabs({ preview }: { preview: ImportPreview }) {
                   {r.email}
                   {r.recent && (
                     <Badge tone="warning" title={`Last emailed ${day.format(new Date(r.recent.at))}`}>
-                      {recentLabel(r.recent.daysAgo, r.recent.by)}
+                      {recentLabel(r.recent.daysAgo, r.recent.by, r.recent.kind)}
                     </Badge>
                   )}
                 </span>

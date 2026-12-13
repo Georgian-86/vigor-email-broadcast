@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { Upload, UserPlus } from "lucide-react";
 import { ContactPicker } from "@/components/campaigns/contact-picker";
 import { RecentContactsPanel } from "@/components/campaigns/recent-contacts-panel";
+import { UNKNOWN_TAG, UnknownAck } from "@/components/campaigns/unknown-ack";
 import { Button } from "@/components/ui/button";
 import { Callout } from "@/components/ui/callout";
 import { ICON } from "@/components/ui/icon";
@@ -105,7 +106,7 @@ export function AddContactsForm({
           ...c,
           tags: [
             ...(c.in_campaign ? [{ label: "In this campaign", tone: "neutral" as const }] : []),
-            ...(c.latest_unknown ? [{ label: "Delivery unconfirmed", tone: "warning" as const }] : []),
+            ...(c.latest_unknown ? [UNKNOWN_TAG] : []),
           ],
         }))}
         selected={selected}
@@ -121,20 +122,7 @@ export function AddContactsForm({
         }
       />
       <RecentContactsPanel contactIds={recentSelected} />
-      {unknownSelected.length > 0 && (
-        <Callout tone="warning" title={`Gmail never confirmed the last email to ${unknownSelected.length === 1 ? "1 selected contact" : `${unknownSelected.length} selected contacts`}`}>
-          <p>Check Sent in Gmail first: it may already have been delivered.</p>
-          <label className="mt-2 flex cursor-pointer items-center gap-2 text-text">
-            <input
-              type="checkbox"
-              className="focus-ring size-4 cursor-pointer rounded-sm accent-accent"
-              checked={ack}
-              onChange={(e) => setAck(e.target.checked)}
-            />
-            I understand this may already have been delivered
-          </label>
-        </Callout>
-      )}
+      <UnknownAck count={unknownSelected.length} ack={ack} onAck={setAck} />
       <WizardFooter back={{ href: back, label: "Back to campaign" }}>
         <Button
           variant="primary"
