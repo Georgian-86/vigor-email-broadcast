@@ -7,10 +7,7 @@ const base: OutgoingMail = {
   to: "lead@example.com",
   subject: "Quick question",
   text: "Hi Lead,\n\nSee https://example.com/page for details.\n",
-  unsubscribeUrl: "https://app.vigor.com/u/TOKEN.abc",
-  unsubscribeMailto: "mailto:unsub@vigor.com?subject=unsubscribe",
   messageId: "abc123@vigor.com",
-  postalAddress: "1 Main St, Springfield, USA",
 };
 
 async function decode(m: OutgoingMail): Promise<string> {
@@ -30,12 +27,11 @@ const headers = (mime: string) =>
   mime.split("\r\n\r\n")[0].replace(/\r\n[ \t]+/g, " ");
 
 describe("buildMime headers", () => {
-  it("emits List-Unsubscribe exactly, mailto first then https", async () => {
+  it("emits no List-Unsubscribe or List-Unsubscribe-Post header", async () => {
     const h = headers(await decode(base));
-    expect(h).toContain(
-      "List-Unsubscribe: <mailto:unsub@vigor.com?subject=unsubscribe>, <https://app.vigor.com/u/TOKEN.abc>",
-    );
-    expect(h).toContain("List-Unsubscribe-Post: List-Unsubscribe=One-Click");
+    expect(h).not.toMatch(/List-Unsubscribe/i);
+    const withAll = headers(await decode({ ...base, html: "<p>Hi</p>", signature: { text: "Dana", html: "<b>Dana</b>" } }));
+    expect(withAll).not.toMatch(/List-Unsubscribe/i);
   });
 
   it("normalises Message-ID with or without angle brackets", async () => {
@@ -68,27 +64,23 @@ describe("buildMime headers", () => {
 });
 
 describe("buildMime body", () => {
-  it("is text/plain only when no html is given, and appends the footer", async () => {
+  it("is text/plain only when no html is given, with no footer", async () => {
     const mime = await decode(base);
     expect(mime).toMatch(/Content-Type: text\/plain/i);
     expect(mime).not.toMatch(/multipart\/alternative/i);
     expect(mime).not.toMatch(/text\/html/i);
-    expect(mime).toContain("If you'd rather not hear from me, unsubscribe here: https://app.vigor.com/u/TOKEN.abc");
-    expect(mime).toContain("1 Main St, Springfield, USA");
+    expect(mime).not.toMatch(/unsubscribe/i);
+    expect(mime).not.toContain("Springfield");
   });
 
-  it("is multipart/alternative with an escaped html footer when html is given", async () => {
-    const mime = await decode({
-      ...base,
-      html: "<p>Hi Lead</p>",
-      postalAddress: "1 Main & Sons <HQ>",
-    });
+  it("is multipart/alternative when html is given, with no footer in either part", async () => {
+    const mime = await decode({ ...base, html: "<p>Hi Lead</p>" });
     expect(mime).toMatch(/Content-Type: multipart\/alternative/i);
     expect(mime).toMatch(/Content-Type: text\/plain/i);
     expect(mime).toMatch(/Content-Type: text\/html/i);
     expect(mime).toContain("<p>Hi Lead</p>");
-    expect(mime).toContain("1 Main &amp; Sons &lt;HQ&gt;");
-    expect(mime).toContain('href="https://app.vigor.com/u/TOKEN.abc"');
+    expect(mime).not.toMatch(/unsubscribe/i);
+    expect(mime).not.toContain("Springfield");
   });
 
   it("never injects tracking: no <img, text links untouched", async () => {
@@ -96,9 +88,8 @@ describe("buildMime body", () => {
     expect(mime).not.toMatch(/<img/i);
     expect(mime).toContain("https://example.com/page");
     expect(mime).toContain('href="https://example.com/page"');
-    // html footer must not rewrite or add anything but the unsubscribe link
     const hrefs = [...mime.matchAll(/href="([^"]+)"/g)].map((x) => x[1]);
-    expect(new Set(hrefs)).toEqual(new Set(["https://example.com/page", "https://app.vigor.com/u/TOKEN.abc"]));
+    expect(new Set(hrefs)).toEqual(new Set(["https://example.com/page"]));
   });
 
   it("keeps attachment filename and contentType", async () => {
@@ -118,19 +109,6 @@ describe("buildMime validation", () => {
     await expect(buildMime({ ...base, text: "" })).rejects.toBeInstanceOf(MimeError);
     await expect(buildMime({ ...base, text: " \n\t " })).rejects.toBeInstanceOf(MimeError);
   });
-  it("throws MimeError on empty postalAddress", async () => {
-    await expect(buildMime({ ...base, postalAddress: "" })).rejects.toBeInstanceOf(MimeError);
-    await expect(buildMime({ ...base, postalAddress: "  " })).rejects.toBeInstanceOf(MimeError);
-  });
-  it("throws MimeError when unsubscribeUrl is not https", async () => {
-    await expect(buildMime({ ...base, unsubscribeUrl: "http://app.vigor.com/u/x" })).rejects.toBeInstanceOf(MimeError);
-    await expect(buildMime({ ...base, unsubscribeUrl: "not a url" })).rejects.toBeInstanceOf(MimeError);
-  });
-  it("throws MimeError when unsubscribeMailto is not a clean mailto:", async () => {
-    await expect(buildMime({ ...base, unsubscribeMailto: "u@vigor.com" })).rejects.toBeInstanceOf(MimeError);
-    await expect(buildMime({ ...base, unsubscribeMailto: "mailto:a@b.com>\r\nBcc: x@y.com" })).rejects.toBeInstanceOf(MimeError);
-  });
-
   it.each(["a@x.com, b@y.com", "a@x.com; b@y.com", '"x" <a@b.com>, c@d.com', "g: a@b.com, c@d.com;", "", "no-at-sign"])(
     "rejects a non-single recipient: %j",
     async (to) => {
@@ -174,15 +152,20 @@ describe("buildMime signature", () => {
     return mime.slice(start, end === -1 ? undefined : end).replace(/\r\n/g, "\n");
   };
 
-  it("text part: body, then '-- ', then signature, then the footer last", async () => {
+  it("text part: body, then '-- ', then the signature, and nothing after it", async () => {
     const t = part(await decode({ ...base, signature }), "text/plain");
-    expect(t).toBe(
-      "Hi Lead,\n\nSee https://example.com/page for details.\n\n-- \nDana Rep\nHead of Sales\n\n" +
-        "If you'd rather not hear from me, unsubscribe here: https://app.vigor.com/u/TOKEN.abc\n1 Main St, Springfield, USA\n",
-    );
+    expect(t.trimEnd()).toBe("Hi Lead,\n\nSee https://example.com/page for details.\n\n-- \nDana Rep\nHead of Sales");
+    expect(t.trimEnd().endsWith(signature.text)).toBe(true);
+    expect(t).not.toMatch(/unsubscribe|Springfield/i);
   });
 
-  it("html part: body, then '-- ', then signature html, then the footer last", async () => {
+  it("text part with no signature ends with the body", async () => {
+    const t = part(await decode(base), "text/plain");
+    expect(t.trimEnd().endsWith("See https://example.com/page for details.")).toBe(true);
+    expect(t).not.toMatch(/unsubscribe|Springfield/i);
+  });
+
+  it("html part: body, then '-- ', then signature html, ending with the signature div", async () => {
     const mime = await decode({ ...base, html: "<p>Hi Lead</p>", signature });
     const t = part(mime, "text/plain");
     expect(t.indexOf("-- \nDana Rep")).toBeGreaterThan(t.indexOf("See https://example.com"));
@@ -190,13 +173,12 @@ describe("buildMime signature", () => {
     const body = h.indexOf("<p>Hi Lead</p>");
     const sep = h.indexOf("-- <br>");
     const sig = h.indexOf("<b>Dana Rep</b>");
-    const footer = h.indexOf("unsubscribe here");
-    const address = h.indexOf("1 Main St");
     expect(body).toBeGreaterThan(-1);
     expect(body).toBeLessThan(sep);
     expect(sep).toBeLessThan(sig);
-    expect(sig).toBeLessThan(footer);
-    expect(footer).toBeLessThan(address);
+    expect(h.trimEnd().endsWith("</div>")).toBe(true);
+    expect(h.trimEnd().endsWith(`${signature.html}</div>`)).toBe(true);
+    expect(h).not.toMatch(/unsubscribe|Springfield/i);
   });
 
   it("plain-text template, signature with html: multipart/alternative with an HTML part", async () => {
@@ -208,25 +190,17 @@ describe("buildMime signature", () => {
     const body = h.indexOf("<p>Hi Lead,</p>\n<p>See https://example.com/page for details.</p>");
     const sep = h.indexOf("-- <br>");
     const img = h.indexOf(logo);
-    const footer = h.indexOf('<a href="https://app.vigor.com/u/TOKEN.abc">unsubscribe here</a>');
-    const address = h.indexOf("<p>1 Main St, Springfield, USA</p>");
     expect(body).toBe(0);
     expect(body).toBeLessThan(sep);
     expect(sep).toBeLessThan(img);
-    expect(img).toBeLessThan(footer);
-    expect(footer).toBeLessThan(address);
+    expect(h.trimEnd().endsWith("</div>")).toBe(true);
     expect(h).not.toContain('href="https://example.com/page"');
-    const h2 = headers(mime);
-    expect(h2).toContain("List-Unsubscribe: <mailto:unsub@vigor.com?subject=unsubscribe>, <https://app.vigor.com/u/TOKEN.abc>");
-    expect(h2).toContain("List-Unsubscribe-Post: List-Unsubscribe=One-Click");
+    expect(headers(mime)).not.toMatch(/List-Unsubscribe/i);
   });
 
   it("plain-text template, signature with html: the text part is unchanged", async () => {
     const withHtml = part(await decode({ ...base, signature }), "text/plain");
-    expect(withHtml).toBe(
-      "Hi Lead,\n\nSee https://example.com/page for details.\n\n-- \nDana Rep\nHead of Sales\n\n" +
-        "If you'd rather not hear from me, unsubscribe here: https://app.vigor.com/u/TOKEN.abc\n1 Main St, Springfield, USA\n",
-    );
+    expect(withHtml.trimEnd()).toBe("Hi Lead,\n\nSee https://example.com/page for details.\n\n-- \nDana Rep\nHead of Sales");
   });
 
   it("plain-text template, single newlines become <br>", async () => {
@@ -267,7 +241,7 @@ describe("buildMime signature", () => {
     const sig = h.indexOf("Dana &lt;Rep&gt; &amp; Co<br>Head of Sales");
     expect(sig).toBeGreaterThan(h.indexOf("-- <br>"));
     expect(h.indexOf("-- <br>")).toBeGreaterThan(h.indexOf("<p>Hi Lead</p>"));
-    expect(h.indexOf("unsubscribe here")).toBeGreaterThan(sig);
+    expect(h).not.toMatch(/unsubscribe/i);
     expect(h).not.toContain("<Rep>");
     expect(part(mime, "text/plain")).toContain("-- \nDana <Rep> & Co\nHead of Sales");
   });
@@ -306,15 +280,13 @@ describe("buildMimeMessage with attachments (Task 14)", () => {
     const mime = rfc822.toString("utf8");
     const h = headers(mime);
     expect(h).toMatch(/Content-Type: multipart\/mixed/i);
-    expect(h).toContain("List-Unsubscribe: <mailto:unsub@vigor.com?subject=unsubscribe>, <https://app.vigor.com/u/TOKEN.abc>");
-    expect(h).toContain("List-Unsubscribe-Post: List-Unsubscribe=One-Click");
+    expect(h).not.toMatch(/List-Unsubscribe/i);
     expect(mime).toMatch(/Content-Type: multipart\/alternative/i);
     expect(mime).toMatch(/Content-Type: text\/plain/i);
     expect(mime).toMatch(/Content-Type: text\/html/i);
-    // The plain-text part still carries signature, opt-out line and postal address.
-    expect(text).toContain("-- \nDana Rep\nVigor");
-    expect(text).toContain("unsubscribe here: https://app.vigor.com/u/TOKEN.abc");
-    expect(text).toContain("1 Main St, Springfield, USA");
+    // The plain-text part ends with the signature; no opt-out line or postal address.
+    expect(text.endsWith("-- \nDana Rep\nVigor")).toBe(true);
+    expect(text).not.toMatch(/unsubscribe|Springfield/i);
     expect(mime).toMatch(/Content-Type: application\/pdf; name=deck\.pdf/i);
     expect(mime).toMatch(/Content-Disposition: attachment; filename=deck\.pdf/i);
     expect(mime).toMatch(/Content-Type: image\/png; name=chart\.png/i);

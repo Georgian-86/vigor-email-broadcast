@@ -85,7 +85,6 @@ export default async function NewCampaignPage({
   const current: WizardStep = (WIZARD_STEPS as readonly string[]).includes(step ?? "")
     ? (step as WizardStep)
     : "contacts";
-  const postalAddress = process.env.COMPANY_POSTAL_ADDRESS?.trim() || null;
 
   let body: React.ReactNode;
   if (current === "contacts") {
@@ -106,7 +105,6 @@ export default async function NewCampaignPage({
         selectedId={camp.template?.id ?? null}
         contacts={contacts}
         sender={{ name: sender.name, email: camp.mailbox.email || sender.email, signature }}
-        postalAddress={postalAddress}
       />
     );
   } else if (current === "mode") {

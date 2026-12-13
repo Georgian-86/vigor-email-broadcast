@@ -17,7 +17,6 @@ import { closeDb, createMailbox, createUser, resetDb } from "../helpers/db";
 const ENV = {
   ALLOWED_DOMAIN: "vigor.test",
   APP_BASE_URL: "https://test.invalid",
-  COMPANY_POSTAL_ADDRESS: "Vigor Launchpad, 1 Main St, Springfield",
   UNSUBSCRIBE_SECRET: "u".repeat(32),
   SENDING_ENABLED: "true",
 };

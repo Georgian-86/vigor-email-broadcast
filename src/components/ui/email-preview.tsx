@@ -1,10 +1,8 @@
 "use client";
 
 import * as React from "react";
-import { Lock } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { escapeHtml, isExactSource, plainTextToHtml, signatureImageSources } from "@/lib/gmail/plain-html";
-import { ICON } from "./icon";
 
 export interface EmailPreviewProps {
   /** "Rita Alvarez <rita@vigorlaunchpad.com>" */
@@ -19,9 +17,7 @@ export interface EmailPreviewProps {
    */
   html?: string | null;
   view?: "text" | "html";
-  /** COMPANY_POSTAL_ADDRESS; null shows that it is not configured. */
-  postalAddress: string | null;
-  /** The sending mailbox's enabled Gmail signature (cleaned), shown between body and footer like buildMime. */
+  /** The sending mailbox's enabled Gmail signature (cleaned), shown after the body like buildMime. */
   signature?: { text: string; html: string } | null;
   className?: string;
 }
@@ -32,7 +28,7 @@ export const PREVIEW_CSP = "default-src 'none'; style-src 'unsafe-inline'";
 type Sig = { text: string; html: string } | null | undefined;
 
 /**
- * The HTML part buildMime will send, without the compliance footer (shown below the frame), or null
+ * The HTML part buildMime will send, or null
  * when the message goes out text-only. Mirrors buildMime: a plain-text template gets an HTML part
  * (its escaped text) only when the signature has markup; the signature follows a "-- " line.
  */
@@ -98,9 +94,9 @@ export function previewDocument(html: string, p: Palette, imgSources: string[] =
 
 /**
  * Renders a message the way a mail client shows it: From / To / Subject, the body in text-base,
- * then the compliance footer that buildMime appends at send time (shown, not editable).
+ * then the signature. There is no footer: buildMime adds nothing after the signature.
  */
-export function EmailPreview({ from, to, subject, text, html, view = "text", postalAddress, signature, className }: EmailPreviewProps) {
+export function EmailPreview({ from, to, subject, text, html, view = "text", signature, className }: EmailPreviewProps) {
   const palette = usePalette();
   const sig = signature?.text.trim() ? signature : null;
   const htmlWithSig = previewHtml({ text, html, signature: sig });
@@ -145,20 +141,6 @@ export function EmailPreview({ from, to, subject, text, html, view = "text", pos
           </div>
         )}
       </div>
-      <footer className="flex flex-col gap-2 border-t border-dashed border-border px-6 py-4">
-        <p className="flex items-center gap-1.5 text-xs text-faint">
-          <Lock {...ICON} size={14} />
-          Added automatically to every email
-        </p>
-        <div className="flex flex-col gap-1 text-sm text-muted">
-          <p>
-            If you&rsquo;d rather not hear from me, <span className="text-accent-text underline">unsubscribe here</span>.
-          </p>
-          <p className="whitespace-pre-line">
-            {postalAddress ?? <span className="text-warning">Postal address not configured (COMPANY_POSTAL_ADDRESS)</span>}
-          </p>
-        </div>
-      </footer>
     </article>
   );
 }

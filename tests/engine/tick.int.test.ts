@@ -25,7 +25,6 @@ import { SEND_ATTACHMENT_TIMEOUT_MS, SEND_TIMEOUT_MS } from "@/lib/gmail/client"
 const ENV = {
   ALLOWED_DOMAIN: "vigor.test",
   APP_BASE_URL: "https://test.invalid",
-  COMPANY_POSTAL_ADDRESS: "Vigor Launchpad, 1 Main St, Springfield",
   UNSUBSCRIBE_SECRET: "u".repeat(32),
   SENDING_ENABLED: "true",
 };
@@ -217,18 +216,16 @@ describe("runTick: send path", () => {
     expect(camp.status).toBe("running");
   });
 
-  it("passes MIME with List-Unsubscribe, postal address, plain text and our Message-ID; no tracking", async () => {
+  it("passes MIME with plain text and our Message-ID; no List-Unsubscribe headers, no footer, no tracking", async () => {
     const s = await seed();
     const f = fakeSender();
     await runTick(deps(f.senderFor));
     const mime = decodeMime(f.calls[0].raw);
     expect(mime).toContain(`Message-ID: <${s.messageId}@vigor.test>`);
-    expect(mime).toMatch(
-      new RegExp(`List-Unsubscribe: <mailto:${mailboxEmail}\\?subject=unsubscribe>, <https://test\\.invalid/u/v1\\.`),
-    );
-    expect(mime).toContain("List-Unsubscribe-Post: List-Unsubscribe=One-Click");
+    expect(mime).not.toMatch(/List-Unsubscribe/i);
     expect(mime).toContain("Content-Type: text/plain");
-    expect(mime).toContain("Vigor Launchpad, 1 Main St, Springfield");
+    expect(mime).not.toMatch(/unsubscribe/i);
+    expect(mime).not.toContain("Vigor Launchpad, 1 Main St, Springfield");
     expect(mime).toContain(`To: ${s.email}`);
     expect(mime).toContain("From: Rita Rep <rita@vigor.test>");
     expect(mime).toContain("Hi Asha, a quick note about Acme.");
@@ -242,7 +239,7 @@ describe("runTick: send path", () => {
         [mailboxId, enabled, text, html],
       );
 
-    it("enabled: text part gets body, '-- ', signature, then the footer; never template-rendered", async () => {
+    it("enabled: text part gets body, '-- ', signature, nothing after; never template-rendered", async () => {
       await setSig(true, "Rita {{first_name}} Rep");
       await seed();
       const f = fakeSender();
@@ -250,15 +247,14 @@ describe("runTick: send path", () => {
       const mime = decodeMime(f.calls[0].raw);
       const body = mime.indexOf("Hi Asha, a quick note about Acme.");
       const sep = mime.search(/-- \r?\nRita \{\{first_name\}\} Rep/);
-      const footer = mime.indexOf("unsubscribe here");
       expect(body).toBeGreaterThan(-1);
       expect(sep).toBeGreaterThan(body);
-      expect(footer).toBeGreaterThan(sep);
+      expect(mime).not.toMatch(/unsubscribe/i);
       // The signature has markup, so even this plain-text template gets an HTML part (Task 12).
       expect(mime).toContain("Content-Type: text/html");
     });
 
-    it("Task 12: plain-text template + logo signature: HTML part with escaped body, logo and footer", async () => {
+    it("Task 12: plain-text template + logo signature: HTML part with escaped body and logo, no footer", async () => {
       const logo = '<img src="https://ci3.googleusercontent.com/mail-sig/AIorK4zLogo" width="96" height="96" alt="Logo">';
       await setSig(true, "Rita Rep", `<table cellpadding="0"><tbody><tr><td>${logo}</td><td>Rita Rep</td></tr></tbody></table>`);
       await seed();
@@ -271,16 +267,14 @@ describe("runTick: send path", () => {
       const htmlPart = mime.slice(i).split(/\r\n--/)[0];
       const body = htmlPart.indexOf("<p>Hi Asha, a quick note about Acme.");
       const img = htmlPart.indexOf(logo);
-      const footer = htmlPart.indexOf("unsubscribe here");
       expect(body).toBeGreaterThan(-1);
       expect(img).toBeGreaterThan(body);
-      expect(footer).toBeGreaterThan(img);
-      expect(htmlPart).toContain("Vigor Launchpad, 1 Main St, Springfield");
+      expect(htmlPart).not.toMatch(/unsubscribe|Springfield/i);
       // The text part is unchanged and carries no markup.
       const textPart = mime.slice(mime.indexOf("Content-Type: text/plain"), i);
       expect(textPart).toMatch(/-- \r?\nRita Rep/);
       expect(textPart).not.toMatch(/<img/i);
-      expect(mime).toContain("List-Unsubscribe-Post: List-Unsubscribe=One-Click");
+      expect(mime).not.toMatch(/List-Unsubscribe/i);
     });
 
     it("Task 12 M6: the signature image URL reaches the sent message byte-identical (never rendered)", async () => {
@@ -322,7 +316,7 @@ describe("runTick: send path", () => {
       await runTick(deps(f.senderFor));
       const mime = decodeMime(f.calls[0].raw);
       expect(mime).toContain("<b>Rita Rep</b>");
-      expect(mime.indexOf("<b>Rita Rep</b>")).toBeLessThan(mime.lastIndexOf("unsubscribe here"));
+      expect(mime).not.toMatch(/unsubscribe/i);
     });
 
     it("stored html is cleaned again at send time (no image even if the row was edited)", async () => {
@@ -921,7 +915,7 @@ describe("runTick: dry run and config", () => {
     expect(contact).toEqual({ status: "new", last_contacted_at: null });
   });
 
-  it.each(["ALLOWED_DOMAIN", "APP_BASE_URL", "COMPANY_POSTAL_ADDRESS", "UNSUBSCRIBE_SECRET"])(
+  it.each(["ALLOWED_DOMAIN", "APP_BASE_URL", "UNSUBSCRIBE_SECRET"])(
     "missing %s throws before any claim",
     async (key) => {
       const s = await seed();
@@ -1315,9 +1309,8 @@ describe("fix round 1", () => {
     expect(during).toMatchObject({ status: "sending" });
     const body = during!.body_text as string;
     expect(body.startsWith("Hi Asha, a quick note about Acme.")).toBe(true);
-    expect(body).toContain("-- \nRita Rep\nVigor");
-    expect(body).toContain("unsubscribe here: https://test.invalid/u/");
-    expect(body).toContain("Vigor Launchpad, 1 Main St, Springfield");
+    expect(body.endsWith("-- \nRita Rep\nVigor")).toBe(true);
+    expect(body).not.toMatch(/unsubscribe|Springfield/i);
     const mime = decodeMime(f.calls[0].raw);
     expect(mime.replace(/\r\n/g, "\n")).toContain(body.trim());
     expect((await msg(s.messageId)).body_text).toBe(body);
@@ -1953,15 +1946,14 @@ describe("Task 14: messages with attachments", () => {
     const mime = decodeMime(f.calls[0].raw);
     expect(mime).toMatch(/Content-Type: multipart\/mixed/i);
     expect(mime).toMatch(/Content-Type: multipart\/alternative/i);
-    expect(mime).toContain("List-Unsubscribe: <mailto:rita@vigor.test?subject=unsubscribe>, <https://test.invalid/u/");
-    expect(mime).toContain("List-Unsubscribe-Post: List-Unsubscribe=One-Click");
+    expect(mime).not.toMatch(/List-Unsubscribe/i);
     expect(mime).toMatch(/Content-Disposition: attachment; filename="?Q1 deck\.pdf"?/);
     expect(mime).toMatch(/Content-Type: image\/png; name=chart\.png/);
     expect(mime).toContain(PDF.toString("base64").slice(0, 40));
     const m = await msg(s.messageId);
     expect(m.status).toBe("sent");
     // body_text is still the text part only (Task 13).
-    expect(m.body_text).toContain("Vigor Launchpad, 1 Main St, Springfield");
+    expect(m.body_text).not.toMatch(/unsubscribe|Springfield/i);
     expect(m.body_text).not.toContain("JVBERi0"); // no base64 file content
   });
 

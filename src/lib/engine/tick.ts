@@ -142,9 +142,6 @@ const DOMAIN_CAP_LOCK = "domain_cap";
 
 interface Config {
   allowedDomain: string;
-  appBaseUrl: string;
-  postalAddress: string;
-  unsubSecret: string;
   domainCap: number;
   /** SENDING_ENABLED !== 'true': the dry-run sender is in use (outside production it always is). */
   dryRun: boolean;
@@ -167,14 +164,10 @@ function loadConfig(env: Env): Config {
     throw new Error("APP_BASE_URL is not a valid URL");
   }
   if (url.protocol !== "https:") throw new Error("APP_BASE_URL must be https");
-  const postalAddress = need("COMPANY_POSTAL_ADDRESS");
-  const unsubSecret = unsubscribeSecret(env); // throws UnsubscribeConfigError naming UNSUBSCRIBE_SECRET
-  makeUnsubToken("check@example.com", unsubSecret);
+  // No longer used to build links (no footer), but /u/ links in already-sent mail still need the secret.
+  makeUnsubToken("check@example.com", unsubscribeSecret(env)); // throws UnsubscribeConfigError naming UNSUBSCRIBE_SECRET
   return {
     allowedDomain,
-    appBaseUrl,
-    postalAddress,
-    unsubSecret,
     domainCap: domainCapFromEnv(env),
     dryRun: env.SENDING_ENABLED !== "true",
     production: env.VERCEL_ENV === "production",
@@ -872,9 +865,6 @@ async function prepare(
       subject: renderedSubject,
       text: text.output,
       ...(html ? { html: html.output } : {}),
-      unsubscribeUrl: `${cfg.appBaseUrl}/u/${makeUnsubToken(ctx.email, cfg.unsubSecret)}`,
-      unsubscribeMailto: `mailto:${mb.email}?subject=unsubscribe`,
-      postalAddress: cfg.postalAddress,
       ...(signature ? { signature } : {}),
       messageId: rfc822,
       ...(files.length

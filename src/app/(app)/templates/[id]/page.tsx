@@ -38,7 +38,6 @@ export default async function TemplatePage({ params }: { params: Promise<{ id: s
         liveCampaigns={template?.live_campaigns ?? 0}
         contacts={contacts}
         sender={sender}
-        postalAddress={process.env.COMPANY_POSTAL_ADDRESS?.trim() || null}
         attachments={attachments}
       />
     </>

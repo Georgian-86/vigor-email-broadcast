@@ -9,18 +9,18 @@ const base = {
   to: "lead@example.com",
   subject: "Hi",
   text: "Hello there",
-  postalAddress: "1 Main St",
 };
 
 describe("EmailPreview signature", () => {
-  it("shows the signature between the body and the compliance footer", () => {
+  it("shows the signature after the body, with no footer", () => {
     const html = renderToStaticMarkup(<EmailPreview {...base} signature={{ text: "Maya Chen\nSales", html: "<b>Maya</b>" }} />);
     const body = html.indexOf("Hello there");
     const sig = html.indexOf("-- \nMaya Chen\nSales");
-    const footer = html.indexOf("Added automatically to every email");
     expect(body).toBeGreaterThan(-1);
     expect(sig).toBeGreaterThan(body);
-    expect(footer).toBeGreaterThan(sig);
+    expect(html).not.toContain("Added automatically to every email");
+    expect(html).not.toMatch(/unsubscribe|Postal address/i);
+    expect(html).not.toContain("<footer");
   });
 
   it("no signature: no separator", () => {

@@ -17,7 +17,6 @@ import { NO_MEDIA } from "../helpers/sender";
 const ENV = {
   ALLOWED_DOMAIN: "vigor.test",
   APP_BASE_URL: "https://test.invalid",
-  COMPANY_POSTAL_ADDRESS: "Vigor Launchpad, 1 Main St, Springfield",
   UNSUBSCRIBE_SECRET: "u".repeat(32),
   SENDING_ENABLED: "false",
 };
@@ -245,9 +244,8 @@ describe("testMailbox", () => {
     const mime = Buffer.from(raws[0], "base64url").toString("utf8").replace(/=\r?\n/g, "");
     expect(mime).toMatch(/^To: maya@vigor\.test$/m);
     expect(mime).toMatch(/^Subject: Vigor Outreach connection test$/m);
-    expect(mime).toMatch(/^List-Unsubscribe: /m);
-    expect(mime).toMatch(/^List-Unsubscribe-Post: List-Unsubscribe=One-Click$/m);
-    expect(mime).toContain("Vigor Launchpad, 1 Main St, Springfield");
+    expect(mime).not.toMatch(/List-Unsubscribe/i);
+    expect(mime).not.toMatch(/unsubscribe|Springfield/i);
     expect(mime).toContain("text/plain");
   });
 
@@ -420,9 +418,9 @@ describe("testMailbox", () => {
     expect(config.ok).toBe(false);
     expect(config.error).toMatch(/credentials|configured/i);
 
-    const missing = await testMailbox(admin, id, { env: { ...ENV, COMPANY_POSTAL_ADDRESS: "" } });
-    expect(missing.ok).toBe(false);
-    expect(missing.error).toMatch(/COMPANY_POSTAL_ADDRESS/);
+    // No footer any more: the test message needs no postal address (ENV does not set one).
+    const noPostal = await testMailbox(admin, id, { env: { ...ENV, COMPANY_POSTAL_ADDRESS: "" } });
+    expect(noPostal.error ?? "").not.toMatch(/COMPANY_POSTAL_ADDRESS/);
 
     const none = await testMailbox(admin, "00000000-0000-0000-0000-000000000000", { env: ENV });
     expect(none).toMatchObject({ ok: false });

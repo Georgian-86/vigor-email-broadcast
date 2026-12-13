@@ -20,7 +20,6 @@ export interface TemplatePreviewProps {
   html: string | null;
   contacts: PreviewContact[];
   sender: { name: string; email: string };
-  postalAddress: string | null;
   /** The sending mailbox's enabled Gmail signature; never template-rendered. */
   signature?: { text: string; html: string } | null;
   /** Shown when there are no contacts to preview with. */
@@ -44,7 +43,6 @@ export function TemplatePreview({
   html,
   contacts,
   sender,
-  postalAddress,
   signature,
   emptyHint,
   attachments = [],
@@ -119,7 +117,6 @@ export function TemplatePreview({
         text={r.text.output}
         html={r.html?.output ?? null}
         view={shown}
-        postalAddress={postalAddress}
         signature={signature}
       />
       {attachments.length > 0 && <AttachmentList files={attachments} />}

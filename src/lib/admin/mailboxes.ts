@@ -16,7 +16,6 @@ import {
 import { loadAuths } from "@/lib/gmail/oauth-store";
 import { MimeError, buildMime } from "@/lib/gmail/mime";
 import { MAILBOX_HARD_CAP } from "@/lib/engine/pacing";
-import { UnsubscribeConfigError, makeUnsubToken, unsubscribeSecret } from "@/lib/unsubscribe/token";
 import { AdminValidationError } from "./errors";
 
 export { AdminValidationError } from "./errors";
@@ -176,7 +175,6 @@ export function readable(err: unknown): string {
     return `Google refused to let the app act as this mailbox (${err.oauthError}). Check domain-wide delegation for the Gmail scopes and that the mailbox exists and is active.`;
   if (err instanceof NotAllowedMailbox) return "This mailbox is not on the allowed domain.";
   if (err instanceof SendingDisabled) return "Sending is turned off in this environment.";
-  if (err instanceof UnsubscribeConfigError) return "UNSUBSCRIBE_SECRET is not configured in this environment.";
   if (err instanceof MimeError) return `The test message could not be built: ${err.message}.`;
   if (err instanceof GmailSendError)
     return `Gmail rejected the test message${err.status ? ` (HTTP ${err.status})` : ""}. Check the mailbox is a real, active user.`;
@@ -213,13 +211,6 @@ export async function testMailbox(
     const auth: MailboxAuth = loaded.auth ?? { mode: "dwd" };
     connectedAt = auth.mode === "oauth" ? (auth.connectedAt ?? null) : null;
 
-    const need = (key: string) => {
-      const v = env[key]?.trim();
-      if (!v) throw new MimeError(`${key} is not set`);
-      return v;
-    };
-    const postalAddress = need("COMPANY_POSTAL_ADDRESS");
-    const base = need("APP_BASE_URL").replace(/\/+$/, "");
     const domain = (env.ALLOWED_DOMAIN ?? "").trim().toLowerCase();
     if (!domain) throw new MimeError("ALLOWED_DOMAIN is not set");
 
@@ -236,9 +227,6 @@ export async function testMailbox(
       to: row.owner_email,
       subject: "Vigor Outreach connection test",
       text: "This is a connection test from Vigor Outreach. If you can read this, the mailbox is connected. No action is needed.",
-      unsubscribeUrl: `${base}/u/${makeUnsubToken(row.owner_email, unsubscribeSecret(env))}`,
-      unsubscribeMailto: `mailto:${row.email}?subject=unsubscribe`,
-      postalAddress,
       messageId: `<test-${Date.now().toString(36)}@${domain}>`,
     });
     await sender.send(raw);

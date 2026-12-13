@@ -41,7 +41,6 @@ export function TemplateForm({
   liveCampaigns,
   contacts,
   sender,
-  postalAddress,
   attachments = [],
 }: {
   template: Draft | null;
@@ -49,7 +48,6 @@ export function TemplateForm({
   liveCampaigns: number;
   contacts: PreviewContact[];
   sender: { name: string; email: string; signature: { text: string; html: string } | null };
-  postalAddress: string | null;
   /** Task 14: the saved template's files (attachments belong to the template). */
   attachments?: TemplateAttachment[];
 }) {
@@ -272,7 +270,6 @@ export function TemplateForm({
           html={withHtml ? html : null}
           contacts={contacts}
           sender={sender}
-          postalAddress={postalAddress}
           signature={sender.signature}
           attachments={attachments}
         />

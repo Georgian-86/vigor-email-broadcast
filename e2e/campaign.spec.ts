@@ -206,8 +206,8 @@ for (const theme of THEMES) {
       await expect(checks).toContainText("{{first_name}} has no fallback");
       const preview = page.getByRole("article", { name: "Email preview" });
       await expect(preview).toContainText(/Hi [A-Z][a-z]+,/);
-      await expect(preview).toContainText("Added automatically to every email");
-      await expect(preview).toContainText("210 Harbor Street");
+      await expect(preview).not.toContainText("Added automatically to every email");
+      await expect(preview).not.toContainText("unsubscribe");
       await settle(page);
       await shot(page, `template-editor-${theme}`);
 

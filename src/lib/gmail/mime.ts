@@ -9,13 +9,9 @@ export type OutgoingMail = {
   subject: string;
   text: string;
   html?: string;
-  unsubscribeUrl: string;
-  unsubscribeMailto: string;
-  /** Company postal address; rendered in the compliance footer (CAN-SPAM). */
-  postalAddress: string;
   /**
    * The mailbox's cleaned Gmail signature (signature-policy.ts), never template-rendered. buildMime
-   * places it: body, a "-- " line, the signature, then the compliance footer (always last). When
+   * places it: body, a "-- " line, the signature; nothing follows it. When
    * the html is non-empty and the template has no HTML body, an HTML part is built for it from the
    * escaped text body (plainTextToHtml), so the signature (logo, table layout) is sent as HTML.
    */
@@ -24,8 +20,8 @@ export type OutgoingMail = {
   references?: string;
   messageId: string;
   /**
-   * Task 14: template attachments (verified bytes from the attachment cache). The text, HTML,
-   * signature and footer are unchanged; the files go after them in multipart/mixed.
+   * Task 14: template attachments (verified bytes from the attachment cache). The text, HTML
+   * and signature are unchanged; the files go after them in multipart/mixed.
    */
   attachments?: { filename: string; contentType: string; content: Buffer }[];
 };
@@ -53,18 +49,6 @@ function assertNoLineBreak(field: string, value: string | undefined): void {
   }
 }
 
-function assertHttps(url: string): void {
-  let u: URL;
-  try {
-    u = new URL(url);
-  } catch {
-    throw new MimeError("unsubscribeUrl must be a valid https URL");
-  }
-  if (u.protocol !== "https:" || /[\s<>]/.test(url)) {
-    throw new MimeError("unsubscribeUrl must be a valid https URL");
-  }
-}
-
 /** Exactly one non-group address; returns the bare address (display name dropped). */
 function singleRecipient(to: string): string {
   const parsed = addressparser(to);
@@ -81,15 +65,15 @@ const normaliseMessageId = (id: string) => `<${id.trim().replace(/^<+|>+$/g, "")
 
 /**
  * Builds the RFC 5322 message and returns it base64url-encoded (Gmail `raw`).
- * Owns the compliance footer (opt-out line + postal address) so no caller can omit it.
+ * No compliance footer and no List-Unsubscribe headers (owner decision 2026-12-13): the message is
+ * the body, then the signature when there is one.
  */
 export async function buildMime(m: OutgoingMail): Promise<string> {
   return (await buildMimeWithText(m)).raw;
 }
 
 /**
- * buildMime, plus the exact plain-text part it put in the message (body, signature, opt-out line
- * and postal address). The tick stores that text as messages.body_text for the recent-contact preview.
+ * buildMime, plus the exact plain-text part it put in the message (body, then the signature). The tick stores that text as messages.body_text for the recent-contact preview.
  */
 export async function buildMimeWithText(m: OutgoingMail): Promise<{ raw: string; text: string }> {
   const { rfc822, text } = await buildMimeMessage(m);
@@ -121,28 +105,17 @@ export async function buildMimeMessage(m: OutgoingMail): Promise<{ rfc822: Buffe
     ["messageId", m.messageId],
     ["inReplyTo", m.inReplyTo],
     ["references", m.references],
-    ["unsubscribeUrl", m.unsubscribeUrl],
-    ["unsubscribeMailto", m.unsubscribeMailto],
   ] as const) {
     assertNoLineBreak(field, value);
   }
   if (!m.text || !m.text.trim()) throw new MimeError("text must not be empty");
-  if (!m.postalAddress || !m.postalAddress.trim()) {
-    throw new MimeError("postalAddress must not be empty");
-  }
-  assertHttps(m.unsubscribeUrl);
   assertAttachments(m.attachments);
-  if (!/^mailto:[^\s<>,]+$/i.test(m.unsubscribeMailto)) {
-    throw new MimeError("unsubscribeMailto must be a mailto: URI");
-  }
 
   const recipient = singleRecipient(m.to);
-  const address = m.postalAddress.trim();
-  const optOut = `If you'd rather not hear from me, unsubscribe here: ${m.unsubscribeUrl}`;
   const sigText = m.signature?.text.replace(/\s+$/, "").replace(/^\s*\n/, "");
   const sig = sigText ? { text: sigText, html: m.signature?.html.trim() || "" } : undefined;
-  const textSig = sig ? `-- \n${sig.text}\n\n` : "";
-  const text = `${m.text.replace(/\s+$/, "")}\n\n${textSig}${optOut}\n${address}\n`;
+  const textSig = sig ? `\n\n-- \n${sig.text}` : "";
+  const text = `${m.text.replace(/\s+$/, "")}${textSig}`;
   // Both parts carry the signature: without cleaned html, the HTML part gets the escaped text.
   const sigHtmlBody = sig ? sig.html || escapeHtml(sig.text).replace(/\r?\n/g, "<br>") : "";
   const htmlSig = sig ? `\n<div>-- <br>\n${sigHtmlBody}</div>` : "";
@@ -151,9 +124,7 @@ export async function buildMimeMessage(m: OutgoingMail): Promise<{ rfc822: Buffe
   const html =
     htmlBody === undefined
       ? undefined
-      : `${htmlBody}${htmlSig}\n<p>If you'd rather not hear from me, ` +
-        `<a href="${escapeHtml(m.unsubscribeUrl)}">unsubscribe here</a>.</p>\n` +
-        `<p>${escapeHtml(address).replace(/\r?\n/g, "<br>")}</p>\n`;
+      : `${htmlBody}${htmlSig}`;
 
   const composer = new MailComposer({
     from: { name: m.from.name, address: m.from.email },
@@ -164,11 +135,6 @@ export async function buildMimeMessage(m: OutgoingMail): Promise<{ rfc822: Buffe
     messageId: normaliseMessageId(m.messageId),
     ...(m.inReplyTo ? { inReplyTo: m.inReplyTo } : {}),
     ...(m.references ? { references: m.references } : {}),
-    headers: {
-      // prepared: keep mailto-first ordering verbatim, no re-encoding.
-      "List-Unsubscribe": { prepared: true, value: `<${m.unsubscribeMailto}>, <${m.unsubscribeUrl}>` },
-      "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
-    },
     attachments: m.attachments?.map((a) => ({
       filename: a.filename,
       contentType: a.contentType,

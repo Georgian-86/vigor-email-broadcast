@@ -30,9 +30,9 @@
     "semantic_hash": ""
   },
   "CLAUDE.md": {
-    "mtime": 1797082107.9938035,
-    "seen": 1797082616.4437838,
-    "ast_hash": "b0b1a06e6a7eaf1102481623018d9e75",
+    "mtime": 1797179741.578139,
+    "seen": 1797179860.4455385,
+    "ast_hash": "7d139b4ef172b1982159d36d9bf9aeba",
     "semantic_hash": ""
   },
   "docs/01-PRD.md": {
@@ -42,9 +42,9 @@
     "semantic_hash": ""
   },
   "docs/02-architecture.md": {
-    "mtime": 1797169158.7936003,
-    "seen": 1797169324.242434,
-    "ast_hash": "4f3e31bd258fa0040a206303cbc88d4b",
+    "mtime": 1797179741.5733006,
+    "seen": 1797179860.4455593,
+    "ast_hash": "c1cbe0de4d77561575bc3c3e8915e5dc",
     "semantic_hash": ""
   },
   "docs/superpowers/plans/2026-12-05-phase1-mvp-send.md": {
@@ -840,9 +840,9 @@
     "semantic_hash": ""
   },
   "src/lib/gmail/mime.ts": {
-    "mtime": 1797168820.953886,
-    "seen": 1797168915.3452332,
-    "ast_hash": "89cfb63ef06e2cf9ce7e8d11359b6c81",
+    "mtime": 1797179562.6118772,
+    "seen": 1797179860.4432147,
+    "ast_hash": "a5eff1f59a3396349254aeda5cf1b53b",
     "semantic_hash": ""
   },
   "tests/gmail/client.test.ts": {
@@ -852,9 +852,9 @@
     "semantic_hash": ""
   },
   "tests/gmail/mime.test.ts": {
-    "mtime": 1797168875.5819118,
-    "seen": 1797168915.3467243,
-    "ast_hash": "4283c7d651f680f669b8875ad02b71ad",
+    "mtime": 1797179578.6796868,
+    "seen": 1797179860.4447198,
+    "ast_hash": "ef40505c259a0fffd34556639fd8d9f9",
     "semantic_hash": ""
   },
   "e2e/unsubscribe.spec.ts": {
@@ -1008,21 +1008,21 @@
     "semantic_hash": ""
   },
   "src/lib/engine/tick.ts": {
-    "mtime": 1797169128.9551756,
-    "seen": 1797169324.238709,
-    "ast_hash": "7a6d177e62032e87a0a1936728284a02",
+    "mtime": 1797179595.800035,
+    "seen": 1797179860.4430883,
+    "ast_hash": "ab8a002be988ef170bfb66bf7e79f249",
     "semantic_hash": ""
   },
   "tests/engine/tick.int.test.ts": {
-    "mtime": 1797169117.0037813,
-    "seen": 1797169324.240996,
-    "ast_hash": "6bf275d21ee621431de894f00a7e9048",
+    "mtime": 1797179664.4527454,
+    "seen": 1797179860.4446588,
+    "ast_hash": "a62f59f3d26e9e9d4231e9241567a812",
     "semantic_hash": ""
   },
   "e2e/campaign.spec.ts": {
-    "mtime": 1797178907.5875776,
-    "seen": 1797179217.0136738,
-    "ast_hash": "77a1a808f06b0b0764feb647cc6e6c0f",
+    "mtime": 1797179658.9550385,
+    "seen": 1797179860.4398007,
+    "ast_hash": "8bf3acf9e6c87da2c88d60627438104e",
     "semantic_hash": ""
   },
   "src/app/(app)/campaigns/[id]/campaign-controls.tsx": {
@@ -1062,9 +1062,9 @@
     "semantic_hash": ""
   },
   "src/app/(app)/campaigns/new/page.tsx": {
-    "mtime": 1797179301.2535646,
-    "seen": 1797179515.1950839,
-    "ast_hash": "c3ffb275d4726300b711c4da02a1b52f",
+    "mtime": 1797179637.7507634,
+    "seen": 1797179860.4404454,
+    "ast_hash": "1d41371cb05c671516cdbec23bb7d20e",
     "semantic_hash": ""
   },
   "src/app/(app)/campaigns/new/review-step.tsx": {
@@ -1092,9 +1092,9 @@
     "semantic_hash": ""
   },
   "src/app/(app)/campaigns/new/template-step.tsx": {
-    "mtime": 1797142163.5731564,
-    "seen": 1797142623.878533,
-    "ast_hash": "a8a7875bcde72d74e8a66c61833e661c",
+    "mtime": 1797179617.6528847,
+    "seen": 1797179860.440544,
+    "ast_hash": "5031d7cbd242253834ae74ccff6cc4f4",
     "semantic_hash": ""
   },
   "src/app/(app)/campaigns/new/unresolved.tsx": {
@@ -1122,15 +1122,15 @@
     "semantic_hash": ""
   },
   "src/app/(app)/templates/[id]/page.tsx": {
-    "mtime": 1797142126.76443,
-    "seen": 1797142623.8788505,
-    "ast_hash": "2fe8b896ed7beeb8e234d7dee1933274",
+    "mtime": 1797179617.6514955,
+    "seen": 1797179860.440932,
+    "ast_hash": "41a86ef40b2b4574e2c02e5a687a85d1",
     "semantic_hash": ""
   },
   "src/app/(app)/templates/[id]/template-form.tsx": {
-    "mtime": 1797142126.7641993,
-    "seen": 1797142623.8788521,
-    "ast_hash": "84c4eb06ed783a15ad82e00da9c0d693",
+    "mtime": 1797179617.6518805,
+    "seen": 1797179860.4409337,
+    "ast_hash": "8073a5ecd71aa44de10b22642a1f0fd4",
     "semantic_hash": ""
   },
   "src/app/(app)/templates/actions.ts": {
@@ -1158,15 +1158,15 @@
     "semantic_hash": ""
   },
   "src/components/templates/template-preview.tsx": {
-    "mtime": 1797142233.8284953,
-    "seen": 1797142623.8795574,
-    "ast_hash": "23d8105a6e946b65d31b8932c5926e23",
+    "mtime": 1797179617.6511703,
+    "seen": 1797179860.441764,
+    "ast_hash": "b6c1aedeaeb90939656fa26fdf83bef0",
     "semantic_hash": ""
   },
   "src/components/ui/email-preview.tsx": {
-    "mtime": 1797084186.8337667,
-    "seen": 1797084419.2147174,
-    "ast_hash": "ed2e05239979492e4c649374a29a36d4",
+    "mtime": 1797179637.7533329,
+    "seen": 1797179860.4419136,
+    "ast_hash": "92805a198103431f95586c5847f37374",
     "semantic_hash": ""
   },
   "src/components/ui/template-editor.tsx": {
@@ -1254,9 +1254,9 @@
     "semantic_hash": ""
   },
   "tests/campaign/schedule.int.test.ts": {
-    "mtime": 1797143859.7967954,
-    "seen": 1797144116.4293723,
-    "ast_hash": "71062226aa7e2ad479f28143b9f660de",
+    "mtime": 1797179664.4546947,
+    "seen": 1797179860.4443994,
+    "ast_hash": "eb7933bad69d0c529ef93a144f55c47f",
     "semantic_hash": ""
   },
   "tests/template/highlight.test.ts": {
@@ -1512,9 +1512,9 @@
     "semantic_hash": ""
   },
   "src/lib/admin/mailboxes.ts": {
-    "mtime": 1797082175.803517,
-    "seen": 1797082616.4413884,
-    "ast_hash": "d9ed1b552f9e308bf0611e23a1ceb412",
+    "mtime": 1797179640.363431,
+    "seen": 1797179860.442343,
+    "ast_hash": "d77c6e4ef605bdee68d7f64f554867c3",
     "semantic_hash": ""
   },
   "src/lib/admin/queries.ts": {
@@ -1536,9 +1536,9 @@
     "semantic_hash": ""
   },
   "tests/admin/actions.int.test.ts": {
-    "mtime": 1797141457.8322437,
-    "seen": 1797142623.8811843,
-    "ast_hash": "4f50285d9e0243f1c0ee9162be99fdb3",
+    "mtime": 1797179664.474963,
+    "seen": 1797179860.443956,
+    "ast_hash": "c373aa2d745f489b6a998a6298e13749",
     "semantic_hash": ""
   },
   "e2e/__screenshots__/admin-mailboxes-dark.png": {
@@ -1854,9 +1854,9 @@
     "semantic_hash": ""
   },
   "tests/ui/email-preview.test.tsx": {
-    "mtime": 1797084170.7814717,
-    "seen": 1797084419.217647,
-    "ast_hash": "4d88600940b2765fb18787f2c023b2d9",
+    "mtime": 1797179658.9544463,
+    "seen": 1797179860.4453263,
+    "ast_hash": "43dc595c0f05a5d242d8c625fa2e56e3",
     "semantic_hash": ""
   },
   "e2e/contacts.spec.ts": {

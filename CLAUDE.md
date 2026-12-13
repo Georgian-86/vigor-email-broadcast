@@ -6,7 +6,7 @@ Internal cold-email tool for Vigor Launchpad: reps send templated 1:1 outreach f
 - Stack: Next.js 15 + TypeScript on Vercel, Supabase (Postgres/Auth/Storage/pg_cron), Gmail API via domain-wide delegation.
 
 ## Non-negotiable invariants
-- Every outgoing message has List-Unsubscribe + List-Unsubscribe-Post headers, a plain-text part and the postal address.
+- Every outgoing message has a plain-text part. No List-Unsubscribe headers and no footer (owner decision 2026-12-13: Primary-tab placement; company details live in the rep's signature). Unsubscribe links in already-sent mail keep working.
 - No open/click tracking, ever. Suppression is re-checked right before each send.
 - Caps: <=100/mailbox/day, warm-up ramp [20,40,70,100], domain cap 500/day, gap drawn 25–30 s + ≤5 s tick latency ≈ 25–35 s (owner decision 2026-12-12).
 - At-most-once delivery: never auto-retry a message that may have reached Gmail.

@@ -24,14 +24,12 @@ export function TemplateStep({
   selectedId,
   contacts,
   sender,
-  postalAddress,
 }: {
   campaignId: string;
   templates: TemplateOption[];
   selectedId: string | null;
   contacts: PreviewContact[];
   sender: { name: string; email: string; signature: { text: string; html: string } | null };
-  postalAddress: string | null;
 }) {
   const router = useRouter();
   const [templateId, setTemplateId] = React.useState(selectedId ?? templates[0]?.id ?? "");
@@ -125,7 +123,6 @@ export function TemplateStep({
             html={tpl.body_html}
             contacts={contacts}
             sender={sender}
-            postalAddress={postalAddress}
             signature={sender.signature}
             emptyHint="Add contacts in the first step to preview with their details."
             attachments={tpl.attachments}
