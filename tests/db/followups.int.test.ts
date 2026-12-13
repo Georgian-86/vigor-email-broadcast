@@ -127,8 +127,10 @@ describe("0013 check constraints", () => {
     await expect(step(1, 0)).rejects.toMatchObject({ code: "23514" });
     await expect(step(1, 31)).rejects.toMatchObject({ code: "23514" });
     await expect(step(1, 1)).resolves.toBeDefined();
+    await step(2, 2);
+    await step(3, 3);
     await expect(step(4, 30)).resolves.toBeDefined();
-    await expect(step(5, 30)).rejects.toMatchObject({ code: "23514" });
+    await expect(step(5, 31)).rejects.toMatchObject({ code: "23514" });
   });
 
   it("messages: step_no 0..4 and a nullable reply_checked_at", async () => {
@@ -179,9 +181,9 @@ describe("0013 campaign_steps guard", () => {
       q("insert into campaign_steps (campaign_id, step_no, template_id, delay_days) values ($1, 1, $2, 1)", [c, t]);
     await expect(add(await campaign({ delays: [], status: "draft", mode: "draft" }))).rejects.toThrow(/followup_draft_mode/);
     await expect(add(await campaign({ delays: [], status: "running", mode: "draft" }))).rejects.toThrow(/followup_draft_mode/);
-    await expect(add(await campaign({ delays: [], status: "completed" }))).rejects.toThrow(/followup_campaign_closed/);
     await expect(add(await campaign({ delays: [], status: "cancelled" }))).rejects.toThrow(/followup_campaign_closed/);
-    for (const status of ["draft", "scheduled", "running", "paused"]) {
+    // completed is not final: adding contacts reopens it to running.
+    for (const status of ["draft", "scheduled", "running", "paused", "completed"]) {
       await expect(add(await campaign({ delays: [], status }))).resolves.toBeDefined();
     }
     // Live edits of follow-ups are allowed; removing one is always allowed.
@@ -430,6 +432,149 @@ describe("0013 enqueue_due_followups", () => {
     expect(who).not.toContain("authenticated");
     expect(who).not.toContain("anon");
     expect(who).not.toContain("PUBLIC");
+  });
+});
+
+describe("0013 campaign_steps shape (deferred, checked at commit)", () => {
+  it("follow-ups must be contiguous 1..n with strictly increasing delays", async () => {
+    const c = await campaign({ delays: [], status: "running" });
+    const t = await template();
+    const add = (n: number, d: number) =>
+      q("insert into campaign_steps (campaign_id, step_no, template_id, delay_days) values ($1, $2, $3, $4)", [c, n, t, d]);
+    await expect(add(2, 3)).rejects.toThrow(/followup_steps_shape/); // gap: no step 1
+    await add(1, 3);
+    await expect(add(2, 3)).rejects.toThrow(/followup_steps_shape/); // not increasing
+    await expect(add(2, 2)).rejects.toThrow(/followup_steps_shape/);
+    await add(2, 4);
+    await expect(q("update campaign_steps set delay_days = 5 where campaign_id = $1 and step_no = 1", [c])).rejects.toThrow(
+      /followup_steps_shape/,
+    );
+    await expect(q("delete from campaign_steps where campaign_id = $1 and step_no = 1", [c])).rejects.toThrow(
+      /followup_steps_shape/,
+    );
+    // Checked at commit: a transaction may pass through a bad shape.
+    const cl = await pool.connect();
+    try {
+      await cl.query("begin");
+      await cl.query("update campaign_steps set delay_days = 10 where campaign_id = $1 and step_no = 2", [c]);
+      await cl.query("update campaign_steps set delay_days = 8 where campaign_id = $1 and step_no = 1", [c]);
+      await cl.query("commit");
+    } finally {
+      cl.release();
+    }
+    expect((await q<{ delay_days: number }>("select delay_days from campaign_steps where campaign_id = $1 order by step_no", [c])).map((r) => r.delay_days)).toEqual([0, 8, 10]);
+  });
+
+  it("removing a step by any path cancels its queued messages (step_removed)", async () => {
+    const c = await campaign({ delays: [1, 2] });
+    const cc = await member(c);
+    await msg(cc, 0, "sent", 100);
+    await msg(cc, 1, "sent", 70);
+    const queued = await msg(cc, 2, "queued");
+    const other = await member(c);
+    await msg(other, 0, "sent", 30);
+    const kept = await msg(other, 1, "queued");
+    await q("delete from campaign_steps where campaign_id = $1 and step_no = 2", [c]);
+    const st = async (id: string) =>
+      (await q<{ status: string; error: string | null }>("select status, error from messages where id = $1", [id]))[0];
+    expect(await st(queued)).toEqual({ status: "cancelled", error: "step_removed" });
+    expect(await st(kept)).toEqual({ status: "queued", error: null });
+    const ev = await q<{ entity_id: string; payload: { error: string } }>(
+      "select entity_id, payload from events where type = 'message.cancelled'",
+    );
+    expect(ev).toEqual([{ entity_id: queued, payload: { error: "step_removed" } }]);
+  });
+});
+
+describe("0013 enqueue_due_followups vs a concurrent step edit", () => {
+  it("never inserts a step removed, or re-timed, in a transaction that has not committed yet", async () => {
+    const c = await campaign({ delays: [1, 3] });
+    const cc = await member(c);
+    await msg(cc, 0, "sent", 80);
+    await msg(cc, 1, "sent", 50);
+    // Step 2 is due now (72 h after step 0). An editor (setFollowupSteps' lock order) removes it…
+    const editor = await pool.connect();
+    try {
+      await editor.query("begin");
+      await editor.query("select 1 from campaigns where id = $1 for update", [c]);
+      await editor.query("delete from campaign_steps where campaign_id = $1 and step_no = 2", [c]);
+      // …while the materialiser runs: the locked campaign is skipped, not read from a stale snapshot.
+      expect(await enqueue()).toBe(0);
+      await editor.query("commit");
+    } finally {
+      editor.release();
+    }
+    expect(await enqueue()).toBe(0);
+    expect((await rows(cc)).map((r) => r.step_no)).toEqual([0, 1]);
+
+    // Re-timed to day 5 (not due yet): same outcome while uncommitted and after.
+    await q("insert into campaign_steps (campaign_id, step_no, template_id, delay_days) values ($1, 2, $2, 3)", [
+      c,
+      await template(),
+    ]);
+    const editor2 = await pool.connect();
+    try {
+      await editor2.query("begin");
+      await editor2.query("select 1 from campaigns where id = $1 for update", [c]);
+      await editor2.query("update campaign_steps set delay_days = 5 where campaign_id = $1 and step_no = 2", [c]);
+      expect(await enqueue()).toBe(0);
+      await editor2.query("commit");
+    } finally {
+      editor2.release();
+    }
+    expect(await enqueue()).toBe(0);
+    expect(await rows(cc)).toHaveLength(2);
+  });
+
+  it("an edit that starts while the materialiser holds the campaign waits, then sees its row", async () => {
+    const c = await campaign({ delays: [1, 3] });
+    const cc = await member(c);
+    await msg(cc, 0, "sent", 80);
+    await msg(cc, 1, "sent", 50);
+    const mat = await pool.connect();
+    const editor = await pool.connect();
+    try {
+      await mat.query("begin");
+      expect((await mat.query<{ n: number }>("select enqueue_due_followups() as n")).rows[0].n).toBe(1);
+      await editor.query("begin");
+      await editor.query("set lock_timeout = '200ms'");
+      // The editor's campaign lock conflicts with the materialiser's share lock.
+      await expect(editor.query("select 1 from campaigns where id = $1 for update", [c])).rejects.toMatchObject({
+        code: "55P03",
+      });
+      await editor.query("rollback");
+      await mat.query("commit");
+    } finally {
+      mat.release();
+      editor.release();
+    }
+    // After the materialiser commits, removing step 2 cancels the row it made.
+    await q("delete from campaign_steps where campaign_id = $1 and step_no = 2", [c]);
+    expect((await rows(cc)).map((r) => [r.step_no, r.status])).toEqual([
+      [0, "sent"],
+      [1, "sent"],
+      [2, "cancelled"],
+    ]);
+  });
+
+  it("skips campaigns without follow-up steps", async () => {
+    const c = await campaign({ delays: [] });
+    await msg(await member(c), 0, "sent", 300);
+    const live = await campaign({ delays: [1] });
+    const cl = await pool.connect();
+    try {
+      // Not even locked: an editor on a campaign without follow-ups never waits on the materialiser.
+      await cl.query("begin");
+      expect((await cl.query<{ n: number }>("select enqueue_due_followups() as n")).rows[0].n).toBe(0);
+      await expect(q("select 1 from campaigns where id = $1 for update nowait", [c])).resolves.toBeDefined();
+      // A campaign with follow-ups is held for the run.
+      await expect(q("select 1 from campaigns where id = $1 for update nowait", [live])).rejects.toMatchObject({
+        code: "55P03",
+      });
+      await cl.query("commit");
+    } finally {
+      cl.release();
+    }
   });
 });
 

@@ -147,9 +147,9 @@ describe("setFollowupSteps", () => {
     const drafting = await createDraftCampaign(rep, { name: "d", mailboxId: mailbox });
     await setCampaignMode(rep, drafting, "draft");
     await expect(setFollowupSteps(rep, drafting, one)).rejects.toMatchObject({ code: "followups_draft_mode" });
-    for (const status of ["completed", "cancelled"]) {
-      await expect(setFollowupSteps(rep, await camp(status), one)).rejects.toMatchObject({ code: "not_editable" });
-    }
+    await expect(setFollowupSteps(rep, await camp("cancelled"), one)).rejects.toMatchObject({ code: "not_editable" });
+    // completed is not final (adding contacts reopens it), so its follow-ups stay editable.
+    await expect(setFollowupSteps(rep, await camp("completed"), one)).resolves.toBeDefined();
     await expect(setFollowupSteps(otherRep, await camp(), one)).rejects.toMatchObject({ code: "not_found" });
     await expect(setFollowupSteps(rep, "not-a-uuid", one)).rejects.toMatchObject({ code: "not_found" });
   });
@@ -220,6 +220,42 @@ describe("setFollowupSteps", () => {
       "select entity_id, payload from events where type = 'message.cancelled'",
     );
     expect(ev.map((e) => e.payload.error)).toEqual(["step_removed"]);
+  });
+
+  it("waits for a materialiser run that holds the campaign, then cancels the row it queued", async () => {
+    const c = await camp("running");
+    const t = await tpl(rep);
+    await setFollowupSteps(rep, c, [
+      { delayDays: 1, templateId: t },
+      { delayDays: 3, templateId: t },
+    ]);
+    const co = (await q<{ id: string }>("insert into contacts (email) values ($1) returning id", [`p${seq++}@example.org`]))[0].id;
+    const cc = (await q<{ id: string }>("insert into campaign_contacts (campaign_id, contact_id) values ($1, $2) returning id", [c, co]))[0].id;
+    for (const [step, h] of [
+      [0, 80],
+      [1, 50],
+    ]) {
+      await q(
+        `insert into messages (campaign_contact_id, step_no, mailbox_id, due_at, status, sent_at)
+         values ($1, $2, $3, now(), 'sent', now() - make_interval(hours => $4))`,
+        [cc, step, mailbox, h],
+      );
+    }
+    const mat = await pool.connect();
+    let edit: Promise<{ steps: number; cancelled: number }>;
+    try {
+      await mat.query("begin");
+      expect((await mat.query<{ n: number }>("select enqueue_due_followups() as n")).rows[0].n).toBe(1);
+      edit = setFollowupSteps(rep, c, [{ delayDays: 1, templateId: t }]);
+      await new Promise((r) => setTimeout(r, 200)); // the edit is now blocked on the campaign lock
+      await mat.query("commit");
+    } finally {
+      mat.release();
+    }
+    expect(await edit).toEqual({ steps: 1, cancelled: 1 });
+    expect(
+      await q("select status, error from messages where campaign_contact_id = $1 and step_no = 2", [cc]),
+    ).toEqual([{ status: "cancelled", error: "step_removed" }]);
   });
 
   it("switching a draft to draft mode drops its follow-ups", async () => {

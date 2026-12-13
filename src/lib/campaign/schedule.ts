@@ -48,7 +48,7 @@ const COPY: Record<CampaignErrorCode, string> = {
   followups_invalid: "Check the follow-ups.",
   followups_draft_mode: "Follow-ups are sent automatically, so they need a campaign that sends. Draft-mode campaigns have none.",
   followup_attachments: "Follow-ups cannot carry attachments. Pick a template without files, or remove its files first.",
-  not_editable: "This campaign has finished or been cancelled, so its follow-ups cannot change.",
+  not_editable: "This campaign was cancelled, so its follow-ups cannot change.",
 };
 
 export class CampaignError extends Error {

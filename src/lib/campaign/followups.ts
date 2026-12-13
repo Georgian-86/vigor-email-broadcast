@@ -64,10 +64,14 @@ export function validateFollowupSteps(input: unknown): FollowupValidation {
 /**
  * Replaces a campaign's follow-up steps (1..n) with `input`, in one transaction under the campaign
  * row lock. Works on draft and live (scheduled, running, paused) send-mode campaigns; refuses
- * draft-mode (`followups_draft_mode`) and cancelled or completed ones (`not_editable`). Templates
+ * draft-mode (`followups_draft_mode`) and cancelled ones (`not_editable`; completed is not final,
+ * adding contacts reopens it). Templates
  * must be the campaign owner's (`template_not_owned`; invisible ones are `no_template`) and carry
  * no attachments (`followup_attachments`). Templates are read `for share`, so adding a step locks
  * its template (R28) against a concurrent saveTemplate. Step 0 is never touched.
+ * The campaign row lock also orders this against enqueue_due_followups, which share-locks the
+ * campaigns it materialises for (skipping one being edited): it never inserts a step this call has
+ * removed or re-timed, and rows it inserted first are seen and cancelled or re-timed here.
  *
  * Messages already queued for a follow-up whose step is gone are cancelled (`step_removed`), never
  * failed. Queued follow-ups whose step's delay changed are re-timed with the materialiser's rule
@@ -92,7 +96,7 @@ export async function setFollowupSteps(
       );
       const camp = rows[0];
       if (!camp) throw new CampaignError("not_found");
-      if (camp.status === "cancelled" || camp.status === "completed") throw new CampaignError("not_editable");
+      if (camp.status === "cancelled") throw new CampaignError("not_editable");
       if (camp.mode !== "send") throw new CampaignError("followups_draft_mode");
 
       const ids = [...new Set(steps.map((s) => s.templateId))];

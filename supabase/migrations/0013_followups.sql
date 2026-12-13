@@ -8,7 +8,7 @@
 -- re-checks then apply to it unchanged. The reply check before each follow-up is the engine's.
 
 -- 1. campaign_steps: step 0 plus at most 4 follow-ups; step 0 has no delay, follow-ups 1..30 days.
---    (Strictly increasing delays are checked by setFollowupSteps; steps are written 1..n.)
+--    (Contiguous 1..n with strictly increasing delays: the deferred trigger in 3c.)
 alter table campaign_steps drop constraint if exists campaign_steps_step_no_check;
 alter table campaign_steps add constraint campaign_steps_step_no_check check (step_no between 0 and 4);
 alter table campaign_steps drop constraint if exists campaign_steps_delay_range;
@@ -26,8 +26,8 @@ alter table messages add column if not exists reply_checked_at timestamptz;
 --    row, so it is ordered against setFollowupSteps, scheduling and status changes.
 --    - Step 0 (the first touch) changes only while the campaign is a draft.
 --    - A follow-up needs send mode (drafts have no send time, PRD P1-6), a campaign that is not
---      cancelled or completed, and a template without attachments (advice ruling 1). Removing a
---      follow-up is always allowed.
+--      cancelled (completed is not final: adding contacts reopens it), and a template without
+--      attachments (advice ruling 1). Removing a follow-up is always allowed.
 --    - A deleted campaign cascades to its steps: nothing to guard then.
 --    Security definer: sees every template's attachments whatever the actor's RLS reach.
 create or replace function campaign_steps_guard() returns trigger
@@ -58,7 +58,7 @@ begin
     if camp.mode <> 'send' then
       raise exception using errcode = 'P0001', message = 'followup_draft_mode';
     end if;
-    if camp.status in ('cancelled', 'completed') then
+    if camp.status = 'cancelled' then
       raise exception using errcode = 'P0001', message = 'followup_campaign_closed';
     end if;
     perform 1 from templates where id = new.template_id for share;
@@ -77,7 +77,7 @@ create trigger campaign_steps_guard
   for each row execute function campaign_steps_guard();
 
 -- 3b. The other direction of ruling 1: a template used as a follow-up (in a campaign that is not
---     cancelled or completed) takes no attachments. Same function as 0012, plus that check; the
+--     cancelled) takes no attachments. Same function as 0012, plus that check; the
 --     template row lock it already takes orders it against the guard above (`for share`).
 create or replace function template_attachments_guard() returns trigger
 language plpgsql security definer set search_path = public
@@ -104,7 +104,7 @@ begin
   if tg_op = 'DELETE' then return old; end if;
 
   if exists (select 1 from campaign_steps s join campaigns ca on ca.id = s.campaign_id
-              where s.template_id = tpl and s.step_no > 0 and ca.status not in ('cancelled', 'completed')) then
+              where s.template_id = tpl and s.step_no > 0 and ca.status <> 'cancelled') then
     raise exception using errcode = 'P0001', message = 'followup_attachments',
       detail = 'This template is used as a follow-up, and follow-ups cannot carry attachments.';
   end if;
@@ -123,6 +123,54 @@ end;
 $$;
 revoke execute on function template_attachments_guard() from public, anon, authenticated;
 
+-- 3c. Shape, for every writer, checked at commit (deferred constraint trigger, so a transaction may
+--     pass through an intermediate state, as setFollowupSteps' delete-then-insert does): follow-ups
+--     are contiguous 1..n with strictly increasing delays. Also, whatever path removed a step,
+--     messages still queued for a step that no longer exists are cancelled ('step_removed'; never
+--     failed, nothing reached Gmail). setFollowupSteps cancels them itself first (so it can report
+--     the count); this catches every other writer. The engine cancels the same at send time.
+create or replace function campaign_steps_shape() returns trigger
+language plpgsql security definer set search_path = public
+as $$
+declare
+  camp uuid := case when tg_op = 'DELETE' then old.campaign_id else new.campaign_id end;
+  ok boolean;
+begin
+  if not exists (select 1 from campaigns where id = camp) then
+    return null; -- the campaign was deleted (cascade)
+  end if;
+  select coalesce(bool_and(step_no = rn and (prev is null or delay_days > prev)), true) into ok
+    from (select step_no, delay_days,
+                 row_number() over (order by step_no) as rn,
+                 lag(delay_days) over (order by step_no) as prev
+            from campaign_steps where campaign_id = camp and step_no > 0) s;
+  if not ok then
+    raise exception using errcode = '23514', message = 'followup_steps_shape',
+      detail = 'Follow-ups must be steps 1..n with strictly increasing delays.';
+  end if;
+  if tg_op <> 'INSERT' then
+    with gone as (
+      update messages m set status = 'cancelled', error = 'step_removed'
+        from campaign_contacts cc
+       where cc.id = m.campaign_contact_id and cc.campaign_id = camp
+         and m.status = 'queued' and m.step_no > 0
+         and not exists (select 1 from campaign_steps st where st.campaign_id = camp and st.step_no = m.step_no)
+      returning m.id
+    )
+    insert into events (type, entity, entity_id, payload)
+    select 'message.cancelled', 'message', id, jsonb_build_object('error', 'step_removed') from gone;
+  end if;
+  return null;
+end;
+$$;
+revoke execute on function campaign_steps_shape() from public, anon, authenticated;
+
+drop trigger if exists campaign_steps_shape on campaign_steps;
+create constraint trigger campaign_steps_shape
+  after insert or update or delete on campaign_steps
+  deferrable initially deferred
+  for each row execute function campaign_steps_shape();
+
 -- 6 (before 4, which uses it). The materialiser's scan starts from live campaigns' active rows.
 --    messages_sent_by_cc_idx (0011) and the unique (campaign_contact_id, step_no) serve the
 --    per-row lookups.
@@ -136,12 +184,27 @@ create index if not exists campaign_contacts_active_idx on campaign_contacts (ca
 --    drafted) ends or holds the chain (advice ruling 4). At most one live row per chain: the
 --    unique (campaign_contact_id, step_no) plus `on conflict do nothing` make concurrent calls
 --    safe. Event 'message.enqueued' carries ids, the step and the due time only.
+--    Against a concurrent step edit (setFollowupSteps holds the campaign `for update`): the first
+--    statement share-locks the live campaigns that have follow-ups, skipping any being edited; the
+--    second runs on a fresh snapshot (read committed: one per statement), restricted to those, so
+--    it never reads steps an edit has removed or re-timed. An edit that starts later waits for
+--    this transaction, then sees (and cancels or re-times) the rows it inserted.
 create or replace function enqueue_due_followups(p_limit int default 500) returns int
 language plpgsql security definer set search_path = public
 as $$
 declare
   n int;
+  ids uuid[];
 begin
+  select coalesce(array_agg(id), '{}') into ids
+    from (select ca.id from campaigns ca
+           where ca.status in ('scheduled', 'running') and ca.mode = 'send'
+             and exists (select 1 from campaign_steps st where st.campaign_id = ca.id and st.step_no > 0)
+             for share skip locked) live;
+  if cardinality(ids) = 0 then
+    return 0;
+  end if;
+
   with cand as (
     select cc.id as cc_id, ca.mailbox_id, nxt.step_no,
            greatest(s0.sent_at + make_interval(hours => 24 * nxt.delay_days),
@@ -161,7 +224,8 @@ begin
          where st.campaign_id = ca.id and st.step_no > last.step_no
          order by st.step_no limit 1
       ) nxt
-     where ca.status in ('scheduled', 'running')
+     where ca.id = any (ids)
+       and ca.status in ('scheduled', 'running')
        and ca.mode = 'send'
        and last.status = 'sent'
        and not exists (

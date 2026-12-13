@@ -1,7 +1,7 @@
 # Graph Report - vigor-email-broadcast  (2026-12-13)
 
 ## Corpus Check
-- 293 files · ~191,705 words
+- 293 files · ~193,349 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 9 file(s) not represented in the graph (top: .csv 4, (none) 2, .example 1)
 
@@ -11,7 +11,7 @@
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `9cbe3b2e`
+- Built from commit: `21c9e984`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -124,16 +124,16 @@
 10. `UiInventory()` - 47 edges
 
 ## Surprising Connections (you probably didn't know these)
-- `Task 6: UI` --references--> `setCampaignMode()`  [INFERRED]
-  docs/superpowers/plans/2026-12-06-gmail-oauth-connect.md → src/lib/campaign/draft.ts
-- `Task 1: Migration 0008 — auth mode, OAuth status, private token table` --references--> `MailboxAuthMode`  [INFERRED]
-  docs/superpowers/plans/2026-12-06-gmail-oauth-connect.md → src/lib/db/types.ts
 - `1. Stack` --references--> `withUser()`  [INFERRED]
   docs/02-architecture.md → src/lib/db/server.ts
 - `Tick (every 5 s since 0010; idle ticks exit after one cheap query)` --references--> `TickResult`  [INFERRED]
   docs/02-architecture.md → src/lib/engine/tick.ts
 - `5. Deliverability ("spam reducer") — layers` --references--> `sentHtml()`  [INFERRED]
   docs/02-architecture.md → src/components/ui/email-preview.tsx
+- `6. Security` --references--> `GmailSendError`  [INFERRED]
+  docs/02-architecture.md → src/lib/gmail/client.ts
+- `Task 4: Engine + tick route + Test connection` --references--> `SkipReason`  [INFERRED]
+  docs/superpowers/plans/2026-12-06-gmail-oauth-connect.md → src/lib/engine/tick.ts
 
 ## Import Cycles
 - 2-file cycle: `src/lib/gmail/client.ts -> src/lib/gmail/oauth.ts -> src/lib/gmail/client.ts`
@@ -486,7 +486,7 @@ Cohesion: 0.39
 Nodes (5): attach(), blob(), q(), sha(), useInLiveCampaign()
 
 ## Knowledge Gaps
-- **13 isolated node(s):** `RFC-822`, `RFC-822`, `RFC-822`, `RFC-5322`, `RFC-822` (+8 more)
+- **13 isolated node(s):** `RFC-822`, `RFC-822`, `RFC-822`, `RFC-5321`, `RFC-7636` (+8 more)
   These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 721 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
 - **11 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
 
@@ -494,16 +494,16 @@ Nodes (5): attach(), blob(), q(), sha(), useInLiveCampaign()
 _Questions this graph is uniquely positioned to answer:_
 
 - **Why does `vitest` connect `db/server.ts` to `pacing.ts`, `recent.ts`, `devDependencies`, `resolveUser`, `client.ts`, `render.ts`, `contrast.test.ts`, `oauth.ts`, `tick.int.test.ts`, `template-editor.tsx`, `oauth-callback.int.test.ts`, `upload.ts`, `route.int.test.ts`, `parse.ts`, `draft.ts`, `withService`, `sniff.test.ts`, `import.test.ts`, `campaign-controls.tsx`, `db.ts`, `Button`, `campaigns/[id]/page.tsx`, `templates/actions.ts`, `my-gmail.ts`, `followups.ts`, `ref_node_path`, `dailyCap`, `signature-section.tsx`, `add-contacts.int.test.ts`, `signature.ts`, `gc.int.test.ts`, `template-form.tsx`, `tokens.test.ts`, `connect/route.ts`, `htmlPolicyViolations`, `prepare`, `schedule.int.test.ts`, `route.int.test.ts`, `db/followups.int.test.ts`, `cache.ts`, `client.test.ts`, `inventory.tsx`, `supabase-store.test.ts`, `new/page.tsx`, `oauthSenderFor`, `preview.int.test.ts`, `result-copy.ts`, `signature.int.test.ts`, `attachments.int.test.ts`?**
-  _High betweenness centrality (0.144) - this node is a cross-community bridge._
+  _High betweenness centrality (0.136) - this node is a cross-community bridge._
 - **Are the 3 inferred relationships involving `withService()` (e.g. with `3. Data model (Postgres)` and `Global Constraints`) actually correct?**
   _`withService()` has 3 INFERRED edges - model-reasoned connections that need verification._
 - **What connects `RFC-822`, `RFC-822`, `RFC-822` to the rest of the system?**
   _13 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `pacing.ts` be split into smaller, more focused modules?**
   _Cohesion score 0.13756613756613756 - nodes in this community are weakly interconnected._
-- **Why does `pg` connect `db/server.ts` to `tick.ts`, `package.json`, `devDependencies`, `tick.int.test.ts`, `oauth-callback.int.test.ts`, `upload.ts`, `route.int.test.ts`, `draft.ts`, `campaign.spec.ts`, `db.ts`, `schedule.ts`, `withService`, `admin.spec.ts`, `add-contacts.int.test.ts`, `signature.ts`, `gc.int.test.ts`, `template-form.tsx`, `@playwright/test`, `schedule.int.test.ts`, `db/followups.int.test.ts`, `attachments.spec.ts`, `import.spec.ts`, `auditWith`, `signature.int.test.ts`, `attachments.int.test.ts`?**
-  _High betweenness centrality (0.089) - this node is a cross-community bridge._
+- **Why does `next` connect `Button` to `package.json`, `devDependencies`, `app/layout.tsx`, `suppressions/page.tsx`, `resolveUser`, `import/actions.ts`, `parse.ts`, `campaign-controls.tsx`, `withService`, `connect.ts`, `campaigns/[id]/page.tsx`, `templates/actions.ts`, `signature-section.tsx`, `signature.ts`, `template-form.tsx`, `connect/route.ts`, `route.int.test.ts`, `campaigns/actions.ts`, `inventory.tsx`, `new/page.tsx`, `template/queries.ts`, `u/layout.tsx`?**
+  _High betweenness centrality (0.073) - this node is a cross-community bridge._
 - **Should `tick.ts` be split into smaller, more focused modules?**
   _Cohesion score 0.1076923076923077 - nodes in this community are weakly interconnected._
-- **Why does `next` connect `Button` to `package.json`, `devDependencies`, `app/layout.tsx`, `suppressions/page.tsx`, `resolveUser`, `import/actions.ts`, `parse.ts`, `campaign-controls.tsx`, `withService`, `connect.ts`, `campaigns/[id]/page.tsx`, `templates/actions.ts`, `signature-section.tsx`, `signature.ts`, `template-form.tsx`, `connect/route.ts`, `route.int.test.ts`, `campaigns/actions.ts`, `inventory.tsx`, `new/page.tsx`, `template/queries.ts`, `u/layout.tsx`?**
-  _High betweenness centrality (0.051) - this node is a cross-community bridge._
+- **Why does `pg` connect `db/server.ts` to `tick.ts`, `package.json`, `devDependencies`, `tick.int.test.ts`, `oauth-callback.int.test.ts`, `upload.ts`, `route.int.test.ts`, `draft.ts`, `campaign.spec.ts`, `db.ts`, `schedule.ts`, `withService`, `admin.spec.ts`, `add-contacts.int.test.ts`, `signature.ts`, `gc.int.test.ts`, `template-form.tsx`, `@playwright/test`, `schedule.int.test.ts`, `db/followups.int.test.ts`, `attachments.spec.ts`, `import.spec.ts`, `auditWith`, `signature.int.test.ts`, `attachments.int.test.ts`?**
+  _High betweenness centrality (0.064) - this node is a cross-community bridge._
