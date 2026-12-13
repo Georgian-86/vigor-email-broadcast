@@ -86,7 +86,7 @@ If a check fails: SPF/DKIM/DMARC records not showing -> wrong host name or not y
    ```sql
    select jobid, jobname, schedule, active from cron.job where jobname = 'engine-tick';
    ```
-   Expect 1 row, schedule `5 seconds` (migration 0010; gap drawn 25–30 s + ≤5 s tick latency ≈ 25–35 s (owner decision 2026-12-12)), active `t`. Idle ticks return `{"idle":true}` after one cheap query. Migration 0010 also schedules an hourly `purge-cron-run-details` job (deletes `cron.job_run_details` rows older than 1 day; run logging stays on), so expect 2 rows if you drop the `jobname` filter. A schedule of `* * * * *` means pg_cron is older than 1.5 and 0010 left the 0004 every-minute job: sending still works, but every gap is then at least 60 s. **If 0 rows**: the migration's guard skipped the job because `pg_cron`, `pg_net` or Vault was not available. Enable both extensions (Dashboard -> Database -> Extensions), then re-run the `do $guard$ ... $guard$;` block from `supabase/migrations/0004_cron.sql` and then the one from `0010_fast_gap.sql` in the SQL editor.
+   Expect 1 row, schedule `5 seconds` (migration 0010; gap drawn 25–30 s + ≤5 s tick latency ≈ 25–35 s (owner decision 2026-12-12)), active `t`. Idle ticks return `{"idle":true}` after one cheap query. Migration 0010 also schedules an hourly `purge-cron-run-details` job (deletes `cron.job_run_details` rows older than 1 day; run logging stays on), so expect 2 rows if you drop the `jobname` filter (3 with 0011's daily `purge-message-bodies`, see section 9). A schedule of `* * * * *` means pg_cron is older than 1.5 and 0010 left the 0004 every-minute job: sending still works, but every gap is then at least 60 s. **If 0 rows**: the migration's guard skipped the job because `pg_cron`, `pg_net` or Vault was not available. Enable both extensions (Dashboard -> Database -> Extensions), then re-run the `do $guard$ ... $guard$;` block from `supabase/migrations/0004_cron.sql` and then the one from `0010_fast_gap.sql` in the SQL editor.
    **Note:** applying `0010_fast_gap.sql` resets every mailbox's `min_gap_s`/`max_gap_s` to 25/30, including any gap an admin had widened on purpose; re-apply custom gaps afterwards. It also makes `auth_mode` default to `oauth` for new rows.
 6. **Close the Data API and other sign-up routes.** The app never uses Supabase's REST Data API (PostgREST); leaving it open lets anyone who can create a Supabase account query it.
    - Dashboard -> Project Settings -> Data API (API settings): remove `public` from **Exposed schemas** (or switch the Data API off entirely). Save.
@@ -376,8 +376,17 @@ where m.status = 'failed' and m.error = 'template_policy';
 ```
 Fix: the rep removes the offending markup in Templates (or uses plain text only), then creates a new campaign for those contacts.
 
-### Contacts and cooldown
-A contact who was emailed (or drafted) in the last 90 days is held back from new campaigns; the engine also cancels such messages with reason `cooldown` at send time.
+### Recently contacted contacts and reusable campaigns (Task 13)
+Nothing is held back for having been emailed before. Import review, the campaign wizard and **Add contacts** (campaign page) warn about anyone the team sent to in the last 14 days, with a preview of what was sent. Reps add more contacts to an existing campaign instead of creating a new one; a contact already in it gets a new round. Refused at add time: suppressed, role addresses, anyone with an email still queued or sending (the message names who and which campaign), and anyone whose last email is `unknown` unless the rep ticks "I understand this may already have been delivered" (recorded in `messages.recent_contact_ack_at`). If two reps add the same person at the same moment, the tick sends one and cancels the other with reason `race_duplicate`. Old rows may still show `cooldown` (the retired 90-day rule).
+
+### Stored email bodies (purge job)
+`messages.body_text` keeps the plain-text part as sent, for the preview. The daily pg_cron job `purge-message-bodies` (03:17 UTC, migration 0011) clears bodies older than 30 days. Check it exists and ran:
+```sql
+select jobid, schedule, active from cron.job where jobname = 'purge-message-bodies';
+select status, start_time from cron.job_run_details
+ where jobid = (select jobid from cron.job where jobname = 'purge-message-bodies') order by start_time desc limit 3;
+```
+If missing (the 0011 guard skipped it because pg_cron/pg_net/Vault were unavailable), enable the extensions and re-run the `do $guard$ ... $guard$;` block from `0011_reusable_campaigns.sql`. To purge by hand: `select purge_message_bodies();` (returns the number of rows cleared).
 
 ---
 
