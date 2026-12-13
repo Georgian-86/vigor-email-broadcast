@@ -1,4 +1,5 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { ADD_CONTACTS_MAX } from "@/lib/campaign/add-contacts";
 import { commitImport } from "@/lib/import/commit";
 import type { Row } from "@/lib/import/preview";
 import { closeDb, createMailbox, createUser, resetDb } from "../helpers/db";
@@ -124,6 +125,39 @@ describe("commitImport", () => {
       expect(res.pendingAdd).toHaveLength(1);
       expect((await pool.query("select 1 from campaign_contacts where campaign_id = $1", [campaignId])).rowCount).toBe(0);
     }
+  });
+
+  it("I3: a live campaign over ADD_CONTACTS_MAX is refused before anything is saved", async () => {
+    const campaignId = await draftCampaign(me, "running");
+    const rows = Array.from({ length: ADD_CONTACTS_MAX + 1 }, (_, i) => r(`p${i}@fabrikam-labs.com`, i + 1));
+    await expect(commitImport(rows, me, campaignId)).rejects.toThrow(/more than the 2,000 a campaign takes at once, so nothing was saved/);
+    expect((await pool.query("select 1 from contacts")).rowCount).toBe(0);
+  });
+
+  it("C1: a draft import links only contacts the classifier accepts (unknown latest needs the wizard ack)", async () => {
+    const campaignId = await draftCampaign(me);
+    const other = await draftCampaign(maya, "running");
+    const { rows: c } = await pool.query<{ id: string }>(
+      "insert into contacts (email, domain) values ('unsure@fabrikam-labs.com', 'fabrikam-labs.com') returning id",
+    );
+    const { rows: cc } = await pool.query<{ id: string; mailbox_id: string }>(
+      `insert into campaign_contacts (campaign_id, contact_id) values ($1, $2)
+       returning id, (select mailbox_id from campaigns where id = $1) as mailbox_id`,
+      [other, c[0].id],
+    );
+    await pool.query(
+      "insert into messages (campaign_contact_id, step_no, mailbox_id, due_at, status) values ($1, 0, $2, now(), 'unknown')",
+      [cc[0].id, cc[0].mailbox_id],
+    );
+    const res = await commitImport([r("unsure@fabrikam-labs.com"), r("new@fabrikam-labs.com", 2)], me, campaignId);
+    expect(res.saved).toBe(2);
+    expect(res.linked).toBe(1);
+    expect(res.refused).toEqual([expect.objectContaining({ email: "unsure@fabrikam-labs.com", reason: "unknown_unacked" })]);
+    const { rows: linked } = await pool.query<{ email: string }>(
+      "select co.email from campaign_contacts cc join contacts co on co.id = cc.contact_id where cc.campaign_id = $1",
+      [campaignId],
+    );
+    expect(linked).toEqual([{ email: "new@fabrikam-labs.com" }]);
   });
 
   it("refuses a cancelled campaign and saves nothing", async () => {

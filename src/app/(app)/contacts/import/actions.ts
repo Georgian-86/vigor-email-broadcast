@@ -138,7 +138,7 @@ export async function confirmImport(
     if (e instanceof CampaignAccessError) return { ok: false, error: e.message };
     throw e;
   }
-  if (!res.pendingAdd || !campaignId) return { ok: true, saved: res.saved, linked: res.linked };
+  if (!res.pendingAdd || !campaignId) return { ok: true, saved: res.saved, linked: res.linked, ...(res.refused ? { refused: res.refused } : {}) };
   try {
     const added = await addContactsToCampaign(user.id, campaignId, res.pendingAdd);
     revalidatePath(`/campaigns/${campaignId}`);

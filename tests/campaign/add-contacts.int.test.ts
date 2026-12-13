@@ -204,6 +204,30 @@ describe("addContactsToCampaign", () => {
     expect(await addContactsToCampaign(rep, id, [co])).toMatchObject({ added: 1, refused: [] });
   });
 
+  it("I1: an 'unknown' followed by a later cancelled (race_duplicate) or failed message still needs the acknowledgement", async () => {
+    const co = await contact();
+    const id = await campaign({ contacts: [co] });
+    await q("update messages set status = 'unknown', sent_at = null, claimed_at = now() - interval '2 hours'");
+    // Later rows that never reached Gmail must not hide the unknown one.
+    const later = await campaign({ contacts: [co] });
+    await q(
+      `update messages set status = 'cancelled', sent_at = null, claimed_at = null, error = 'race_duplicate'
+        where campaign_contact_id in (select id from campaign_contacts where campaign_id = $1)`,
+      [later],
+    );
+    const failed = await campaign({ contacts: [co] });
+    await q(
+      `update messages set status = 'failed', sent_at = null, claimed_at = null
+        where campaign_contact_id in (select id from campaign_contacts where campaign_id = $1)`,
+      [failed],
+    );
+    expect(await addContactsToCampaign(rep, id, [co])).toMatchObject({
+      added: 0,
+      refused: [{ contactId: co, reason: "unknown_unacked" }],
+    });
+    expect(await addContactsToCampaign(rep, id, [co], { ackUnknown: true })).toMatchObject({ added: 1, refused: [] });
+  });
+
   it("refuses suppressed contacts (address, parent domain, unsubscribed or bounced status) and role addresses", async () => {
     const byEmail = await contact({ email: "gone@prospect.example" });
     const byDomain = await contact({ email: "x@mail.blocked.example" });

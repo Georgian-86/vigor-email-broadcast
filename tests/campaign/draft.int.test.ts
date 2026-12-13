@@ -32,6 +32,11 @@ async function contact(email: string, extra: Record<string, unknown> = {}) {
   return row.id;
 }
 
+async function inCampaignIds(campaignId: string) {
+  const rows = await q<{ contact_id: string }>("select contact_id from campaign_contacts where campaign_id = $1", [campaignId]);
+  return rows.map((r) => r.contact_id).sort();
+}
+
 const TPL = { name: "Intro", subject: "Hi {{first_name}}", body_text: "Hello {{first_name}}", body_html: null };
 
 beforeAll(async () => {
@@ -101,8 +106,8 @@ describe("campaign drafts", () => {
     const a = await contact("a@one.example");
     const b = await contact("b@two.example");
     const c = await contact("c@three.example");
-    expect(await setCampaignContacts(rep, id, [a, b])).toEqual({ count: 2 });
-    expect(await setCampaignContacts(rep, id, [b, c, c])).toEqual({ count: 2 });
+    expect(await setCampaignContacts(rep, id, [a, b])).toEqual({ count: 2, refused: [] });
+    expect(await setCampaignContacts(rep, id, [b, c, c])).toEqual({ count: 2, refused: [] });
     const linked = await q<{ contact_id: string }>(
       "select contact_id from campaign_contacts where campaign_id = $1 order by contact_id",
       [id],
@@ -136,6 +141,52 @@ describe("campaign drafts", () => {
       send_days: [1, 2, 3, 4, 5],
       start_at: new Date("2030-03-04T14:30:00Z"),
     });
+  });
+
+  it("I2/C1: saves only the server-side eligible set; an unknown contact needs the ack", async () => {
+    const id = await createDraftCampaign(rep, { name: "x", mailboxId: mailbox });
+    const ok = await contact("ok@fine.example");
+    const blocked = await contact("blocked@fine.example");
+    const gone = await contact("gone@fine.example", { status: "unsubscribed" });
+    const role = await contact("info@fine.example");
+    await q("insert into suppressions (kind, value, reason) values ('email', 'blocked@fine.example', 'manual')");
+    const other = await createDraftCampaign(otherRep, { name: "y", mailboxId: otherMailbox });
+    const busy = await contact("busy@fine.example");
+    const unsure = await contact("unsure@fine.example");
+    for (const [cid, status] of [
+      [busy, "queued"],
+      [unsure, "unknown"],
+    ] as const) {
+      const [cc] = await q<{ id: string }>(
+        "insert into campaign_contacts (campaign_id, contact_id) values ($1, $2) returning id",
+        [other, cid],
+      );
+      await q("insert into messages (campaign_contact_id, step_no, mailbox_id, due_at, status) values ($1, 0, $2, now(), $3)", [
+        cc.id,
+        otherMailbox,
+        status,
+      ]);
+    }
+
+    const res = await setCampaignContacts(rep, id, [ok, blocked, gone, role, busy, unsure]);
+    expect(res.count).toBe(1);
+    expect(Object.fromEntries(res.refused.map((r) => [r.email, r.reason]))).toEqual({
+      "blocked@fine.example": "suppressed",
+      "gone@fine.example": "suppressed",
+      "info@fine.example": "role",
+      "busy@fine.example": "in_flight",
+      "unsure@fine.example": "unknown_unacked",
+    });
+    expect(await inCampaignIds(id)).toEqual([ok]);
+
+    // With the ack the unknown contact is saved and the ack recorded; a later save keeps it.
+    expect(await setCampaignContacts(rep, id, [ok, unsure], { ackUnknown: true })).toMatchObject({ count: 2 });
+    expect(await setCampaignContacts(rep, id, [ok, unsure])).toMatchObject({ count: 2, refused: [] });
+    const acks = await q<{ contact_id: string; acked: boolean }>(
+      "select contact_id, unknown_ack_at is not null as acked from campaign_contacts where campaign_id = $1",
+      [id],
+    );
+    expect(Object.fromEntries(acks.map((a) => [a.contact_id, a.acked]))).toEqual({ [ok]: false, [unsure]: true });
   });
 
   it("Send now stores the always-open window in the rep's timezone and no start time", async () => {
@@ -292,7 +343,7 @@ describe("listEligibleContacts", () => {
       [live, busy],
     );
     await q("insert into messages (campaign_contact_id, step_no, mailbox_id, due_at) values ($1, 0, $2, now())", [busyCc.id, otherMailbox]);
-    // Latest message 'unknown' (may have been delivered): left out of the wizard.
+    // Latest message 'unknown' (may have been delivered): listed, flagged; saving it needs the ack.
     const unsure = await contact("unsure@fine.example");
     const [unsureCc] = await q<{ id: string }>(
       "insert into campaign_contacts (campaign_id, contact_id) values ($1, $2) returning id",
@@ -311,8 +362,10 @@ describe("listEligibleContacts", () => {
       ["linked@fine.example", true],
       ["done@fine.example", false],
       ["ok@fine.example", false],
+      ["unsure@fine.example", false],
     ]);
-    expect(rows[2]).toMatchObject({ id: ok, first_name: "Ines", company: "Halyard", recent_at: null });
+    expect(rows[2]).toMatchObject({ id: ok, first_name: "Ines", company: "Halyard", recent_at: null, latest_unknown: false });
+    expect(rows[3]).toMatchObject({ id: unsure, latest_unknown: true });
     expect(rows[1].recent_at).toBeTruthy();
     expect(Math.round((Date.now() - new Date(rows[1].recent_at!).getTime()) / 86_400_000)).toBe(3);
   });

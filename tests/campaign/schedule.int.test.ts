@@ -191,13 +191,13 @@ describe("scheduleCampaign", () => {
     await q("update templates set body_html = '<p>Hi {{first_name}} at {{company|your team}}</p>' where id = $1", [
       c.templateId,
     ]);
-    expect(await scheduleCampaign(c.id, rep)).toEqual({ queued: 1 });
+    expect(await scheduleCampaign(c.id, rep)).toMatchObject({ queued: 1, refused: [] });
   });
 
   it("queues one step-0 message per contact, due no earlier than start_at, and audits", async () => {
     const startAt = new Date(Date.now() + 3 * 86_400_000);
     const c = await draft({ startAt });
-    expect(await scheduleCampaign(c.id, rep)).toEqual({ queued: 3 });
+    expect(await scheduleCampaign(c.id, rep)).toMatchObject({ queued: 3, refused: [] });
     const rows = await messages(c.id);
     expect(rows).toHaveLength(3);
     for (const m of rows) {
@@ -209,7 +209,7 @@ describe("scheduleCampaign", () => {
       "select actor_id, payload from events where type = 'campaign.scheduled' and entity_id = $1",
       [c.id],
     );
-    expect(ev).toEqual([{ actor_id: rep, payload: { queued: 3, contacts: 3 } }]);
+    expect(ev).toEqual([{ actor_id: rep, payload: { queued: 3, contacts: 3, refused: 0 } }]);
   });
 
   it("moves due_at to the next sending window", async () => {
@@ -232,10 +232,10 @@ describe("scheduleCampaign", () => {
   it("is idempotent: scheduling again does not duplicate messages", async () => {
     const c = await draft();
     await scheduleCampaign(c.id, rep);
-    expect(await scheduleCampaign(c.id, rep)).toEqual({ queued: 0 });
+    expect(await scheduleCampaign(c.id, rep)).toMatchObject({ queued: 0, refused: [] });
     expect(await messages(c.id)).toHaveLength(3);
     const results = await Promise.all([scheduleCampaign(c.id, rep), scheduleCampaign(c.id, rep)]);
-    expect(results).toEqual([{ queued: 0 }, { queued: 0 }]);
+    expect(results).toEqual([{ queued: 0, refused: [] }, { queued: 0, refused: [] }]);
     expect(await messages(c.id)).toHaveLength(3);
   });
 
@@ -261,7 +261,7 @@ describe("scheduleCampaign", () => {
 
   it("an admin schedules a rep's campaign, but only on the owner's own mailbox", async () => {
     const ok = await draft({ contacts: [{}] });
-    expect(await scheduleCampaign(ok.id, admin)).toEqual({ queued: 1 });
+    expect(await scheduleCampaign(ok.id, admin)).toEqual({ queued: 1, refused: [] });
     const crossed = await draft({ mailboxId: otherMailbox, contacts: [{}] });
     await expect(scheduleCampaign(crossed.id, admin)).rejects.toMatchObject({ code: "mailbox_not_owned" });
   });
@@ -329,7 +329,7 @@ describe("scheduleCampaign", () => {
       const now = new Date(nowIso);
       const c = await draft({ window: ["00:00", "24:00"], contacts: [{}, {}] });
       await q("update campaigns set timezone = 'Asia/Kolkata' where id = $1", [c.id]);
-      expect(await scheduleCampaign(c.id, rep, now)).toEqual({ queued: 2 });
+      expect(await scheduleCampaign(c.id, rep, now)).toEqual({ queued: 2, refused: [] });
       for (const m of await messages(c.id)) expect(m.due_at).toEqual(now);
       const [row] = await q<{ start_at: Date; window_end: string }>(
         "select start_at, window_end::text as window_end from campaigns where id = $1",
@@ -434,4 +434,67 @@ describe("pause, resume and cancel", () => {
     await cancelCampaign(c.id, rep);
     await expect(cancelCampaign(c.id, rep)).rejects.toMatchObject({ code: "not_cancellable" });
   });
+
+describe("scheduleCampaign: Task 13 review C1 (shared classifier at schedule time)", () => {
+  /** An 'unknown' message to `email` in a teammate's campaign, claimed an hour ago. */
+  async function unknownTo(email: string) {
+    const [co] = await q<{ id: string }>("select id from contacts where email = $1", [email]);
+    const [camp] = await q<{ id: string }>(
+      "insert into campaigns (owner_id, mailbox_id, name, mode, status) values ($1, $2, 'Other', 'send', 'running') returning id",
+      [otherRep, otherMailbox],
+    );
+    const [cc] = await q<{ id: string }>(
+      "insert into campaign_contacts (campaign_id, contact_id) values ($1, $2) returning id",
+      [camp.id, co.id],
+    );
+    await q(
+      "insert into messages (campaign_contact_id, step_no, mailbox_id, due_at, status, claimed_at) values ($1, 0, $2, now(), 'unknown', now() - interval '1 hour')",
+      [cc.id, otherMailbox],
+    );
+    return co.id;
+  }
+
+  it("a draft contact whose latest message went 'unknown' is skipped (not queued) without an acknowledgement", async () => {
+    const c = await draft();
+    const unsure = await unknownTo(c.emails[0]);
+    const res = await scheduleCampaign(c.id, rep);
+    expect(res.queued).toBe(2);
+    expect(res.refused).toEqual([expect.objectContaining({ contactId: unsure, reason: "unknown_unacked" })]);
+    const [row] = await q<{ status: string }>("select status from campaign_contacts where campaign_id = $1 and contact_id = $2", [
+      c.id,
+      unsure,
+    ]);
+    expect(row.status).toBe("skipped");
+    expect(await messages(c.id)).toHaveLength(2);
+  });
+
+  it("with the wizard's acknowledgement (campaign_contacts.unknown_ack_at) it is queued and the ack is copied", async () => {
+    const c = await draft({ contacts: [{}] });
+    const unsure = await unknownTo(c.emails[0]);
+    await q("update campaign_contacts set unknown_ack_at = now() where campaign_id = $1 and contact_id = $2", [c.id, unsure]);
+    expect(await scheduleCampaign(c.id, rep)).toMatchObject({ queued: 1, refused: [] });
+    const [m] = await q<{ recent_contact_ack_at: Date | null }>(
+      "select m.recent_contact_ack_at from messages m join campaign_contacts cc on cc.id = m.campaign_contact_id where cc.campaign_id = $1",
+      [c.id],
+    );
+    expect(m.recent_contact_ack_at).toBeInstanceOf(Date);
+  });
+
+  it("suppressed (since the draft was built) and queued-elsewhere contacts are skipped too; all refused fails", async () => {
+    const c = await draft({ contacts: [{}, {}] });
+    await q("insert into suppressions (kind, value, reason) values ('email', $1, 'manual')", [c.emails[0]]);
+    const [co] = await q<{ id: string }>("select id from contacts where email = $1", [c.emails[1]]);
+    const other = await draft({ owner: otherRep, mailboxId: otherMailbox, contacts: [] });
+    const [cc] = await q<{ id: string }>(
+      "insert into campaign_contacts (campaign_id, contact_id) values ($1, $2) returning id",
+      [other.id, co.id],
+    );
+    await q("insert into messages (campaign_contact_id, step_no, mailbox_id, due_at) values ($1, 0, $2, now())", [cc.id, otherMailbox]);
+    const err = await scheduleCampaign(c.id, rep).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(CampaignError);
+    expect((err as CampaignError).code).toBe("no_contacts");
+    expect(await status(c.id)).toBe("draft"); // rolled back
+    expect(await messages(c.id)).toHaveLength(0);
+  });
+});
 });

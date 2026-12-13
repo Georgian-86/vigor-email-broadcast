@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { auditWith } from "@/lib/audit";
+import { ADD_CONTACTS_MAX } from "@/lib/campaign/add-contacts";
+import { classifyCandidates, type Refusal } from "@/lib/campaign/candidates";
 import { withService } from "@/lib/db/server";
 import type { Row } from "./preview";
 
@@ -18,6 +20,8 @@ export type CommitResult = {
    * were saved but not linked. Their ids, for addContactsToCampaign (rounds, messages, refusals).
    */
   pendingAdd?: string[];
+  /** Draft link: contacts saved but not linked (shared classifier; no acknowledgement here). */
+  refused?: Refusal[];
 };
 
 export class CampaignAccessError extends Error {
@@ -66,6 +70,12 @@ export async function commitImport(
           "This campaign was cancelled, so nothing was saved. Import without a campaign, or start a new one.",
         );
       }
+      // Review I3: a live campaign takes at most ADD_CONTACTS_MAX per add; refuse before saving.
+      if (found[0].status !== "draft" && rows.length > ADD_CONTACTS_MAX) {
+        throw new CampaignAccessError(
+          `This file has ${rows.length} contacts to add, more than the ${ADD_CONTACTS_MAX.toLocaleString("en-US")} a campaign takes at once, so nothing was saved. Split the file and import the parts one at a time.`,
+        );
+      }
     }
 
     const { rows: saved } = await c.query<{ id: string }>(
@@ -88,11 +98,16 @@ export async function commitImport(
     const ids = saved.map((s) => s.id);
 
     let linked = 0;
+    let refused: Refusal[] | undefined;
     const pendingAdd = campaignId && campaignStatus !== "draft" ? ids : undefined;
     if (campaignId && !pendingAdd) {
+      // Review C1: the same gate as every other queueing path. An import never acknowledges an
+      // unknown delivery; the rep can add those from the wizard with the checkbox.
+      const cls = await classifyCandidates(c, ids);
+      refused = cls.refused;
       const res = await c.query(
         "insert into campaign_contacts (campaign_id, contact_id) select $1, unnest($2::uuid[]) on conflict (campaign_id, contact_id, round) do nothing",
-        [campaignId, ids],
+        [campaignId, cls.accepted.map((a) => a.id)],
       );
       linked = res.rowCount ?? 0;
     }
@@ -115,6 +130,6 @@ export async function commitImport(
       },
       ownerId,
     );
-    return { saved: ids.length, linked, ...(pendingAdd ? { pendingAdd } : {}) };
+    return { saved: ids.length, linked, ...(pendingAdd ? { pendingAdd } : {}), ...(refused?.length ? { refused } : {}) };
   });
 }

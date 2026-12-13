@@ -3,8 +3,7 @@ import { auditWith } from "@/lib/audit";
 import { leaveUserRole, withUser } from "@/lib/db/server";
 import type { CampaignStatus } from "@/lib/db/types";
 import { nextWindowStart } from "@/lib/engine/pacing";
-import { classifyRow } from "@/lib/import/classify";
-import type { TemplateVarSource } from "@/lib/template/vars";
+import { classifyCandidates, type Candidate, type Refusal, type RefusalReason } from "./candidates";
 import { CampaignError, assertRenders, loadSendSetup, lockCampaign } from "./schedule";
 
 /** One call adds at most this many contacts (the wizard's list limit). */
@@ -12,18 +11,8 @@ export const ADD_CONTACTS_MAX = 2000;
 
 const UUID = /^[\da-f]{8}(?:\x2d[\da-f]{4}){3}\x2d[\da-f]{12}$/i;
 
-export type AddRefusalReason = "suppressed" | "role" | "in_flight" | "unknown_unacked";
-
-export type AddRefusal = {
-  contactId: string;
-  email: string;
-  reason: AddRefusalReason;
-  /** Rep-facing copy: what happened and what to do. */
-  message: string;
-  /** in_flight: who owns the campaign the contact is queued in, and its name. */
-  by?: string;
-  campaignName?: string;
-};
+export type AddRefusalReason = RefusalReason;
+export type AddRefusal = Refusal;
 
 export type AddContactsResult = {
   /** New campaign_contacts rows. */
@@ -32,16 +21,6 @@ export type AddContactsResult = {
   queued: number;
   refused: AddRefusal[];
   status: CampaignStatus;
-};
-
-type Candidate = TemplateVarSource & {
-  id: string;
-  status: string;
-  suppressed: boolean;
-  busy_by: string | null;
-  busy_campaign: string | null;
-  latest_status: string | null;
-  max_round: number | null;
 };
 
 /**
@@ -89,70 +68,39 @@ export async function addContactsToCampaign(
 
     // Team-wide reads: other reps' campaigns and profiles are invisible under RLS.
     await leaveUserRole(c);
-    const { rows: found } = await c.query<Candidate>(
-      `select co.id, co.email, co.first_name, co.last_name, co.company, co.domain, co.custom, co.status,
-              null::jsonb as cc_vars,
-              exists (
-                select 1 from suppressions s
-                 where (s.kind = 'email' and s.value = co.email)
-                    or (s.kind = 'domain' and (split_part(co.email, '@', 2) = s.value
-                        -- parent-domain match by suffix, not LIKE ('_'/'%' are literal)
-                        or right(split_part(co.email, '@', 2), length(s.value) + 1) = '.' || s.value))
-              ) as suppressed,
-              busy.by_name as busy_by, busy.campaign_name as busy_campaign,
-              (select m.status from messages m join campaign_contacts x on x.id = m.campaign_contact_id
-                where x.contact_id = co.id order by m.created_at desc, m.id desc limit 1) as latest_status,
-              (select max(round) from campaign_contacts x where x.campaign_id = $2 and x.contact_id = co.id) as max_round
-         from contacts co
-         left join lateral (
-           select coalesce(nullif(btrim(p.full_name), ''), p.email) as by_name, ca.name as campaign_name
-             from messages m
-             join campaign_contacts x on x.id = m.campaign_contact_id
-             join campaigns ca on ca.id = x.campaign_id
-             join profiles p on p.id = ca.owner_id
-            where x.contact_id = co.id and m.status in ('queued', 'sending')
-            order by m.created_at limit 1
-         ) busy on true
-        where co.id = any($1::uuid[])
-        order by co.email`,
-      [ids, camp.id],
+    const { accepted: ok, refused } = await classifyCandidates(c, ids, { acked: () => opts.ackUnknown === true });
+    const rounds = new Map(
+      (
+        await c.query<{ contact_id: string; max_round: number }>(
+          `select contact_id, max(round)::int as max_round from campaign_contacts
+            where campaign_id = $1 and contact_id = any($2::uuid[]) group by contact_id`,
+          [camp.id, ok.map((a) => a.id)],
+        )
+      ).rows.map((r) => [r.contact_id, r.max_round]),
     );
-
-    const refused: AddRefusal[] = [];
     const accepted: (Candidate & { round: number; ack: boolean })[] = [];
-    for (const r of found) {
-      const refuse = (reason: AddRefusalReason, message: string, extra: Partial<AddRefusal> = {}) =>
-        refused.push({ contactId: r.id, email: r.email, reason, message, ...extra });
-      if (r.suppressed || r.status === "unsubscribed" || r.status === "bounced") {
-        refuse("suppressed", "On the suppression list (unsubscribed, bounced or blocked). It cannot be emailed.");
-      } else if (classifyRow(r.email) === "role") {
-        refuse("role", "A shared inbox (info@, sales@). Campaigns only email people.");
-      } else if (r.busy_by !== null) {
-        refuse(
-          "in_flight",
-          `Already queued in "${r.busy_campaign}" by ${r.busy_by}. Wait until that email goes out, or ask them to cancel it.`,
-          { by: r.busy_by, campaignName: r.busy_campaign ?? undefined },
-        );
-      } else if (r.latest_status === "unknown" && !opts.ackUnknown) {
-        refuse(
-          "unknown_unacked",
-          "Their last email may already have been delivered (Gmail did not confirm). Check Sent in Gmail, then confirm to add them again.",
-        );
-      } else if (isDraft && r.max_round !== null) {
-        // A draft has no messages yet: the contact is already in it, nothing to add.
+    for (const r of ok) {
+      const max = rounds.get(r.id);
+      if (isDraft && max !== undefined) {
+        // A draft has no messages yet: the contact is already in it. Keep a fresh acknowledgement.
+        if (r.latest_unknown) {
+          await c.query(
+            "update campaign_contacts set unknown_ack_at = coalesce(unknown_ack_at, $3) where campaign_id = $1 and contact_id = $2",
+            [camp.id, r.id, now],
+          );
+        }
         continue;
-      } else {
-        accepted.push({ ...r, round: (r.max_round ?? 0) + 1, ack: r.latest_status === "unknown" });
       }
+      accepted.push({ ...r, round: (max ?? 0) + 1, ack: r.latest_unknown });
     }
 
     let queued = 0;
     if (accepted.length) {
       const ccIds = accepted.map(() => randomUUID());
       await c.query(
-        `insert into campaign_contacts (id, campaign_id, contact_id, round)
-         select unnest($1::uuid[]), $2, unnest($3::uuid[]), unnest($4::int[])`,
-        [ccIds, camp.id, accepted.map((a) => a.id), accepted.map((a) => a.round)],
+        `insert into campaign_contacts (id, campaign_id, contact_id, round, unknown_ack_at)
+         select unnest($1::uuid[]), $2, unnest($3::uuid[]), unnest($4::int[]), unnest($5::timestamptz[])`,
+        [ccIds, camp.id, accepted.map((a) => a.id), accepted.map((a) => a.round), accepted.map((a) => (a.ack ? now : null))],
       );
       if (tpl && dueAt) {
         // Message ids are the spintax seed, so the render check uses the seed the tick will.

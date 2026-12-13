@@ -4,7 +4,9 @@ import { auditWith } from "@/lib/audit";
 import { leaveUserRole, withUser } from "@/lib/db/server";
 import type { CampaignMode } from "@/lib/db/types";
 import { ALWAYS_OPEN, nextWindowStart } from "@/lib/engine/pacing";
+import { classifyRow } from "@/lib/import/classify";
 import { RECENT_CONTACT_DAYS } from "./recent";
+import { classifyCandidates, LATEST_ATTEMPTED_STATUS_SQL, SUPPRESSED_SQL, type Refusal } from "./candidates";
 import { CampaignError } from "./schedule";
 
 /**
@@ -52,30 +54,57 @@ export async function createDraftCampaign(
   });
 }
 
-/** Replaces the draft's contact selection with `contactIds` (duplicates ignored). */
+/**
+ * Replaces the draft's contact selection with `contactIds` (duplicates ignored). Only contacts the
+ * shared classifier accepts are linked (review I2/C1): suppressed, role, queued-elsewhere and
+ * unknown-latest contacts without an acknowledgement are refused, and removed if already linked.
+ * `ackUnknown` is the wizard's "may already have been delivered" box: it records unknown_ack_at
+ * on the rows that need it (scheduleCampaign copies it to the message). A row acknowledged before
+ * stays acknowledged.
+ */
 export async function setCampaignContacts(
   userId: string,
   campaignId: string,
   contactIds: string[],
-): Promise<{ count: number }> {
+  opts: { ackUnknown?: boolean; now?: Date } = {},
+): Promise<{ count: number; refused: Refusal[] }> {
   const ids = [...new Set((Array.isArray(contactIds) ? contactIds : []).filter(isId))];
+  const now = opts.now ?? new Date();
   return withUser(userId, async (c) => {
     const camp = await lockDraft(c, campaignId);
+    // Team-wide checks (other reps' campaigns are invisible under RLS); the draft lock above
+    // already authorised the actor.
+    await leaveUserRole(c);
+    const prior = new Set(
+      (
+        await c.query<{ contact_id: string }>(
+          "select contact_id from campaign_contacts where campaign_id = $1 and unknown_ack_at is not null",
+          [camp.id],
+        )
+      ).rows.map((r) => r.contact_id),
+    );
+    const { accepted, refused } = await classifyCandidates(c, ids, {
+      acked: (id) => opts.ackUnknown === true || prior.has(id),
+    });
+    const keep = accepted.map((a) => a.id);
     await c.query("delete from campaign_contacts where campaign_id = $1 and not (contact_id = any($2::uuid[]))", [
       camp.id,
-      ids,
+      keep,
     ]);
+    const acked = accepted.filter((a) => a.latest_unknown).map((a) => a.id);
     await c.query(
-      `insert into campaign_contacts (campaign_id, contact_id)
-       select $1, co.id from contacts co where co.id = any($2::uuid[])
-       on conflict (campaign_id, contact_id, round) do nothing`,
-      [camp.id, ids],
+      `insert into campaign_contacts (campaign_id, contact_id, unknown_ack_at)
+       select $1, co.id, case when co.id = any($3::uuid[]) then $4::timestamptz end
+         from contacts co where co.id = any($2::uuid[])
+       on conflict (campaign_id, contact_id, round) do update
+         set unknown_ack_at = coalesce(campaign_contacts.unknown_ack_at, excluded.unknown_ack_at)`,
+      [camp.id, keep, acked, now],
     );
     const { rows } = await c.query<{ n: number }>(
       "select count(*)::int as n from campaign_contacts where campaign_id = $1",
       [camp.id],
     );
-    return { count: rows[0].n };
+    return { count: rows[0].n, refused };
   });
 }
 
@@ -190,15 +219,18 @@ export type EligibleContact = {
   last_name: string | null;
   company: string | null;
   selected: boolean;
-  /** ISO time of the latest send to this contact within RECENT_CONTACT_DAYS (Task 13 warning), else null. */
+  /**
+   * ISO time of the latest sent, drafted or unknown message to this contact within
+   * RECENT_CONTACT_DAYS (Task 13 warning), else null.
+   */
   recent_at: string | null;
+  /** Their latest attempted message is 'unknown': adding needs the explicit acknowledgement. */
+  latest_unknown: boolean;
 };
 
 export type AddableContact = Omit<EligibleContact, "selected"> & {
   /** Already in this campaign (adding again starts a new round). */
   in_campaign: boolean;
-  /** Their latest message is 'unknown': adding needs the explicit acknowledgement. */
-  latest_unknown: boolean;
 };
 
 export const ELIGIBLE_LIMIT = 2000;
@@ -220,18 +252,14 @@ async function eligibleRows(c: PoolClient, campaignId: string): Promise<ContactR
                      where mine.campaign_id = $1 and mine.contact_id = co.id) as selected,
             exists (select 1 from campaign_contacts mine
                      where mine.campaign_id = $1 and mine.contact_id = co.id) as in_campaign,
-            (select max(m.sent_at) from messages m join campaign_contacts x on x.id = m.campaign_contact_id
-              where x.contact_id = co.id and m.status = 'sent' and m.sent_at > $3) as recent_at,
-            coalesce((select m.status = 'unknown' from messages m join campaign_contacts x on x.id = m.campaign_contact_id
-                       where x.contact_id = co.id order by m.created_at desc, m.id desc limit 1), false) as latest_unknown
+            (select max(coalesce(m.sent_at, m.claimed_at)) from messages m
+               join campaign_contacts x on x.id = m.campaign_contact_id
+              where x.contact_id = co.id and m.status in ('sent', 'drafted', 'unknown')
+                and coalesce(m.sent_at, m.claimed_at) > $3) as recent_at,
+            coalesce(${LATEST_ATTEMPTED_STATUS_SQL("co.id")} = 'unknown', false) as latest_unknown
        from contacts co
       where co.status not in ('unsubscribed', 'bounced', 'replied')
-        and not exists (
-          select 1 from suppressions s
-           where (s.kind = 'email' and s.value = co.email)
-              or (s.kind = 'domain' and (split_part(co.email, '@', 2) = s.value
-                                         -- parent-domain match by suffix, not LIKE ('_'/'%' are literal)
-                                         or right(split_part(co.email, '@', 2), length(s.value) + 1) = '.' || s.value)))
+        and not ${SUPPRESSED_SQL("co.email")}
         and not exists (
           select 1 from messages m join campaign_contacts x on x.id = m.campaign_contact_id
            where x.contact_id = co.id and m.status in ('queued', 'sending'))
@@ -239,13 +267,14 @@ async function eligibleRows(c: PoolClient, campaignId: string): Promise<ContactR
       limit $2`,
     [campaignId, ELIGIBLE_LIMIT, new Date(Date.now() - RECENT_CONTACT_DAYS * 86_400_000)],
   );
-  return rows;
+  // Role addresses are refused by the classifier too; leave them out of the list.
+  return rows.filter((r) => classifyRow(r.email) !== "role");
 }
 
 /**
- * The wizard's list for a draft: eligibleRows, minus contacts whose latest message is 'unknown'
- * (they need the explicit acknowledgement, which only the add-contacts flow asks for). Contacts
- * already linked to the draft come first, marked selected.
+ * The wizard's list for a draft (eligibleRows). Contacts whose latest attempted message is
+ * 'unknown' are listed and flagged: selecting them needs the "may already have been delivered"
+ * box (setCampaignContacts refuses them otherwise). Linked contacts come first, marked selected.
  */
 export async function listEligibleContacts(userId: string, campaignId: string): Promise<EligibleContact[]> {
   return withUser(userId, async (c) => {
@@ -253,17 +282,18 @@ export async function listEligibleContacts(userId: string, campaignId: string): 
     const camp = await c.query("select 1 from campaigns where id = $1", [campaignId]);
     if (!camp.rowCount) throw new CampaignError("not_found");
     await leaveUserRole(c);
-    return (await eligibleRows(c, campaignId))
-      .filter((r) => !r.latest_unknown)
-      .map(({ id, email, first_name, last_name, company, selected, recent_at }) => ({
+    return (await eligibleRows(c, campaignId)).map(
+      ({ id, email, first_name, last_name, company, selected, recent_at, latest_unknown }) => ({
         id,
         email,
         first_name,
         last_name,
         company,
         selected,
+        latest_unknown,
         recent_at: recent_at?.toISOString() ?? null,
-      }));
+      }),
+    );
   });
 }
 

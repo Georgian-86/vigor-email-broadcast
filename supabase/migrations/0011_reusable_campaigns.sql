@@ -15,6 +15,11 @@ end
 $round$;
 alter table campaign_contacts drop constraint if exists campaign_contacts_campaign_id_contact_id_key;
 create unique index if not exists campaign_contacts_round_key on campaign_contacts (campaign_id, contact_id, round);
+-- unknown_ack_at: a rep confirmed adding this contact although their latest attempted message is
+-- 'unknown' (may already have been delivered). Set from the wizard / import / add-contacts flows;
+-- scheduleCampaign copies it to messages.recent_contact_ack_at. Without it, an unknown-latest
+-- contact is refused at every queueing path and cancelled by the tick ('unknown_unacked').
+alter table campaign_contacts add column if not exists unknown_ack_at timestamptz;
 
 -- 2. messages.body_text: the rendered plain-text part exactly as sent (signature, opt-out line and
 --    postal address included), written by the tick in the transaction that commits the message to

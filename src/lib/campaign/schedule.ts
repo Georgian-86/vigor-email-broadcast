@@ -7,6 +7,7 @@ import { htmlPolicyViolations } from "@/lib/template/html-policy";
 import { renderTemplate } from "@/lib/template/render";
 import { validateTemplate, type TemplateInput } from "@/lib/template/validate";
 import { templateVars, type TemplateVarSource } from "@/lib/template/vars";
+import { classifyCandidates, type Refusal } from "./candidates";
 
 export type CampaignErrorCode =
   | "not_found"
@@ -181,7 +182,7 @@ export async function scheduleCampaign(
   campaignId: string,
   userId: string,
   now: Date = new Date(),
-): Promise<{ queued: number }> {
+): Promise<{ queued: number; refused: Refusal[] }> {
   assertId(campaignId);
   return withUser(userId, async (c) => {
     const camp = await lockCampaign(c, campaignId);
@@ -205,9 +206,11 @@ export async function scheduleCampaign(
       throw new CampaignError("invalid_window");
     }
 
-    const { rows } = await c.query<TemplateVarSource & { cc_id: string; queued: boolean }>(
-      `select cc.id as cc_id, cc.vars as cc_vars, co.email, co.first_name, co.last_name, co.company,
-              co.domain, co.custom,
+    const { rows } = await c.query<
+      TemplateVarSource & { cc_id: string; contact_id: string; queued: boolean; unknown_ack_at: Date | null }
+    >(
+      `select cc.id as cc_id, cc.contact_id, cc.vars as cc_vars, cc.unknown_ack_at, co.email, co.first_name,
+              co.last_name, co.company, co.domain, co.custom,
               exists (select 1 from messages m where m.campaign_contact_id = cc.id and m.step_no = 0) as queued
          from campaign_contacts cc join contacts co on co.id = cc.contact_id
         where cc.campaign_id = $1 and cc.status = 'active'
@@ -216,22 +219,53 @@ export async function scheduleCampaign(
     );
     if (rows.length === 0) throw new CampaignError("no_contacts");
 
-    const pending = rows.filter((r) => !r.queued).map((r) => ({ ...r, seed: randomUUID() }));
+    // Review C1: the shared classifier, as service role, at schedule time. A draft may have been
+    // built before a contact was suppressed, queued elsewhere or went 'unknown'. Refused rows are
+    // skipped (no message); an acknowledged unknown carries its ack onto the message.
+    await leaveUserRole(c);
+    const unqueued = rows.filter((r) => !r.queued);
+    const byContact = new Map(unqueued.map((r) => [r.contact_id, r]));
+    const { accepted, refused } = await classifyCandidates(
+      c,
+      unqueued.map((r) => r.contact_id),
+      { acked: (id) => byContact.get(id)?.unknown_ack_at != null, ownRows: unqueued.map((r) => r.cc_id) },
+    );
+    const ok = new Set(accepted.map((a) => a.id));
+    if (refused.length) {
+      await c.query("update campaign_contacts set status = 'skipped' where campaign_id = $1 and contact_id = any($2::uuid[])", [
+        camp.id,
+        refused.map((r) => r.contactId),
+      ]);
+    }
+    if (ok.size === 0 && rows.every((r) => !r.queued)) {
+      throw new CampaignError(
+        "no_contacts",
+        `None of the ${rows.length} selected ${rows.length === 1 ? "contact" : "contacts"} can be emailed now (suppressed, already queued elsewhere, or a last email Gmail never confirmed). Go back to Contacts.`,
+      );
+    }
+
+    const pending = unqueued.filter((r) => ok.has(r.contact_id)).map((r) => ({ ...r, seed: randomUUID() }));
     assertRenders(tpl, pending);
 
-    await leaveUserRole(c);
     let queued = 0;
     if (pending.length) {
       const res = await c.query(
-        `insert into messages (id, campaign_contact_id, step_no, mailbox_id, due_at)
-         select unnest($1::uuid[]), unnest($2::uuid[]), 0, $3, $4
+        `insert into messages (id, campaign_contact_id, step_no, mailbox_id, due_at, recent_contact_ack_at)
+         select unnest($1::uuid[]), unnest($2::uuid[]), 0, $3, $4, unnest($5::timestamptz[])
          on conflict (campaign_contact_id, step_no) do nothing`,
-        [pending.map((p) => p.seed), pending.map((p) => p.cc_id), camp.mailbox_id, dueAt],
+        [pending.map((p) => p.seed), pending.map((p) => p.cc_id), camp.mailbox_id, dueAt, pending.map((p) => p.unknown_ack_at)],
       );
       queued = res.rowCount ?? 0;
     }
-    await auditWith(c, "campaign.scheduled", "campaign", camp.id, { queued, contacts: rows.length }, userId);
-    return { queued };
+    await auditWith(
+      c,
+      "campaign.scheduled",
+      "campaign",
+      camp.id,
+      { queued, contacts: rows.length, refused: refused.length },
+      userId,
+    );
+    return { queued, refused };
   });
 }
 
