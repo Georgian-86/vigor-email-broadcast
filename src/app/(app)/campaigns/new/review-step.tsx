@@ -91,7 +91,7 @@ export function ReviewStep({
           value={eta ? `≈ ${eta.days}` : "—"}
           sub={
             eta && eta.lastDay
-              ? `${eta.startDayCap} on the first day, ending about ${formatLocalDay(eta.lastDay)}`
+              ? `${eta.startDayCap} on the first day, ending about ${formatLocalDay(eta.lastDay)} (UTC day)`
               : eta
                 ? "Nothing to send"
                 : "Cannot send until the mailbox is active"

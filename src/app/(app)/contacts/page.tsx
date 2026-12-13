@@ -13,7 +13,6 @@ import { CONTACTS_PAGE_SIZE, listContacts } from "@/lib/contacts/queries";
 
 export const metadata = { title: "Contacts" };
 
-
 export default async function ContactsPage({
   searchParams,
 }: {

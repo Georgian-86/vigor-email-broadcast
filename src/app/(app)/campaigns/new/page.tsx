@@ -1,12 +1,12 @@
 import { notFound, redirect } from "next/navigation";
 import { Inbox } from "lucide-react";
-import { formatInTimeZone } from "date-fns-tz";
 import { PageHeader } from "@/components/shell/page-header";
 import { EmptyState } from "@/components/ui/empty-state";
 import { ICON } from "@/components/ui/icon";
 import { Stepper, type Step } from "@/components/ui/stepper";
 import { requireUser } from "@/lib/auth/require";
 import { ELIGIBLE_LIMIT, listEligibleContacts } from "@/lib/campaign/draft";
+import { scheduleZoneDefaults } from "@/lib/campaign/schedule-defaults";
 import {
   campaignPreviewContacts,
   getCampaign,
@@ -115,7 +115,6 @@ export default async function NewCampaignPage({
     // Send now is the default, and stays chosen once saved (always-open window, no start_at).
     const sendNow = isAlwaysOpen(camp);
     const fresh = camp.start_at === null;
-    const start = camp.start_at ?? new Date();
     // The always-open window is not a sensible starting point for "Schedule for later".
     const later = sendNow
       ? LATER_DEFAULTS
@@ -123,12 +122,9 @@ export default async function NewCampaignPage({
     body = (
       <ScheduleStep
         campaignId={camp.id}
-        defaultToIst={fresh && !sendNow && camp.timezone === "UTC"}
         initial={{
           when: fresh || sendNow ? "now" : "later",
-          startDate: formatInTimeZone(start, camp.timezone, "yyyy-MM-dd"),
-          startTime: fresh ? later.windowStart : formatInTimeZone(start, camp.timezone, "HH:mm"),
-          timezone: camp.timezone,
+          ...scheduleZoneDefaults(camp, sendNow, new Date(), later.windowStart),
           ...later,
         }}
       />

@@ -10,7 +10,6 @@ import { ICON } from "@/components/ui/icon";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import type { ScheduleInput } from "@/lib/campaign/draft";
-import { APP_TIME_ZONE } from "@/lib/time/ist";
 import { DAY_NAMES, TIMEZONES, dayList, tzLabel } from "@/lib/campaign/format";
 import { cn } from "@/lib/utils";
 import { saveScheduleAction } from "../actions";
@@ -39,22 +38,15 @@ const CHOICES: {
 export function ScheduleStep({
   campaignId,
   initial,
-  defaultToIst,
 }: {
   campaignId: string;
   initial: ScheduleInput;
-  /** True for a fresh draft: default the timezone to IST (still selectable). */
-  defaultToIst: boolean;
 }) {
   const router = useRouter();
   const [s, setS] = React.useState<ScheduleInput>(initial);
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const set = <K extends keyof ScheduleInput>(k: K, v: ScheduleInput[K]) => setS((x) => ({ ...x, [k]: v }));
-
-  React.useEffect(() => {
-    if (defaultToIst) setS((x) => ({ ...x, timezone: APP_TIME_ZONE }));
-  }, [defaultToIst]);
 
   const zones = [...new Set([...TIMEZONES, s.timezone])];
   const later = s.when === "later";
