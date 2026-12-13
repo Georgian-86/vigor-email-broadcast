@@ -95,7 +95,8 @@ export function messageNote(error: string | null): string {
   if (error === "campaign_cancelled") return "Campaign cancelled";
   // Historical rows only: the 90-day cooldown was replaced by a warning (Task 13).
   if (error === "cooldown") return "Emailed by the team in the last 90 days";
-  if (error === "race_duplicate") return "A teammate emailed this contact at the same time";
+  if (error === "race_duplicate") return "This contact was emailed by another campaign after this message was queued";
+  if (error === "unknown_unacked") return "An earlier email may already have been delivered; add again and confirm to resend";
   if (error.startsWith("suppressed")) return "On the suppression list";
   if (error.startsWith("contact_status:unsubscribed")) return "Unsubscribed";
   if (error.startsWith("contact_status:bounced")) return "Bounced before";
@@ -107,8 +108,10 @@ export function messageNote(error: string | null): string {
 }
 
 /** Task 13 warning badge: "Contacted 3 days ago by Maya Chen" (`daysAgo` rounded to whole days). */
-export function recentLabel(daysAgo: number, by: string): string {
+const RECENT_PREFIX = { sent: "Contacted", drafted: "Drafted in Gmail", unknown: "May have been delivered" } as const;
+
+export function recentLabel(daysAgo: number, by: string, kind: keyof typeof RECENT_PREFIX = "sent"): string {
   const d = Math.round(daysAgo);
   const when = d <= 0 ? "today" : d === 1 ? "1 day ago" : `${d} days ago`;
-  return `Contacted ${when} by ${by}`;
+  return `${RECENT_PREFIX[kind]} ${when} by ${by}`;
 }

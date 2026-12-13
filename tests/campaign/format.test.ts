@@ -70,7 +70,14 @@ describe("Task 13 copy", () => {
     expect(recentLabel(9.6, "Bob")).toBe("Contacted 10 days ago by Bob");
   });
 
+  it("recentLabel names drafted and unknown messages for what they are (M3)", () => {
+    expect(recentLabel(2, "Bob", "sent")).toBe("Contacted 2 days ago by Bob");
+    expect(recentLabel(2, "Bob", "drafted")).toBe("Drafted in Gmail 2 days ago by Bob");
+    expect(recentLabel(0, "You", "unknown")).toBe("May have been delivered today by You");
+  });
+
   it("messageNote explains the race guard", () => {
-    expect(messageNote("race_duplicate")).toBe("A teammate emailed this contact at the same time");
+    expect(messageNote("race_duplicate")).toBe("This contact was emailed by another campaign after this message was queued");
+    expect(messageNote("unknown_unacked")).toContain("may already have been delivered");
   });
 });

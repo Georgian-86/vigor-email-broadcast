@@ -181,6 +181,7 @@ interface MailboxRow extends MailboxPacingInput {
 interface ClaimedRow {
   id: string | null;
   created_at: Date;
+  recent_contact_ack_at: Date | null;
   campaign_contact_id: string;
   step_no: number;
   attempt: number;
@@ -554,6 +555,21 @@ async function prepare(
     [ctx.contact_id, claimed.campaign_contact_id, messageId, claimed.created_at],
   );
   if (race.rows[0].hit) return cancel("race_duplicate");
+  // Review C1 backstop (at-most-once): the contact's latest attempted message from another row is
+  // 'unknown' (may have been delivered), claimed before this message was created, and nobody
+  // acknowledged that when adding the contact. Same lock as above.
+  if (!claimed.recent_contact_ack_at) {
+    const unk = await c.query<{ hit: boolean }>(
+      `select coalesce((
+                select m.status = 'unknown' and m.claimed_at < $3
+                  from messages m join campaign_contacts cc on cc.id = m.campaign_contact_id
+                 where cc.contact_id = $1 and cc.id <> $2
+                   and m.status in ('sending', 'sent', 'drafted', 'unknown')
+                 order by coalesce(m.claimed_at, m.created_at) desc, m.id desc limit 1), false) as hit`,
+      [ctx.contact_id, claimed.campaign_contact_id, claimed.created_at],
+    );
+    if (unk.rows[0].hit) return cancel("unknown_unacked");
+  }
 
   let inWindow: boolean;
   let windowStart: Date;

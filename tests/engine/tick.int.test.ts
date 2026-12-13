@@ -1189,12 +1189,48 @@ describe("fix round 1", () => {
     await runTick(deps(fakeSender().senderFor));
     expect(await msg(b.messageId)).toMatchObject({ status: "cancelled", error: "race_duplicate" });
 
-    // An acknowledged resend: the earlier message was claimed before this one was created.
+    // Created after the unknown claim, without an acknowledgement: the C1 backstop cancels it.
     const c = await seed();
     await pool.query("update campaign_contacts set contact_id = $2 where id = $1", [c.campaignContactId, a.contactId]);
     const f = fakeSender();
     await runTick(deps(f.senderFor));
-    expect((await msg(c.messageId)).status).toBe("sent");
+    expect(f.calls).toHaveLength(0);
+    expect(await msg(c.messageId)).toMatchObject({ status: "cancelled", error: "unknown_unacked" });
+
+    // An acknowledged resend: the earlier message was claimed before this one was created.
+    const d = await seed();
+    await pool.query("update campaign_contacts set contact_id = $2 where id = $1", [d.campaignContactId, a.contactId]);
+    await pool.query("update messages set recent_contact_ack_at = now() where id = $1", [d.messageId]);
+    await runTick(deps(f.senderFor));
+    expect((await msg(d.messageId)).status).toBe("sent");
+  });
+
+  it("C1 backstop: a later cancelled/failed message does not hide an earlier unknown; a later sent one does", async () => {
+    const a = await seed();
+    await pool.query("update messages set status = 'unknown', claimed_at = now() - interval '2 hours' where id = $1", [a.messageId]);
+    const b = await seed();
+    await pool.query("update campaign_contacts set contact_id = $2 where id = $1", [b.campaignContactId, a.contactId]);
+    await pool.query(
+      "update messages set status = 'cancelled', error = 'race_duplicate', claimed_at = now() - interval '1 hour' where id = $1",
+      [b.messageId],
+    );
+    const c = await seed();
+    await pool.query("update campaign_contacts set contact_id = $2 where id = $1", [c.campaignContactId, a.contactId]);
+    const f = fakeSender();
+    await runTick(deps(f.senderFor));
+    expect(await msg(c.messageId)).toMatchObject({ status: "cancelled", error: "unknown_unacked" });
+
+    // A confirmed send after the unknown: the latest attempted message is 'sent', so no backstop.
+    const s2 = await seed();
+    await pool.query("update campaign_contacts set contact_id = $2 where id = $1", [s2.campaignContactId, a.contactId]);
+    await pool.query(
+      "update messages set status = 'sent', claimed_at = now() - interval '30 minutes', sent_at = now() - interval '30 minutes' where id = $1",
+      [s2.messageId],
+    );
+    const e = await seed();
+    await pool.query("update campaign_contacts set contact_id = $2 where id = $1", [e.campaignContactId, a.contactId]);
+    await runTick(deps(f.senderFor));
+    expect((await msg(e.messageId)).status).toBe("sent");
   });
 
   it("Task 13 race guard: the same campaign_contact row never cancels itself (a retried message)", async () => {
