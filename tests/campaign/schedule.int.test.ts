@@ -1,4 +1,5 @@
 import { createDraftCampaign } from "@/lib/campaign/draft";
+import { getCampaign } from "@/lib/campaign/queries";
 import type { Pool } from "pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { Sender } from "@/lib/gmail/client";
@@ -333,6 +334,19 @@ describe("scheduleCampaign", () => {
     await q("insert into template_attachments (template_id, blob_sha256, filename) values ($1, $2, 'deck.pdf')", [template_id, sha]);
     await expect(scheduleCampaign(c.id, rep)).resolves.toMatchObject({ queued: 3, refused: [] });
     await expect(q("delete from template_attachments where template_id = $1", [template_id])).rejects.toThrow(/template_locked/);
+  });
+
+  it("Task 14 I2: the campaign view counts messages not sent because an attachment was unavailable", async () => {
+    const c = await draft();
+    await scheduleCampaign(c.id, rep);
+    expect((await getCampaign(rep, c.id))?.attachmentFailures).toBe(0);
+    await q(
+      `update messages set status = 'failed', error = 'attachment_unavailable'
+        where id = (select m.id from messages m join campaign_contacts cc on cc.id = m.campaign_contact_id
+                     where cc.campaign_id = $1 limit 1)`,
+      [c.id],
+    );
+    expect((await getCampaign(rep, c.id))?.attachmentFailures).toBe(1);
   });
 
   it("refuses a window that can never send", async () => {

@@ -13,10 +13,13 @@ import { AttachmentIntegrityError } from "@/lib/attachments/cache";
 import { maxDuration as tickMaxDuration } from "@/app/api/engine/tick/route";
 import {
   ATTACHMENT_MIN_REMAINING_MS,
+  ATTACHMENT_WARM_TIMEOUT_MS,
   TICK_BUDGET_MS,
+  TICK_MAX_DURATION_S,
   TOKEN_REFRESH_MS,
   RECORD_MARGIN_MS,
 } from "@/lib/engine/tick";
+import { StoreError, StoreNotFoundError } from "@/lib/attachments/store";
 import { SEND_ATTACHMENT_TIMEOUT_MS, SEND_TIMEOUT_MS } from "@/lib/gmail/client";
 
 const ENV = {
@@ -1912,13 +1915,27 @@ describe("Task 14: messages with attachments", () => {
   }
 
   it("deadline math: a late turn (deadline + token refresh + send timeout) fits the route's maxDuration", () => {
-    expect(tickMaxDuration).toBe(90);
-    expect(TICK_BUDGET_MS).toBe(tickMaxDuration * 1000);
-    expect(DEFAULT_DEADLINE_MS + TOKEN_REFRESH_MS + SEND_TIMEOUT_MS).toBeLessThanOrEqual(TICK_BUDGET_MS);
-    expect(ATTACHMENT_MIN_REMAINING_MS).toBe(30_000);
-    expect(ATTACHMENT_MIN_REMAINING_MS).toBeGreaterThanOrEqual(SEND_ATTACHMENT_TIMEOUT_MS);
-    // An attachment send starts only with >= 30 s left after the token refresh and the T2 margin.
-    expect(TOKEN_REFRESH_MS + SEND_ATTACHMENT_TIMEOUT_MS + RECORD_MARGIN_MS).toBeLessThan(TICK_BUDGET_MS);
+    // M8: one constant; the route needs a literal, so this pins them together.
+    expect(tickMaxDuration).toBe(TICK_MAX_DURATION_S);
+    expect(TICK_BUDGET_MS).toBe(TICK_MAX_DURATION_S * 1000);
+    const maxMs = tickMaxDuration * 1000;
+    expect(DEFAULT_DEADLINE_MS + TOKEN_REFRESH_MS + SEND_TIMEOUT_MS + RECORD_MARGIN_MS).toBeLessThanOrEqual(maxMs - 5_000);
+    // M9: 35 s / 10 s.
+    expect(ATTACHMENT_MIN_REMAINING_MS).toBe(35_000);
+    expect(RECORD_MARGIN_MS).toBe(10_000);
+  });
+
+  it("deadline math (M9): the worst-case attachment turn ends at least 5 s before maxDuration", () => {
+    const maxMs = tickMaxDuration * 1000;
+    // Latest moment the "time left" check can pass: remaining = budget - refresh - margin - elapsed.
+    const latestCheck = TICK_BUDGET_MS - TOKEN_REFRESH_MS - RECORD_MARGIN_MS - ATTACHMENT_MIN_REMAINING_MS;
+    // A turn may start as late as the deadline and warm for up to the warm timeout; the check
+    // still bounds it (a later turn is released), so the worst case is the later of the two.
+    const start = Math.min(DEFAULT_DEADLINE_MS + ATTACHMENT_WARM_TIMEOUT_MS, latestCheck);
+    const worstEnd = Math.max(start, latestCheck) + TOKEN_REFRESH_MS + SEND_ATTACHMENT_TIMEOUT_MS + RECORD_MARGIN_MS;
+    expect(worstEnd).toBeLessThanOrEqual(maxMs - 5_000);
+    // And a warm-up never eats into the time the send needs.
+    expect(ATTACHMENT_MIN_REMAINING_MS).toBeGreaterThanOrEqual(SEND_ATTACHMENT_TIMEOUT_MS + 5_000);
   });
 
   it("sends through the media path: multipart/mixed with the files, footer and headers intact", async () => {
@@ -1997,7 +2014,7 @@ describe("Task 14: messages with attachments", () => {
     expect((await events("message.claimed")).length).toBe(2);
   });
 
-  it("releases without sending when less than 30 s of tick time is left (no Gmail call, no download)", async () => {
+  it("releases without sending when less than 35 s of tick time is left (no Gmail call, no download)", async () => {
     const s = await seed();
     await attach(s.campaignId, [{ name: "deck.pdf", bytes: PDF, mime: "application/pdf" }]);
     const f = fakeSender();
@@ -2040,21 +2057,75 @@ describe("Task 14: messages with attachments", () => {
     expect(f.calls).toHaveLength(1);
   });
 
-  it("a blob that fails verification is never sent: nothing claimed, mailbox parked briefly, audited", async () => {
+  for (const [label, make] of [
+    ["fails verification", () => new AttachmentIntegrityError("attachment blob sha256 mismatch")],
+    ["is missing from Storage", () => new StoreNotFoundError("download")],
+  ] as const) {
+    it(`I2: a blob that ${label} fails that message (attachment_unavailable), no Gmail call, mailbox not parked`, async () => {
+      const s = await seed();
+      await attach(s.campaignId, [{ name: "deck.pdf", bytes: PDF, mime: "application/pdf" }]);
+      const f = fakeSender();
+      const a = fetcher(make);
+      const r = await runTick(deps(f.senderFor, { attachments: a.attachments }));
+      expect(f.calls).toHaveLength(0);
+      expect(r.failed).toBe(1);
+      expect(r.errored).toBe(0);
+      expect(await msg(s.messageId)).toMatchObject({ status: "failed", error: "attachment_unavailable", attempt: 0 });
+      // The warm-up reservation is given back: the mailbox's next message is not held up.
+      const [mb] = await q<{ next_send_at: Date | null }>("select next_send_at from mailboxes where id = $1", [mailboxId]);
+      expect(mb.next_send_at === null || mb.next_send_at.getTime() <= Date.now()).toBe(true);
+      expect(await events("message.failed")).toEqual([
+        { entity_id: s.messageId, payload: { error: "attachment_unavailable", cause: make().name } },
+      ]);
+      expect(await events("mailbox.attachments_unavailable")).toEqual([]);
+    });
+  }
+
+  it("I2: a transient fetch failure (timeout, 5xx) keeps the message queued and parks the mailbox 5 min", async () => {
     const s = await seed();
     await attach(s.campaignId, [{ name: "deck.pdf", bytes: PDF, mime: "application/pdf" }]);
     const f = fakeSender();
-    const a = fetcher(() => new AttachmentIntegrityError("attachment blob sha256 mismatch"));
+    const a = fetcher(() => new StoreError("download"));
     const before = Date.now();
     const r = await runTick(deps(f.senderFor, { attachments: a.attachments }));
     expect(f.calls).toHaveLength(0);
     expect(r.skipped.attachments_unavailable).toBe(1);
-    expect(r.errored).toBe(0);
+    expect(r.failed).toBe(0);
     expect(await msg(s.messageId)).toMatchObject({ status: "queued", claimed_at: null, attempt: 0 });
     const [mb] = await q<{ next_send_at: Date }>("select next_send_at from mailboxes where id = $1", [mailboxId]);
     expect(mb.next_send_at.getTime()).toBeGreaterThanOrEqual(before + 4 * 60_000);
-    const ev = await events("mailbox.attachments_unavailable");
-    expect(ev).toEqual([{ entity_id: mailboxId, payload: { error: "AttachmentIntegrityError" } }]);
+    expect(await events("mailbox.attachments_unavailable")).toEqual([
+      { entity_id: mailboxId, payload: { error: "StoreError" } },
+    ]);
+  });
+
+  it("M1: the mailbox is reserved while its files download, so an overlapping tick does not download too", async () => {
+    const s = await seed();
+    await attach(s.campaignId, [{ name: "deck.pdf", bytes: PDF, mime: "application/pdf" }]);
+    const f = fakeSender();
+    const second = fetcher();
+    let overlap: Awaited<ReturnType<typeof runTick>> | undefined;
+    let reservedUntil: Date | null = null;
+    const first = fetcher();
+    const get = first.get.getMockImplementation()!;
+    first.get.mockImplementation(async (sha: string) => {
+      [{ next_send_at: reservedUntil }] = await q<{ next_send_at: Date | null }>(
+        "select next_send_at from mailboxes where id = $1",
+        [mailboxId],
+      );
+      overlap ??= await runTick(deps(f.senderFor, { attachments: second.attachments }));
+      return get(sha);
+    });
+    const before = Date.now();
+    const r = await runTick(deps(f.senderFor, { attachments: first.attachments }));
+    expect(reservedUntil!.getTime()).toBeGreaterThan(before);
+    expect(reservedUntil!.getTime()).toBeLessThanOrEqual(Date.now() + ATTACHMENT_WARM_TIMEOUT_MS);
+    expect(overlap!.skipped.gap).toBe(1);
+    expect(second.get).not.toHaveBeenCalled();
+    // The tick that reserved it still sends (its own reservation does not count as a gap).
+    expect(r.sent).toBe(1);
+    expect(f.calls).toHaveLength(1);
+    expect(await msg(s.messageId)).toMatchObject({ status: "sent" });
   });
 
   it("suppression is re-checked before any download: a suppressed contact is cancelled, nothing fetched", async () => {

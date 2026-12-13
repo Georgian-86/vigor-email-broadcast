@@ -76,6 +76,12 @@ describe("Task 13 copy", () => {
     expect(recentLabel(0, "You", "unknown")).toBe("May have been delivered today by You");
   });
 
+  it("messageNote explains an attachment that could not be read (Task 14 review I2)", () => {
+    expect(messageNote("attachment_unavailable")).toBe(
+      "Not sent: an attachment is missing or damaged. Duplicate the template and upload the file again",
+    );
+  });
+
   it("messageNote explains the race guard", () => {
     expect(messageNote("race_duplicate")).toBe("This contact was emailed by another campaign after this message was queued");
     expect(messageNote("unknown_unacked")).toContain("may already have been delivered");

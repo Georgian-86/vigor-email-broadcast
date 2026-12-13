@@ -6,8 +6,9 @@ import { loadAuths } from "@/lib/gmail/oauth-store";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-// Task 14: 90 s (was 60) so a message with attachments (30 s send timeout) fits; must equal
-// TICK_BUDGET_MS in src/lib/engine/tick.ts (Next needs a literal here).
+// Task 14: 90 s (was 60) so a message with attachments (30 s send timeout) fits. Next needs a
+// literal here: change TICK_MAX_DURATION_S in src/lib/engine/tick.ts and this value together (a
+// test pins them). 90 s needs the Vercel Pro plan.
 export const maxDuration = 90;
 
 const json = (body: unknown, status: number) =>

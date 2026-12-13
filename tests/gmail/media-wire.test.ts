@@ -8,11 +8,18 @@ import { mediaDraftParams, mediaSendParams, SEND_MEDIA_OPTS } from "@/lib/gmail/
 // media params become ONE multipart upload request carrying the message as message/rfc822.
 let url = "";
 const seen: { method?: string; url?: string; type?: string; body: string }[] = [];
+/** Per-test override of the response status (review test gap: a 503 must not be retried). */
+let status = 200;
 const server = createServer(async (req: IncomingMessage, res) => {
   const chunks: Buffer[] = [];
   for await (const c of req) chunks.push(c as Buffer);
   seen.push({ method: req.method, url: req.url, type: req.headers["content-type"], body: Buffer.concat(chunks).toString("utf8") });
   res.setHeader("content-type", "application/json");
+  if (status !== 200) {
+    res.statusCode = status;
+    res.end(JSON.stringify({ error: { code: status, message: "Backend Error", errors: [{ reason: "backendError" }] } }));
+    return;
+  }
   res.end(
     req.url?.includes("/drafts")
       ? JSON.stringify({ id: "d1", message: { id: "m1", threadId: "t1" } })
@@ -58,5 +65,41 @@ describe("googleapis media upload wiring", () => {
     expect(new URL(seen[0].url!, url).searchParams.get("uploadType")).toBe("multipart");
     expect(seen[0].body).toContain(JSON.stringify({ message: {} }));
     expect(seen[0].body).toContain("content-type: message/rfc822");
+  });
+
+  for (const code of [503, 500, 429]) {
+    it(`a ${code} on a media send or draft is seen by the server exactly once (NO_RETRY on the wire)`, async () => {
+      status = code;
+      try {
+        seen.length = 0;
+        await expect(
+          gmail().users.messages.send(mediaSendParams(RFC822, "T1"), { ...SEND_MEDIA_OPTS, rootUrl: url }),
+        ).rejects.toMatchObject({ status: code });
+        expect(seen).toHaveLength(1);
+        seen.length = 0;
+        await expect(gmail().users.drafts.create(mediaDraftParams(RFC822), { ...SEND_MEDIA_OPTS, rootUrl: url })).rejects.toMatchObject({
+          status: code,
+        });
+        expect(seen).toHaveLength(1);
+      } finally {
+        status = 200;
+      }
+    });
+  }
+
+  it("the harness can see a retry: the same call with retries on reaches the server more than once", async () => {
+    status = 503;
+    try {
+      seen.length = 0;
+      await expect(
+        gmail().users.messages.send(mediaSendParams(RFC822, "T1"), {
+          rootUrl: url,
+          retryConfig: { retry: 2, retryDelay: 1, httpMethodsToRetry: ["POST"], statusCodesToRetry: [[500, 599]] },
+        }),
+      ).rejects.toBeTruthy();
+      expect(seen.length).toBeGreaterThan(1);
+    } finally {
+      status = 200;
+    }
   });
 });

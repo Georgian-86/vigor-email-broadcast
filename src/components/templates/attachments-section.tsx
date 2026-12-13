@@ -16,6 +16,7 @@ import {
   formatSize,
   mimeForFilename,
 } from "@/lib/attachments/limits";
+import { signedUploadRequest } from "@/lib/attachments/signed-upload";
 import type { TemplateAttachment } from "@/lib/attachments/upload";
 import { createAttachmentUploadAction, finalizeAttachmentAction, removeAttachmentAction } from "@/app/(app)/templates/actions";
 
@@ -24,9 +25,9 @@ import { createAttachmentUploadAction, finalizeAttachmentAction, removeAttachmen
 function putFile(url: string, file: File, mime: string, onProgress: (pct: number) => void): Promise<void> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    xhr.open("PUT", url);
-    xhr.setRequestHeader("content-type", mime);
-    xhr.setRequestHeader("x-upsert", "false");
+    const req = signedUploadRequest(mime);
+    xhr.open(req.method, url);
+    for (const [name, value] of Object.entries(req.headers)) xhr.setRequestHeader(name, value);
     xhr.upload.onprogress = (e) => {
       if (e.lengthComputable) onProgress(Math.round((e.loaded / e.total) * 100));
     };

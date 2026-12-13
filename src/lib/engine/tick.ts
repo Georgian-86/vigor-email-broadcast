@@ -23,8 +23,8 @@ import {
   type Sender,
 } from "@/lib/gmail/client";
 import { buildMimeMessage, MimeError } from "@/lib/gmail/mime";
-import { createAttachmentCache } from "@/lib/attachments/cache";
-import { blobPath, storeFromEnv } from "@/lib/attachments/store";
+import { AttachmentIntegrityError, createAttachmentCache } from "@/lib/attachments/cache";
+import { blobPath, StoreNotFoundError, storeFromEnv } from "@/lib/attachments/store";
 import { COMPOSE_SCOPE } from "@/lib/gmail/oauth";
 import { cleanSignature, mailboxDomain } from "@/lib/gmail/signature-policy";
 import { suppressionCandidates } from "@/lib/suppression/match";
@@ -111,18 +111,25 @@ const STALE_SENDING_MINUTES = 10;
  */
 export const DEFAULT_DEADLINE_MS = 25_000;
 /**
- * Task 14 deadline math. The tick route's maxDuration is 90 s (TICK_BUDGET_MS). A late plain turn
- * is DEFAULT_DEADLINE_MS + TOKEN_REFRESH_MS + SEND_TIMEOUT_MS = 25 + 10 + 20 = 55 s. A message with
- * attachments is sent only while ATTACHMENT_MIN_REMAINING_MS (30 s = SEND_ATTACHMENT_TIMEOUT_MS) is
- * left after the token refresh and the T2 margin, so it also ends by 90 s; otherwise it is released
- * before any Gmail call. Its files are downloaded (at most ATTACHMENT_WARM_TIMEOUT_MS) before the
- * claim transaction, never while a lock is held.
+ * The tick route's maxDuration in seconds (review M8: the one place to change it). Next.js needs a
+ * literal in src/app/api/engine/tick/route.ts, so that file repeats it; a test pins them together.
+ * 90 s needs the Vercel Pro plan (Hobby caps functions at 60 s).
  */
-export const TICK_BUDGET_MS = 90_000;
+export const TICK_MAX_DURATION_S = 90;
+/**
+ * Task 14 deadline math (review M9). A late plain turn is DEFAULT_DEADLINE_MS + TOKEN_REFRESH_MS +
+ * SEND_TIMEOUT_MS + RECORD_MARGIN_MS = 25 + 10 + 20 + 10 = 65 s. A message with attachments is sent
+ * only while ATTACHMENT_MIN_REMAINING_MS (35 s = the 30 s send timeout + 5 s for the rest of T1,
+ * building the MIME and the commit) is left after the token refresh and the T2 margin, so the worst
+ * case ends 5 s before maxDuration; otherwise it is released before any Gmail call. Its files are
+ * downloaded (at most ATTACHMENT_WARM_TIMEOUT_MS) before the claim transaction, never while a lock
+ * is held.
+ */
+export const TICK_BUDGET_MS = TICK_MAX_DURATION_S * 1000;
 export const TOKEN_REFRESH_MS = 10_000;
-export const RECORD_MARGIN_MS = 5_000;
-export const ATTACHMENT_MIN_REMAINING_MS = 30_000;
-const ATTACHMENT_WARM_TIMEOUT_MS = 20_000;
+export const RECORD_MARGIN_MS = 10_000;
+export const ATTACHMENT_MIN_REMAINING_MS = 35_000;
+export const ATTACHMENT_WARM_TIMEOUT_MS = 20_000;
 /** A mailbox whose attachment cannot be fetched waits this long (no download loop every 5 s). */
 const ATTACHMENT_PARK_MS = 5 * 60_000;
 /** Longest a capped mailbox is parked before the next tick re-checks it (review N1). */
@@ -347,6 +354,7 @@ export async function runTick(deps: TickDeps): Promise<TickResult> {
   const turn: Turn = {
     warmed: new Map(),
     attachmentSent: false,
+    reservation: null,
     remainingMs: () => budgetMs - TOKEN_REFRESH_MS - RECORD_MARGIN_MS - (Date.now() - started),
   };
 
@@ -413,6 +421,8 @@ interface Turn {
   /** Verified bytes fetched for this mailbox turn, by sha256 (outside any transaction). */
   warmed: Map<string, Buffer>;
   attachmentSent: boolean;
+  /** next_send_at this turn wrote to reserve the mailbox while downloading (M1); not a gap for it. */
+  reservation: Date | null;
   /** Time left for a Gmail call after the token refresh and the T2 margin. */
   remainingMs: () => number;
 }
@@ -422,7 +432,9 @@ interface Turn {
  * no attempt used, no gap reserved). `warm`: fetch these files outside any lock, then try again.
  */
 class Rollback extends Error {
-  constructor(readonly next: { kind: "warm"; shas: string[] } | { kind: "skip"; reason: SkipReason }) {
+  constructor(
+    readonly next: { kind: "warm"; shas: string[]; messageId: string } | { kind: "skip"; reason: SkipReason },
+  ) {
     super("rollback");
     this.name = "Rollback";
   }
@@ -450,9 +462,21 @@ function withTimeout<T>(ms: number, run: (signal: AbortSignal) => Promise<T>): P
 }
 
 /**
+ * Failures that will not fix themselves (review I2): the blob's bytes do not match its sha256, or
+ * Storage says the object does not exist. Anything else (a timeout, a 5xx, a reset) is transient.
+ */
+const permanentFetchFailure = (err: unknown) =>
+  err instanceof AttachmentIntegrityError ||
+  err instanceof StoreNotFoundError ||
+  (err instanceof Error && (err.name === "AttachmentIntegrityError" || err.name === "StoreNotFoundError"));
+
+/**
  * T1, plus the attachment warm-up (Task 14). When the claimed message has attachments that are not
- * fetched yet, T1 rolls back, the files are downloaded with no transaction open, and T1 runs once
- * more. A fetch failure parks the mailbox for a few minutes (no message is touched).
+ * fetched yet, T1 rolls back, the mailbox is reserved for the length of the download in its own short
+ * transaction (review M1: an overlapping tick sees a gap and does not download the same files), the
+ * files are downloaded with no transaction or lock open, and T1 runs once more.
+ * A permanent fetch failure fails that message ('attachment_unavailable'; no Gmail call was made, so
+ * this is safe); a transient one parks the mailbox for a few minutes and touches no message (I2).
  */
 async function prepareWithAttachments(
   mailboxId: string,
@@ -462,37 +486,80 @@ async function prepareWithAttachments(
   turn: Turn,
   fetcher: AttachmentFetcher,
 ): Promise<Phase1> {
-  for (let attempt = 0; ; attempt++) {
-    const processed = result.processed;
-    try {
-      return await withService((c) => prepare(c, mailboxId, deps, cfg, result, turn));
-    } catch (err) {
-      if (!(err instanceof Rollback)) throw err;
-      result.processed = processed; // the claim was rolled back
-      if (err.next.kind === "skip") return { kind: "skip", reason: err.next.reason };
-      // A second miss means another message (other files) was claimed after the warm-up: next tick.
-      if (attempt > 0) return { kind: "skip", reason: "attachments_busy" };
-      const budget = Math.min(ATTACHMENT_WARM_TIMEOUT_MS, turn.remainingMs() - ATTACHMENT_MIN_REMAINING_MS);
-      if (budget <= 0) return { kind: "skip", reason: "deadline" };
+  turn.reservation = null;
+  try {
+    for (let attempt = 0; ; attempt++) {
+      const processed = result.processed;
       try {
-        await withTimeout(budget, async (signal) => {
-          for (const sha of err.next.kind === "warm" ? err.next.shas : []) {
-            if (!turn.warmed.has(sha)) turn.warmed.set(sha, await fetcher.get(sha, signal));
+        return await withService((c) => prepare(c, mailboxId, deps, cfg, result, turn));
+      } catch (err) {
+        if (!(err instanceof Rollback)) throw err;
+        result.processed = processed; // the claim was rolled back
+        if (err.next.kind === "skip") return { kind: "skip", reason: err.next.reason };
+        // A second miss means another message (other files) was claimed after the warm-up: next tick.
+        if (attempt > 0) return { kind: "skip", reason: "attachments_busy" };
+        const budget = Math.min(ATTACHMENT_WARM_TIMEOUT_MS, turn.remainingMs() - ATTACHMENT_MIN_REMAINING_MS);
+        if (budget <= 0) return { kind: "skip", reason: "deadline" };
+        const { shas, messageId } = err.next;
+
+        // M1: reserve the mailbox, unless another tick already did (it is downloading: skip as a gap).
+        const now = deps.now();
+        const until = new Date(now.getTime() + budget);
+        const reserved = await withService((c) =>
+          c.query(
+            `update mailboxes set next_send_at = $2
+              where id = $1 and (next_send_at is null or next_send_at <= $3)`,
+            [mailboxId, until, now],
+          ),
+        );
+        if (!reserved.rowCount) return { kind: "skip", reason: "gap" };
+        turn.reservation = until;
+
+        try {
+          await withTimeout(budget, async (signal) => {
+            for (const sha of shas) {
+              if (!turn.warmed.has(sha)) turn.warmed.set(sha, await fetcher.get(sha, signal));
+            }
+          });
+        } catch (fetchErr) {
+          const error = fetchErr instanceof Error ? fetchErr.name : "error";
+          console.error("engine.attachments_unavailable", { mailbox_id: mailboxId, error });
+          if (permanentFetchFailure(fetchErr)) {
+            // Still queued (the claim was rolled back); another tick may have claimed it since.
+            await withService(async (c) => {
+              const failed = await c.query(
+                `update messages set status = 'failed', error = 'attachment_unavailable'
+                  where id = $1 and status = 'queued'`,
+                [messageId],
+              );
+              if (failed.rowCount) {
+                await auditWith(c, "message.failed", "message", messageId, { error: "attachment_unavailable", cause: error });
+                result.failed++;
+              }
+            });
+            return { kind: "done" };
           }
-        });
-      } catch (fetchErr) {
-        const error = fetchErr instanceof Error ? fetchErr.name : "error";
-        console.error("engine.attachments_unavailable", { mailbox_id: mailboxId, error });
-        await withService(async (c) => {
-          const until = new Date(deps.now().getTime() + ATTACHMENT_PARK_MS);
-          await c.query("update mailboxes set next_send_at = greatest(coalesce(next_send_at, $2), $2) where id = $1", [
-            mailboxId,
-            until,
-          ]);
-          await auditWith(c, "mailbox.attachments_unavailable", "mailbox", mailboxId, { error });
-        });
-        return { kind: "skip", reason: "attachments_unavailable" };
+          await withService(async (c) => {
+            const park = new Date(deps.now().getTime() + ATTACHMENT_PARK_MS);
+            await c.query("update mailboxes set next_send_at = greatest(coalesce(next_send_at, $2), $2) where id = $1", [
+              mailboxId,
+              park,
+            ]);
+            await auditWith(c, "mailbox.attachments_unavailable", "mailbox", mailboxId, { error });
+          });
+          turn.reservation = null; // replaced by the park
+          return { kind: "skip", reason: "attachments_unavailable" };
+        }
       }
+    }
+  } finally {
+    // Give the reservation back unless T1 replaced it (a send reserves its gap) or a park did.
+    if (turn.reservation) {
+      const until = turn.reservation;
+      turn.reservation = null;
+      await withService((c) =>
+        c.query("update mailboxes set next_send_at = null where id = $1 and next_send_at = $2", [mailboxId, until]),
+      );
     }
   }
 }
@@ -583,7 +650,9 @@ async function prepare(
     domainSentToday: counts.rows[0].domain,
     domainCap: cfg.domainCap,
     now,
-    nextSendAt: mb.next_send_at,
+    // M1: this turn's own warm-up reservation is not a gap.
+    nextSendAt:
+      turn.reservation && mb.next_send_at?.getTime() === turn.reservation.getTime() ? null : mb.next_send_at,
   });
   if (!gate.ok) {
     // Review R2/N1: park the mailbox so the idle check ignores it instead of running a full tick
@@ -781,7 +850,7 @@ async function prepare(
     if (turn.attachmentSent) throw new Rollback({ kind: "skip", reason: "attachments_busy" });
     if (turn.remainingMs() < ATTACHMENT_MIN_REMAINING_MS) throw new Rollback({ kind: "skip", reason: "deadline" });
     if (files.some((f) => !turn.warmed.has(f.sha256))) {
-      throw new Rollback({ kind: "warm", shas: files.map((f) => f.sha256) });
+      throw new Rollback({ kind: "warm", shas: files.map((f) => f.sha256), messageId });
     }
   }
 

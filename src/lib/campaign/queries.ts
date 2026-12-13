@@ -66,6 +66,8 @@ export type CampaignView = Campaign & {
   template: { id: string; name: string; attachments: AttachmentSummary[] } | null;
   contacts: number;
   counts: Partial<Record<MessageStatus, number>>;
+  /** Task 14 (review I2): messages failed because a file could not be read (missing or damaged). */
+  attachmentFailures: number;
 };
 
 export function getCampaign(userId: string, id: string): Promise<CampaignView | null> {
@@ -104,6 +106,11 @@ export function getCampaign(userId: string, id: string): Promise<CampaignView | 
         where cc.campaign_id = $1 group by m.status`,
       [id],
     );
+    const attachmentFailures = await c.query<{ n: number }>(
+      `select count(*)::int as n from messages m join campaign_contacts cc on cc.id = m.campaign_contact_id
+        where cc.campaign_id = $1 and m.status = 'failed' and m.error = 'attachment_unavailable'`,
+      [id],
+    );
     return {
       ...camp,
       // A teammate's mailbox is invisible to a rep; the page still renders without it.
@@ -119,6 +126,7 @@ export function getCampaign(userId: string, id: string): Promise<CampaignView | 
       template: tpl.rows[0] ?? null,
       contacts: contacts.rows[0].n,
       counts: Object.fromEntries(counts.rows.map((r) => [r.status, r.n])),
+      attachmentFailures: attachmentFailures.rows[0].n,
     };
   });
 }

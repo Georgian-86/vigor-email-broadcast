@@ -50,6 +50,13 @@ export default async function CampaignPage({ params }: { params: Promise<{ id: s
           Only production delivers.
         </Callout>
       )}
+      {camp.attachmentFailures > 0 && (
+        <Callout tone="warning" title="An attachment could not be read">
+          {camp.attachmentFailures === 1 ? "1 email was" : `${camp.attachmentFailures} emails were`} not sent because a
+          file on the template is missing or damaged. Nothing reached those contacts. Duplicate the template, upload the
+          file again and use the copy for them.
+        </Callout>
+      )}
       {camp.mode === "draft" && (
         <Callout tone="warning" title="Drafts live in your Gmail, and stay there">
           Send them from your Gmail Drafts folder. If a contact unsubscribes after their draft was created, the draft

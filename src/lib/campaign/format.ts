@@ -95,6 +95,9 @@ export function messageNote(error: string | null): string {
   if (error === "campaign_cancelled") return "Campaign cancelled";
   // Historical rows only: the 90-day cooldown was replaced by a warning (Task 13).
   if (error === "cooldown") return "Emailed by the team in the last 90 days";
+  if (error === "attachment_unavailable") {
+    return "Not sent: an attachment is missing or damaged. Duplicate the template and upload the file again";
+  }
   if (error === "race_duplicate") return "This contact was emailed by another campaign after this message was queued";
   if (error === "unknown_unacked") return "An earlier email may already have been delivered; add again and confirm to resend";
   if (error.startsWith("suppressed")) return "On the suppression list";
