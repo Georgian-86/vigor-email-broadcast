@@ -249,7 +249,7 @@ for (const theme of THEMES) {
         await useTheme(page, theme);
         await page.goto(step(s));
         await expect(page.locator('[aria-current="step"]')).toContainText(new RegExp(s, "i"));
-        if (s === "contacts") await expect(page.getByText("5 of 6 selected")).toBeVisible();
+        if (s === "contacts") await expect(page.getByText(/^5 of \d+ selected$/)).toBeVisible();
         if (s === "review") {
           await expect(page.getByText("Sending is off in this environment")).toBeVisible();
           // I2: one figure for the start day. The draft starts 4 Jan 2027, past the warm-up ramp.
@@ -355,8 +355,9 @@ test.describe("end to end", () => {
       await page.getByRole("row", { name: new RegExp(email.replace(/\./g, "\\.")) }).click();
     }
     await expect(page.getByText(/^4 of \d+ selected$/)).toBeVisible();
-    // Set B contacts are in a live campaign, so they are not offered.
-    await expect(page.getByText(SET_B[0])).toHaveCount(0);
+    // Task 13: a contact emailed recently is offered with a badge; one still queued is not offered.
+    await expect(page.getByRole("row", { name: new RegExp(`${SET_B[0].replace(/\./g, "\\.")}.*Emailed`) })).toBeVisible();
+    await expect(page.getByText(SET_B[4])).toHaveCount(0);
     await page.getByRole("button", { name: "Continue with 4 contacts" }).click();
 
     // Template
@@ -522,5 +523,63 @@ test.describe("end to end", () => {
     await expect(page.getByRole("button", { name: "Schedule 6 emails" })).toBeDisabled();
     await settle(page);
     await shot(page, "wizard-review-unresolved-dark");
+  });
+
+  test("Task 13: add contacts to an existing campaign from its page, with the recent-contact warning and preview", async ({
+    page,
+  }) => {
+    // What the live campaign already sent to Yuki (stored body) and Elena (no stored body).
+    await pool.query(
+      `update messages m set subject = 'A launch idea for Birchway', body_text = $2
+         from campaign_contacts cc join contacts co on co.id = cc.contact_id
+        where cc.id = m.campaign_contact_id and co.email = $1`,
+      [SET_B[0], "Hi Yuki,\n\nA short note about launch sites. <b>not markup</b>\n\nMaya"],
+    );
+    await pool.query(
+      `update messages m set subject = 'A launch idea for Cobaltreef', body_text = null
+         from campaign_contacts cc join contacts co on co.id = cc.contact_id
+        where cc.id = m.campaign_contact_id and co.email = $1`,
+      [SET_B[1]],
+    );
+    await page.goto(`/campaigns/${seeded.live}`);
+    await page.getByRole("link", { name: "Add contacts" }).click();
+    await expect(page).toHaveURL(new RegExp(`/campaigns/${seeded.live}/add$`));
+    await expect(page.getByRole("heading", { name: "Add contacts to Q1 studio outreach" })).toBeVisible();
+    // Queued elsewhere: not offered. Already in this campaign: offered for a new round.
+    await expect(page.getByText(SET_B[4])).toHaveCount(0);
+    await expect(page.getByRole("row", { name: new RegExp(`${SET_B[0].replace(/\./g, "\\.")}.*In this campaign`) })).toBeVisible();
+
+    for (const email of [SET_A[3][0], SET_B[0], SET_B[1]]) {
+      await page.getByRole("row", { name: new RegExp(email.replace(/\./g, "\\.")) }).click();
+    }
+    const panel = page.getByRole("region", { name: "Recently contacted" });
+    await expect(panel).toContainText("2 selected contacts were emailed by the team in the last 14 days");
+    const yuki = panel.getByTestId("recent-contact").filter({ hasText: SET_B[0] });
+    await expect(yuki).toContainText(/Contacted (today|1 day ago) by Maya Chen/);
+    await expect(yuki).toContainText("Q1 studio outreach");
+    await expect(yuki).toContainText("Subject: A launch idea for Birchway");
+    await yuki.getByText("Preview", { exact: true }).click();
+    await expect(yuki.locator("pre")).toContainText("A short note about launch sites. <b>not markup</b>"); // escaped text
+    const elena = panel.getByTestId("recent-contact").filter({ hasText: SET_B[1] });
+    await elena.getByText("Preview", { exact: true }).click();
+    await expect(elena).toContainText("Preview not available (older than 30 days or sent before this feature)");
+    await settle(page);
+    await shot(page, "campaign-add-contacts-dark");
+
+    await page.getByRole("button", { name: "Add 3 contacts" }).click();
+    await expect(page).toHaveURL(new RegExp(`/campaigns/${seeded.live}$`));
+    const rows = await pool.query<{ email: string; round: number; status: string }>(
+      `select co.email, cc.round, m.status from campaign_contacts cc join contacts co on co.id = cc.contact_id
+         join messages m on m.campaign_contact_id = cc.id
+        where cc.campaign_id = $1 and co.email = any($2) order by co.email, cc.round`,
+      [seeded.live, [SET_A[3][0], SET_B[0], SET_B[1]]],
+    );
+    expect(rows.rows.map((r) => [r.email, r.round, r.status])).toEqual([
+      [SET_B[1], 1, "sent"],
+      [SET_B[1], 2, "queued"],
+      [SET_A[3][0], 1, "queued"],
+      [SET_B[0], 1, "sent"],
+      [SET_B[0], 2, "queued"],
+    ]);
   });
 });

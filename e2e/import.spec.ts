@@ -4,14 +4,16 @@ import path from "node:path";
 import { Pool } from "pg";
 
 // Import flow (design §7): screenshots of the mapping and review steps in both themes,
-// plus one end-to-end save. The dev database is seeded with one teammate's recent contact and
-// two suppressions, and cleaned up afterwards. MX checks are skipped by IMPORT_SKIP_MX (playwright.config).
+// plus one end-to-end save. The dev database is seeded with one teammate's recent send (a real
+// sent message, 10 days ago) and two suppressions, and cleaned up afterwards. Task 13: a recent
+// contact is a badge on a New row, not a block. MX checks are skipped by IMPORT_SKIP_MX.
 const OUT = path.join(__dirname, "__screenshots__");
 mkdirSync(OUT, { recursive: true });
 const FIXTURE = path.join(__dirname, "fixtures/prospects.csv");
 const THEMES = ["dark", "light"] as const;
 
 const TEAMMATE = "priya.nair@vigorlaunchpad.example";
+const TEAMMATE_CAMPAIGN = "Brightwell follow-up (import e2e)";
 const SEEDED_CONTACTS = [
   "amara.okafor@brightwell-media.example",
   "kenji.watanabe@copperline-agency.example",
@@ -34,6 +36,11 @@ const pool = new Pool({
 });
 
 async function cleanup() {
+  await pool.query(
+    "delete from campaigns where name = $1 and owner_id in (select id from profiles where email = $2)",
+    [TEAMMATE_CAMPAIGN, TEAMMATE],
+  ); // cascades to campaign_contacts and messages
+  await pool.query("delete from mailboxes where email = $1", [TEAMMATE]);
   await pool.query("delete from contacts where email = any($1)", [
     [...SEEDED_CONTACTS, ...SAVED_EMAILS],
   ]);
@@ -58,10 +65,28 @@ test.beforeAll(async () => {
     "update profiles set full_name = 'Priya Nair' where id = $1",
     [rows[0].id],
   );
+  const mb = await pool.query<{ id: string }>(
+    "insert into mailboxes (email, owner_id, auth_mode) values ($1, $2, 'dwd') returning id",
+    [TEAMMATE, rows[0].id],
+  );
+  const camp = await pool.query<{ id: string }>(
+    "insert into campaigns (owner_id, mailbox_id, name, mode, status) values ($1, $2, $3, 'send', 'running') returning id",
+    [rows[0].id, mb.rows[0].id, TEAMMATE_CAMPAIGN],
+  );
   for (const [i, email] of SEEDED_CONTACTS.entries()) {
+    const days = i === 0 ? 10 : 120;
+    const co = await pool.query<{ id: string }>(
+      "insert into contacts (email, status, last_contacted_at, last_contacted_by) values ($1, 'contacted', now() - $2::interval, $3) returning id",
+      [email, `${days} days`, rows[0].id],
+    );
+    const cc = await pool.query<{ id: string }>(
+      "insert into campaign_contacts (campaign_id, contact_id) values ($1, $2) returning id",
+      [camp.rows[0].id, co.rows[0].id],
+    );
     await pool.query(
-      "insert into contacts (email, status, last_contacted_at, last_contacted_by) values ($1, 'contacted', now() - $2::interval, $3)",
-      [email, `${i === 0 ? 10 : 120} days`, rows[0].id],
+      `insert into messages (campaign_contact_id, step_no, mailbox_id, due_at, status, sent_at, subject, body_text)
+       values ($1, 0, $2, now() - $3::interval, 'sent', now() - $3::interval, 'A launch idea', 'Hi there')`,
+      [cc.rows[0].id, mb.rows[0].id, `${days} days`],
     );
   }
   await pool.query(
@@ -128,15 +153,13 @@ for (const theme of THEMES) {
         expect(overflow).toBeLessThanOrEqual(0);
       });
 
-      test("summary step sorts rows into four tabs", async ({ page }) => {
+      test("summary step sorts rows into three tabs; recent contact is a badge", async ({ page }) => {
         await toMapping(page, theme);
         await page.getByRole("button", { name: "Check 15 rows" }).click();
         await expect(page.getByRole("tab", { name: /^New/ })).toContainText(
-          "8",
+          "9",
         );
-        await expect(
-          page.getByRole("tab", { name: /^Already contacted/ }),
-        ).toContainText("1");
+        await expect(page.getByRole("tab", { name: /^Already contacted/ })).toHaveCount(0);
         await expect(
           page.getByRole("tab", { name: /^Suppressed/ }),
         ).toContainText("2");
@@ -155,15 +178,17 @@ for (const theme of THEMES) {
   }
 }
 
-test("summary shows who emailed a contact, and why rows are held back", async ({
+test("summary shows who emailed a contact recently (a badge, not a block), and why rows are held back", async ({
   page,
 }) => {
   await toMapping(page, "dark");
   await page.getByRole("button", { name: "Check 15 rows" }).click();
-  await page.getByRole("tab", { name: /^Already contacted/ }).click();
   await expect(
-    page.getByRole("row", { name: /amara\.okafor.*Priya Nair/ }),
+    page.getByRole("row", { name: /amara\.okafor.*Contacted 10 days ago by Priya Nair/ }),
   ).toBeVisible();
+  // Beyond 14 days: no badge.
+  await expect(page.getByRole("row", { name: /kenji\.watanabe/ })).not.toContainText("Contacted");
+  await expect(page.getByText(/1 of them was emailed by the team in the last 14 days/)).toBeVisible();
   await page.getByRole("tab", { name: /^Suppressed/ }).click();
   await expect(page.getByText("Existing client")).toBeVisible();
   await page.getByRole("tab", { name: /^Invalid/ }).click();
@@ -174,9 +199,9 @@ test("summary shows who emailed a contact, and why rows are held back", async ({
 test("saving writes only the new rows", async ({ page }) => {
   await toMapping(page, "dark");
   await page.getByRole("button", { name: "Check 15 rows" }).click();
-  await page.getByRole("button", { name: "Save 8 contacts" }).click();
+  await page.getByRole("button", { name: "Save 9 contacts" }).click();
   await expect(
-    page.getByRole("heading", { name: "8 contacts saved" }),
+    page.getByRole("heading", { name: "9 contacts saved" }),
   ).toBeVisible();
   const { rows } = await pool.query<{ email: string }>(
     "select email from contacts where email = any($1)",
@@ -189,7 +214,7 @@ test("saving writes only the new rows", async ({ page }) => {
       ],
     ],
   );
-  // The 8 new rows plus the already-contacted teammate contact seeded above; suppressed rows are absent.
+  // The 9 new rows (the recently contacted one included); suppressed rows are absent.
   expect(rows.map((r) => r.email).sort()).toEqual(
     [...SAVED_EMAILS, "amara.okafor@brightwell-media.example"].sort(),
   );

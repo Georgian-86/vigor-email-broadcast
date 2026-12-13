@@ -20,6 +20,8 @@ import {
   type UnresolvedRow,
 } from "@/lib/campaign/schedule";
 import type { CampaignMode } from "@/lib/db/types";
+import { addContactsToCampaign, type AddContactsResult } from "@/lib/campaign/add-contacts";
+import { recentContacts, RECENT_LOOKUP_MAX } from "@/lib/campaign/recent";
 
 type Failure = { ok: false; error: string };
 type Done<T = object> = ({ ok: true } & T) | Failure;
@@ -130,4 +132,69 @@ export async function cancelAction(id: string): Promise<Done<{ cancelled: number
     refresh(id);
     return res;
   });
+}
+
+/** Task 13: a recently contacted contact, as the warning panel shows it (no internal ids). */
+export type RecentView = {
+  contactId: string;
+  email: string;
+  messages: {
+    messageId: string;
+    sentAt: string;
+    daysAgo: number;
+    senderName: string;
+    mailboxEmail: string;
+    campaignId: string;
+    campaignName: string;
+    subject: string | null;
+    bodyText: string | null;
+  }[];
+};
+
+/** The shared 14-day lookup for the wizard and add-contacts warning panels. Read-only. */
+export async function recentContactsAction(contactIds: string[]): Promise<Done<{ recent: RecentView[] }>> {
+  await requireUser();
+  const ids = Array.isArray(contactIds) ? contactIds.slice(0, RECENT_LOOKUP_MAX) : [];
+  return run("recent contacts", async () => ({
+    recent: (await recentContacts(ids)).map((r) => ({
+      contactId: r.contactId,
+      email: r.email,
+      messages: r.messages.map((m) => ({
+        messageId: m.messageId,
+        sentAt: m.sentAt,
+        daysAgo: m.daysAgo,
+        senderName: m.senderName,
+        mailboxEmail: m.mailboxEmail,
+        campaignId: m.campaignId,
+        campaignName: m.campaignName,
+        subject: m.subject,
+        bodyText: m.bodyText,
+      })),
+    })),
+  }));
+}
+
+export type AddContactsActionResult =
+  | ({ ok: true } & AddContactsResult)
+  | Failure
+  | { ok: false; error: string; unresolved: { rows: UnresolvedRow[]; total: number } };
+
+/** Task 13: add contacts to an existing campaign (see addContactsToCampaign). */
+export async function addContactsAction(
+  id: string,
+  contactIds: string[],
+  ackUnknown: boolean,
+): Promise<AddContactsActionResult> {
+  const user = await requireUser();
+  try {
+    const res = await addContactsToCampaign(user.id, id, contactIds, { ackUnknown: ackUnknown === true });
+    refresh(id);
+    return { ok: true, ...res };
+  } catch (e) {
+    if (e instanceof UnresolvedPlaceholders) {
+      return { ok: false, error: e.message, unresolved: { rows: e.rows, total: e.total } };
+    }
+    const r = await run("add contacts", () => Promise.reject(e));
+    return r as Failure;
+  }
 }

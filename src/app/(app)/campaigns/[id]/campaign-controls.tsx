@@ -1,8 +1,9 @@
 "use client";
 
 import * as React from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Ban, Pause, Play } from "lucide-react";
+import { Ban, Pause, Play, UserPlus } from "lucide-react";
 import { AlertDialog, AlertDialogContent, AlertDialogTrigger } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { ICON } from "@/components/ui/icon";
@@ -41,10 +42,20 @@ export function CampaignControls({ id, status, queued }: { id: string; status: C
 
   const live = status === "scheduled" || status === "running";
   const cancellable = live || status === "paused" || status === "draft";
-  if (!live && status !== "paused" && !cancellable) return null;
+  // Task 13: a campaign is reusable; only a cancelled one takes no more contacts.
+  const addable = status !== "cancelled";
+  if (!live && status !== "paused" && !cancellable && !addable) return null;
 
   return (
-    <div className="flex items-center gap-2">
+    <div className="flex flex-wrap items-center gap-2">
+      {addable && (
+        <Button asChild variant={status === "completed" ? "primary" : "secondary"}>
+          <Link href={status === "draft" ? `/campaigns/new?id=${id}` : `/campaigns/${id}/add`}>
+            <UserPlus {...ICON} />
+            Add contacts
+          </Link>
+        </Button>
+      )}
       {live && (
         <Button icon={<Pause {...ICON} />} loading={busy === "pause"} onClick={() => act("pause")}>
           Pause
