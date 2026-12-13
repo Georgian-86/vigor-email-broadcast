@@ -12,7 +12,6 @@ import {
   type MailboxPacingInput,
   type WindowConfig,
 } from "@/lib/engine/pacing";
-import { COOLDOWN_DAYS } from "@/lib/import/preview";
 import {
   GmailAuthError,
   GmailConfigError,
@@ -23,7 +22,7 @@ import {
   type MailboxAuth,
   type Sender,
 } from "@/lib/gmail/client";
-import { buildMime, MimeError } from "@/lib/gmail/mime";
+import { buildMimeWithText, MimeError } from "@/lib/gmail/mime";
 import { COMPOSE_SCOPE } from "@/lib/gmail/oauth";
 import { cleanSignature, mailboxDomain } from "@/lib/gmail/signature-policy";
 import { suppressionCandidates } from "@/lib/suppression/match";
@@ -181,6 +180,7 @@ interface MailboxRow extends MailboxPacingInput {
 
 interface ClaimedRow {
   id: string | null;
+  created_at: Date;
   campaign_contact_id: string;
   step_no: number;
   attempt: number;
@@ -538,21 +538,22 @@ async function prepare(
   }
   if (ctx.cc_status !== "active") return cancel(`campaign_contact_status:${ctx.cc_status}`);
 
-  // R22: team-wide cooldown backstop. The import preview holds these back too, but a contact can
-  // be emailed by another campaign between import and send. Serialised by the domain-cap lock.
-  const cutoff = new Date(now.getTime() - COOLDOWN_DAYS * 86_400_000);
-  const cool = await c.query<{ hit: boolean }>(
-    `select exists (select 1 from contacts where id = $1 and last_contacted_at > $3)
-         or exists (
+  // Task 13 race guard (replaces the 90-day cooldown: a recent contact is a warning, not a block).
+  // Cancel if another message to this contact, from another campaign_contacts row, was claimed or
+  // sent after this message was created: two reps added the same person at about the same time.
+  // A deliberate resend was created after the earlier message went out, so it is not caught.
+  // Serialised with every other prepare by the domain-cap lock.
+  const race = await c.query<{ hit: boolean }>(
+    `select exists (
               select 1 from messages m
                 join campaign_contacts cc on cc.id = m.campaign_contact_id
-               where cc.contact_id = $1 and cc.id <> $2
+               where cc.contact_id = $1 and cc.id <> $2 and m.id <> $3
                  and m.status in ('sending', 'sent', 'drafted', 'unknown')
-                 and (m.sent_at > $3 or m.claimed_at > $3)
+                 and (m.claimed_at > $4 or m.sent_at > $4)
             ) as hit`,
-    [ctx.contact_id, claimed.campaign_contact_id, cutoff],
+    [ctx.contact_id, claimed.campaign_contact_id, messageId, claimed.created_at],
   );
-  if (cool.rows[0].hit) return cancel("cooldown");
+  if (race.rows[0].hit) return cancel("race_duplicate");
 
   let inWindow: boolean;
   let windowStart: Date;
@@ -608,8 +609,9 @@ async function prepare(
   const rfc822 = `<${messageId}@${cfg.allowedDomain}>`;
   const renderedSubject = subject.output.trim();
   let raw: string;
+  let bodyText: string;
   try {
-    raw = await buildMime({
+    ({ raw, text: bodyText } = await buildMimeWithText({
       from: { name: fromName, email: mb.email },
       to: ctx.email,
       subject: renderedSubject,
@@ -620,7 +622,7 @@ async function prepare(
       postalAddress: cfg.postalAddress,
       ...(signature ? { signature } : {}),
       messageId: rfc822,
-    });
+    }));
   } catch (err) {
     if (err instanceof MimeError) return fail(`mime_invalid:${err.message}`);
     throw err;
@@ -633,12 +635,12 @@ async function prepare(
     mb.id,
     new Date(now.getTime() + gapS * 1000),
   ]);
-  await c.query("update messages set rfc822_message_id = $2, subject = $3, claimed_at = $4 where id = $1", [
-    messageId,
-    rfc822,
-    renderedSubject,
-    now,
-  ]);
+  // body_text (the text part exactly as sent) commits with `sending`, in this transaction, on every
+  // path (delegation, OAuth, drafts). Purged after 30 days (purge_message_bodies, 0011).
+  await c.query(
+    "update messages set rfc822_message_id = $2, subject = $3, claimed_at = $4, body_text = $5 where id = $1",
+    [messageId, rfc822, renderedSubject, now, bodyText],
+  );
 
   return {
     kind: "send",

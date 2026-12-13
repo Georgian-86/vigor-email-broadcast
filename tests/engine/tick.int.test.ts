@@ -1138,43 +1138,108 @@ describe("fix round 1", () => {
     expect(ev[0].payload).toMatchObject({ oauth_error: "invalid_grant" });
   });
 
-  it("R22: another rep already sent to this contact -> cancelled 'cooldown'", async () => {
+  it("Task 13: a contact sent to by another rep before this message was created is sent again (warning, not block)", async () => {
     const repB = await createUser("bob@vigor.test");
     await pool.query("update profiles set full_name = 'Bob Rep' where id = $1", [repB]);
     const mbB = await createMailbox(repB, { email: "bob@vigor.test" });
     const a = await seed();
-    await pool.query("update messages set status = 'sent', sent_at = now() - interval '3 days' where id = $1", [a.messageId]);
+    await pool.query(
+      "update messages set status = 'sent', sent_at = now() - interval '3 days', claimed_at = now() - interval '3 days' where id = $1",
+      [a.messageId],
+    );
     const b = await seed({ mailbox: mbB, owner: repB });
     await pool.query("update campaign_contacts set contact_id = $2 where id = $1", [b.campaignContactId, a.contactId]);
+    // The old 90-day backstop also looked at contacts.last_contacted_at: no longer a block.
+    await pool.query("update contacts set last_contacted_at = now() - interval '3 days' where id = $1", [a.contactId]);
+    const f = fakeSender();
+    const r = await runTick(deps(f.senderFor));
+    expect(f.calls).toHaveLength(1);
+    expect(r.cancelled).toBe(0);
+    expect((await msg(b.messageId)).status).toBe("sent");
+  });
+
+  it("Task 13 race guard: another message to the contact claimed after this one was created -> cancelled 'race_duplicate'", async () => {
+    const a = await seed();
+    const b = await seed();
+    await pool.query("update campaign_contacts set contact_id = $2 where id = $1", [b.campaignContactId, a.contactId]);
+    // Both were queued a minute ago; a was claimed (and sent) since.
+    await pool.query("update messages set created_at = now() - interval '1 minute' where id = any($1)", [
+      [a.messageId, b.messageId],
+    ]);
+    await pool.query(
+      "update messages set status = 'sent', claimed_at = now() - interval '10 seconds', sent_at = now() - interval '5 seconds' where id = $1",
+      [a.messageId],
+    );
     const f = fakeSender();
     const r = await runTick(deps(f.senderFor));
     expect(f.calls).toHaveLength(0);
     expect(r.cancelled).toBe(1);
-    expect(await msg(b.messageId)).toMatchObject({ status: "cancelled", error: "cooldown" });
-    expect((await events("message.cancelled"))[0].payload).toMatchObject({ error: "cooldown" });
+    expect(await msg(b.messageId)).toMatchObject({ status: "cancelled", error: "race_duplicate" });
+    expect((await events("message.cancelled"))[0].payload).toMatchObject({ error: "race_duplicate" });
   });
 
-  it("R22: contacts.last_contacted_at within 90 days -> cancelled 'cooldown'; older is fine", async () => {
-    const s = await seed();
-    await pool.query("update contacts set last_contacted_at = now() - interval '89 days' where id = $1", [s.contactId]);
-    const f = fakeSender();
-    await runTick(deps(f.senderFor));
-    expect(f.calls).toHaveLength(0);
-    expect(await msg(s.messageId)).toMatchObject({ status: "cancelled", error: "cooldown" });
-
-    const t = await seed();
-    await pool.query("update contacts set last_contacted_at = now() - interval '91 days' where id = $1", [t.contactId]);
-    await runTick(deps(f.senderFor));
-    expect((await msg(t.messageId)).status).toBe("sent");
-  });
-
-  it("R22: an in-flight (unknown) message for the same contact in another campaign -> cooldown", async () => {
+  it("Task 13 race guard: an in-flight (unknown) message claimed after creation also cancels; one claimed before does not", async () => {
     const a = await seed();
-    await pool.query("update messages set status = 'unknown', claimed_at = now() - interval '1 day' where id = $1", [a.messageId]);
     const b = await seed();
     await pool.query("update campaign_contacts set contact_id = $2 where id = $1", [b.campaignContactId, a.contactId]);
+    await pool.query("update messages set created_at = now() - interval '1 hour' where id = $1", [b.messageId]);
+    await pool.query("update messages set status = 'unknown', claimed_at = now() - interval '20 minutes' where id = $1", [
+      a.messageId,
+    ]);
     await runTick(deps(fakeSender().senderFor));
-    expect(await msg(b.messageId)).toMatchObject({ status: "cancelled", error: "cooldown" });
+    expect(await msg(b.messageId)).toMatchObject({ status: "cancelled", error: "race_duplicate" });
+
+    // An acknowledged resend: the earlier message was claimed before this one was created.
+    const c = await seed();
+    await pool.query("update campaign_contacts set contact_id = $2 where id = $1", [c.campaignContactId, a.contactId]);
+    const f = fakeSender();
+    await runTick(deps(f.senderFor));
+    expect((await msg(c.messageId)).status).toBe("sent");
+  });
+
+  it("Task 13 race guard: the same campaign_contact row never cancels itself (a retried message)", async () => {
+    const s = await seed();
+    await pool.query("update messages set created_at = now() - interval '1 hour', attempt = 1 where id = $1", [s.messageId]);
+    await runTick(deps(fakeSender().senderFor));
+    expect((await msg(s.messageId)).status).toBe("sent");
+  });
+
+  it("Task 13: body_text holds the rendered text part (signature, opt-out, address) and is written with the 'sending' commit", async () => {
+    await pool.query(
+      "update mailboxes set signature_enabled = true, signature_text = 'Rita Rep\nVigor', signature_html = '<div>Rita Rep</div>' where id = $1",
+      [mailboxId],
+    );
+    const s = await seed();
+    const f = fakeSender();
+    // Hold the Gmail call to look at the row while it is 'sending' (committed before the call).
+    let during: Record<string, unknown> | undefined;
+    const senderFor: TickDeps["senderFor"] = (mb) => {
+      const inner = f.senderFor(mb);
+      return {
+        ...inner,
+        async send(raw, threadId) {
+          during = await msg(s.messageId);
+          return inner.send(raw, threadId);
+        },
+      };
+    };
+    await runTick(deps(senderFor));
+    expect(during).toMatchObject({ status: "sending" });
+    const body = during!.body_text as string;
+    expect(body.startsWith("Hi Asha, a quick note about Acme.")).toBe(true);
+    expect(body).toContain("-- \nRita Rep\nVigor");
+    expect(body).toContain("unsubscribe here: https://test.invalid/u/");
+    expect(body).toContain("Vigor Launchpad, 1 Main St, Springfield");
+    const mime = decodeMime(f.calls[0].raw);
+    expect(mime.replace(/\r\n/g, "\n")).toContain(body.trim());
+    expect((await msg(s.messageId)).body_text).toBe(body);
+  });
+
+  it("Task 13: draft mode writes body_text too", async () => {
+    const s = await seed({ mode: "draft" });
+    await runTick(deps(fakeSender().senderFor));
+    expect(await msg(s.messageId)).toMatchObject({ status: "drafted" });
+    expect((await msg(s.messageId)).body_text).toContain("Hi Asha");
   });
 
   it("R23: a campaign with attachments fails closed", async () => {

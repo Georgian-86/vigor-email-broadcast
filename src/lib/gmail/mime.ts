@@ -71,6 +71,14 @@ const normaliseMessageId = (id: string) => `<${id.trim().replace(/^<+|>+$/g, "")
  * Owns the compliance footer (opt-out line + postal address) so no caller can omit it.
  */
 export async function buildMime(m: OutgoingMail): Promise<string> {
+  return (await buildMimeWithText(m)).raw;
+}
+
+/**
+ * buildMime, plus the exact plain-text part it put in the message (body, signature, opt-out line
+ * and postal address). The tick stores that text as messages.body_text for the recent-contact preview.
+ */
+export async function buildMimeWithText(m: OutgoingMail): Promise<{ raw: string; text: string }> {
   for (const [field, value] of [
     ["to", m.to],
     ["subject", m.subject],
@@ -134,5 +142,5 @@ export async function buildMime(m: OutgoingMail): Promise<string> {
   });
 
   const buf = await composer.compile().build();
-  return buf.toString("base64url");
+  return { raw: buf.toString("base64url"), text };
 }

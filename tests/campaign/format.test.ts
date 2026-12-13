@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { queuedNote, windowSummary } from "@/lib/campaign/format";
+import { messageNote, queuedNote, recentLabel, windowSummary } from "@/lib/campaign/format";
 
 const KOL_SEND_NOW = {
   timezone: "Asia/Kolkata",
@@ -60,5 +60,17 @@ describe("queuedNote", () => {
   });
   it("an unreadable window reads as waiting for the window", () => {
     expect(queuedNote({ ...base, timezone: "Mars/Olympus" }, now)).toBe("Waiting for the window");
+  });
+});
+
+describe("Task 13 copy", () => {
+  it("recentLabel says when and who, in whole days", () => {
+    expect(recentLabel(0.2, "Maya Chen")).toBe("Contacted today by Maya Chen");
+    expect(recentLabel(1.1, "You")).toBe("Contacted 1 day ago by You");
+    expect(recentLabel(9.6, "Bob")).toBe("Contacted 10 days ago by Bob");
+  });
+
+  it("messageNote explains the race guard", () => {
+    expect(messageNote("race_duplicate")).toBe("A teammate emailed this contact at the same time");
   });
 });

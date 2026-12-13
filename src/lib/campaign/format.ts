@@ -93,7 +93,9 @@ export const MODE_LABEL = { draft: "Gmail drafts", send: "Send automatically" } 
 export function messageNote(error: string | null): string {
   if (!error) return "";
   if (error === "campaign_cancelled") return "Campaign cancelled";
+  // Historical rows only: the 90-day cooldown was replaced by a warning (Task 13).
   if (error === "cooldown") return "Emailed by the team in the last 90 days";
+  if (error === "race_duplicate") return "A teammate emailed this contact at the same time";
   if (error.startsWith("suppressed")) return "On the suppression list";
   if (error.startsWith("contact_status:unsubscribed")) return "Unsubscribed";
   if (error.startsWith("contact_status:bounced")) return "Bounced before";
@@ -102,4 +104,11 @@ export function messageNote(error: string | null): string {
   if (error.startsWith("gmail_ambiguous")) return "Gmail did not confirm; check Sent before retrying";
   if (error.startsWith("gmail_")) return "Gmail refused the message";
   return error.replace(/_/g, " ");
+}
+
+/** Task 13 warning badge: "Contacted 3 days ago by Maya Chen" (`daysAgo` rounded to whole days). */
+export function recentLabel(daysAgo: number, by: string): string {
+  const d = Math.round(daysAgo);
+  const when = d <= 0 ? "today" : d === 1 ? "1 day ago" : `${d} days ago`;
+  return `Contacted ${when} by ${by}`;
 }
