@@ -5,11 +5,20 @@ import type { Row } from "./preview";
 
 export type ImportCounts = {
   new: number;
-  alreadyContacted: number;
+  /** Rows among `new` that someone on the team emailed in the last 14 days (a warning only). */
+  recentlyContacted: number;
   suppressed: number;
   invalid: number;
 };
-export type CommitResult = { saved: number; linked: number };
+export type CommitResult = {
+  saved: number;
+  linked: number;
+  /**
+   * Task 13: the campaign is past draft (scheduled, running, paused or completed), so the contacts
+   * were saved but not linked. Their ids, for addContactsToCampaign (rounds, messages, refusals).
+   */
+  pendingAdd?: string[];
+};
 
 export class CampaignAccessError extends Error {
   constructor(message: string) {
@@ -27,8 +36,10 @@ export class CampaignAccessError extends Error {
  * Existing contacts keep their status and `last_contacted_*` (set by whichever rep emailed them);
  * only empty name fields are filled in.
  *
- * With a campaign, it must be a draft owned by `ownerId` (admins included). The row is locked
- * `for share` until commit, so it cannot be scheduled between the check and the link.
+ * With a campaign, it must be owned by `ownerId` (admins included). A draft is linked here; the row
+ * is locked `for share` until commit, so it cannot be scheduled between the check and the link. A
+ * scheduled, running, paused or completed campaign is not linked here: the saved ids come back in
+ * `pendingAdd` for addContactsToCampaign. A cancelled campaign refuses.
  */
 export async function commitImport(
   rows: Row[],
@@ -39,6 +50,7 @@ export async function commitImport(
   if (rows.length === 0) return { saved: 0, linked: 0 };
 
   return withService(async (c) => {
+    let campaignStatus: string | undefined;
     if (campaignId) {
       const { rows: found } = await c.query<{ status: string }>(
         "select status from campaigns where id = $1 and owner_id = $2 for share",
@@ -46,11 +58,12 @@ export async function commitImport(
       );
       if (!found[0])
         throw new CampaignAccessError(
-          "Campaign not found, so nothing was saved. Import without a campaign, or open one of your own drafts.",
+          "Campaign not found, so nothing was saved. Import without a campaign, or open one of your own campaigns.",
         );
-      if (found[0].status !== "draft") {
+      campaignStatus = found[0].status;
+      if (found[0].status === "cancelled") {
         throw new CampaignAccessError(
-          "This campaign is no longer a draft, so nothing was saved. Import without a campaign, or start a new draft.",
+          "This campaign was cancelled, so nothing was saved. Import without a campaign, or start a new one.",
         );
       }
     }
@@ -75,9 +88,10 @@ export async function commitImport(
     const ids = saved.map((s) => s.id);
 
     let linked = 0;
-    if (campaignId) {
+    const pendingAdd = campaignId && campaignStatus !== "draft" ? ids : undefined;
+    if (campaignId && !pendingAdd) {
       const res = await c.query(
-        "insert into campaign_contacts (campaign_id, contact_id) select $1, unnest($2::uuid[]) on conflict (campaign_id, contact_id) do nothing",
+        "insert into campaign_contacts (campaign_id, contact_id) select $1, unnest($2::uuid[]) on conflict (campaign_id, contact_id, round) do nothing",
         [campaignId, ids],
       );
       linked = res.rowCount ?? 0;
@@ -93,7 +107,7 @@ export async function commitImport(
         linked,
         ...(counts && {
           new: counts.new,
-          already_contacted: counts.alreadyContacted,
+          recently_contacted: counts.recentlyContacted,
           suppressed: counts.suppressed,
           invalid: counts.invalid,
         }),
@@ -101,6 +115,6 @@ export async function commitImport(
       },
       ownerId,
     );
-    return { saved: ids.length, linked };
+    return { saved: ids.length, linked, ...(pendingAdd ? { pendingAdd } : {}) };
   });
 }

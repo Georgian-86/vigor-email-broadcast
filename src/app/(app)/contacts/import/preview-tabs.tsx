@@ -1,6 +1,6 @@
 "use client";
 
-import { Ban, CalendarClock, CircleAlert, UserRoundCheck } from "lucide-react";
+import { Ban, CircleAlert, UserRoundCheck } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { EmptyState } from "@/components/ui/empty-state";
 import { ICON } from "@/components/ui/icon";
@@ -13,6 +13,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { recentLabel } from "@/lib/campaign/format";
 import type { ImportPreview, Row } from "@/lib/import/preview";
 import { INVALID_LABEL, SUPPRESSED_LABEL } from "./copy";
 
@@ -88,13 +89,6 @@ export function PreviewTabs({ preview }: { preview: ImportPreview }) {
         </TabsTrigger>
         <TabsTrigger
           className="shrink-0 whitespace-nowrap"
-          value="already"
-          count={preview.alreadyContacted.length}
-        >
-          Already contacted
-        </TabsTrigger>
-        <TabsTrigger
-          className="shrink-0 whitespace-nowrap"
           value="suppressed"
           count={preview.suppressed.length}
         >
@@ -119,7 +113,16 @@ export function PreviewTabs({ preview }: { preview: ImportPreview }) {
           ]}
           cells={(r) => (
             <>
-              <TableCell mono>{r.email}</TableCell>
+              <TableCell mono>
+                <span className="flex flex-wrap items-center gap-2">
+                  {r.email}
+                  {r.recent && (
+                    <Badge tone="warning" title={`Last emailed ${day.format(new Date(r.recent.at))}`}>
+                      {recentLabel(r.recent.daysAgo, r.recent.by)}
+                    </Badge>
+                  )}
+                </span>
+              </TableCell>
               <TableCell>{name(r)}</TableCell>
               <TableCell>{r.company ?? "—"}</TableCell>
             </>
@@ -128,32 +131,7 @@ export function PreviewTabs({ preview }: { preview: ImportPreview }) {
             <EmptyState
               icon={<UserRoundCheck {...ICON} />}
               title="No new contacts"
-              description="Every row was already contacted, suppressed or invalid. Check the other tabs."
-            />
-          }
-        />
-      </TabsContent>
-
-      <TabsContent value="already">
-        <Rows
-          rows={preview.alreadyContacted}
-          columns={[
-            { label: "Email" },
-            { label: "Last emailed by" },
-            { label: "Date" },
-          ]}
-          cells={(r) => (
-            <>
-              <TableCell mono>{r.email}</TableCell>
-              <TableCell>{r.by}</TableCell>
-              <TableCell mono>{day.format(new Date(r.at))}</TableCell>
-            </>
-          )}
-          empty={
-            <EmptyState
-              icon={<CalendarClock {...ICON} />}
-              title="No recent contact"
-              description="Nobody on the team has emailed these addresses in the last 90 days."
+              description="Every row was suppressed or invalid. Check the other tabs."
             />
           }
         />

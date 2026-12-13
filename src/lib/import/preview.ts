@@ -3,11 +3,9 @@ import { checkMx } from "./mx";
 import { classifyRow } from "./classify";
 import { normalizeEmail } from "./normalize";
 import { suppressionCandidates } from "@/lib/suppression/match";
+import { recentContacts, RECENT_CONTACT_DAYS } from "@/lib/campaign/recent";
 import { withService, withUser } from "@/lib/db/server";
 import type { SuppressionReason } from "@/lib/db/types";
-
-/** A contact emailed by anyone on the team within this many days is held back. */
-export const COOLDOWN_DAYS = 90;
 
 export type ColumnMapping = {
   email: string;
@@ -34,9 +32,17 @@ export type InvalidReason =
 /** `unsubscribe`, `bounce` and the other suppression reasons. */
 export type SuppressedReason = SuppressionReason;
 
+/**
+ * Task 13: someone on the team sent to this address within RECENT_CONTACT_DAYS. A warning badge
+ * ("Contacted N days ago by X"), never a block: the row is still imported.
+ */
+export type RecentBadge = { by: string; at: string; daysAgo: number };
+export type NewRow = Row & { recent?: RecentBadge };
+
 export type ImportPreview = {
-  new: Row[];
-  alreadyContacted: (Row & { by: string; at: string })[];
+  new: NewRow[];
+  /** How many `new` rows carry a recent-contact badge. */
+  recentlyContacted: number;
   suppressed: (Row & { reason: SuppressedReason })[];
   invalid: (Row & { reason: InvalidReason })[];
 };
@@ -51,13 +57,7 @@ export type PreviewOptions = {
   now?: Date;
 };
 
-type ContactRow = {
-  email: string;
-  status: string;
-  last_contacted_at: Date | null;
-  last_contacted_by: string | null;
-  by_name: string | null;
-};
+type ContactRow = { id: string; email: string; status: string };
 
 const clean = (v: string | undefined): string | null => {
   const t = (v ?? "").trim();
@@ -65,8 +65,9 @@ const clean = (v: string | undefined): string | null => {
 };
 
 /**
- * Sorts sheet rows into new / already contacted / suppressed / invalid. Pure with respect to
- * the database: nothing is written. Never trust a classification computed anywhere else.
+ * Sorts sheet rows into new / suppressed / invalid; new rows that the team emailed within the last
+ * 14 days carry a `recent` badge (a warning, not a block). Pure with respect to the database:
+ * nothing is written. Never trust a classification computed anywhere else.
  */
 export async function buildImportPreview(
   sheetRows: Record<string, string>[],
@@ -76,7 +77,7 @@ export async function buildImportPreview(
 ): Promise<ImportPreview> {
   const out: ImportPreview = {
     new: [],
-    alreadyContacted: [],
+    recentlyContacted: 0,
     suppressed: [],
     invalid: [],
   };
@@ -136,15 +137,8 @@ export async function buildImportPreview(
       .map((s) => [s.value, s.reason]),
   );
 
-  // Profiles are readable only by their owner under RLS, so rep names come from the service role.
   const contacts = await withService(async (c) => {
-    const { rows } = await c.query<ContactRow>(
-      `select c.email, c.status, c.last_contacted_at, c.last_contacted_by,
-              coalesce(nullif(btrim(p.full_name), ''), p.email) as by_name
-         from contacts c left join profiles p on p.id = c.last_contacted_by
-        where c.email = any($1)`,
-      [emails],
-    );
+    const { rows } = await c.query<ContactRow>("select id, email, status from contacts where email = any($1)", [emails]);
     return new Map(rows.map((r) => [r.email, r]));
   });
 
@@ -179,23 +173,31 @@ export async function buildImportPreview(
     opts.mxTimeoutMs,
     opts.mxDeadlineMs,
   );
-  const cutoff = now.getTime() - COOLDOWN_DAYS * 86_400_000;
+  const ok = remaining.filter((cand) => mx.get(cand.email.split("@")[1]) !== false);
   for (const cand of remaining) {
-    if (mx.get(cand.email.split("@")[1]) === false) {
-      out.invalid.push({ ...cand, reason: "no_mx" });
-      continue;
+    if (!ok.includes(cand)) out.invalid.push({ ...cand, reason: "no_mx" });
+  }
+
+  // 4. Task 13 warning: the latest real send to each address in the last 14 days (shared lookup).
+  const known = ok.map((cand) => contacts.get(cand.email)?.id).filter((id): id is string => !!id);
+  const recent = new Map(
+    (await recentContacts(known, RECENT_CONTACT_DAYS, now)).map((r) => [r.email, r.messages[0]]),
+  );
+  for (const cand of ok) {
+    const last = recent.get(cand.email);
+    if (last) {
+      out.new.push({
+        ...cand,
+        recent: {
+          by: last.senderId === ownerId ? "You" : last.senderName,
+          at: last.sentAt,
+          daysAgo: Math.round(last.daysAgo),
+        },
+      });
+      out.recentlyContacted++;
+    } else {
+      out.new.push(cand);
     }
-    const existing = contacts.get(cand.email);
-    const last = existing?.last_contacted_at;
-    if (existing && last && last.getTime() > cutoff) {
-      const by =
-        existing.last_contacted_by === ownerId
-          ? "You"
-          : (existing.by_name ?? "A teammate");
-      out.alreadyContacted.push({ ...cand, by, at: last.toISOString() });
-      continue;
-    }
-    out.new.push(cand);
   }
   return sortByRow(out);
 }
@@ -203,7 +205,6 @@ export async function buildImportPreview(
 function sortByRow(p: ImportPreview): ImportPreview {
   const byRow = (a: Row, b: Row) => a.row - b.row;
   p.new.sort(byRow);
-  p.alreadyContacted.sort(byRow);
   p.suppressed.sort(byRow);
   p.invalid.sort(byRow);
   return p;

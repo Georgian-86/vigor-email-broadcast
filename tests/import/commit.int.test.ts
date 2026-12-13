@@ -115,11 +115,23 @@ describe("commitImport", () => {
     expect((await pool.query("select 1 from contacts")).rowCount).toBe(0);
   });
 
-  it("refuses a campaign that is no longer a draft", async () => {
-    const campaignId = await draftCampaign(me, "running");
+  it("Task 13: a live or completed campaign saves the contacts unlinked and hands their ids back for addContactsToCampaign", async () => {
+    for (const status of ["scheduled", "running", "paused", "completed"]) {
+      const campaignId = await draftCampaign(me, status);
+      const res = await commitImport([r(`dana-${status}@fabrikam-labs.com`)], me, campaignId);
+      expect(res.saved).toBe(1);
+      expect(res.linked).toBe(0);
+      expect(res.pendingAdd).toHaveLength(1);
+      expect((await pool.query("select 1 from campaign_contacts where campaign_id = $1", [campaignId])).rowCount).toBe(0);
+    }
+  });
+
+  it("refuses a cancelled campaign and saves nothing", async () => {
+    const campaignId = await draftCampaign(me, "cancelled");
     await expect(
       commitImport([r("dana@fabrikam-labs.com")], me, campaignId),
-    ).rejects.toThrow(/draft/i);
+    ).rejects.toThrow(/cancelled/i);
+    expect((await pool.query("select 1 from contacts")).rowCount).toBe(0);
   });
 
   it("restricts even admins to their own draft campaigns", async () => {
@@ -129,22 +141,6 @@ describe("commitImport", () => {
       commitImport([r("dana@fabrikam-labs.com")], admin, campaignId),
     ).rejects.toThrow(/campaign/i);
     expect((await pool.query("select 1 from contacts")).rowCount).toBe(0);
-  });
-
-  it("when the campaign was scheduled before the commit, links nothing and says nothing was saved", async () => {
-    const campaignId = await draftCampaign(me);
-    await pool.query(
-      "update campaigns set status = 'scheduled' where id = $1",
-      [campaignId],
-    );
-    await expect(
-      commitImport([r("dana@fabrikam-labs.com")], me, campaignId),
-    ).rejects.toThrow(
-      "This campaign is no longer a draft, so nothing was saved.",
-    );
-    for (const t of ["contacts", "campaign_contacts", "events"]) {
-      expect((await pool.query(`select 1 from ${t}`)).rowCount).toBe(0);
-    }
   });
 
   it("is all-or-nothing: a failing link rolls back contacts and writes no audit row", async () => {
@@ -166,7 +162,7 @@ describe("commitImport", () => {
   it("writes contacts.imported with counts and no email addresses", async () => {
     await commitImport([r("dana@fabrikam-labs.com")], me, undefined, {
       new: 1,
-      alreadyContacted: 2,
+      recentlyContacted: 2,
       suppressed: 3,
       invalid: 4,
     });
@@ -182,7 +178,7 @@ describe("commitImport", () => {
     expect(rows[0].payload).toMatchObject({
       saved: 1,
       new: 1,
-      already_contacted: 2,
+      recently_contacted: 2,
       suppressed: 3,
       invalid: 4,
     });

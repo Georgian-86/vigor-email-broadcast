@@ -1,6 +1,9 @@
 "use server";
 
+import { revalidatePath } from "next/cache";
 import { requireUser } from "@/lib/auth/require";
+import { addContactsToCampaign, type AddRefusal } from "@/lib/campaign/add-contacts";
+import { CampaignError, UnresolvedPlaceholders } from "@/lib/campaign/schedule";
 import { CampaignAccessError, commitImport } from "@/lib/import/commit";
 import { MAX_IMPORT_BASE64_CHARS } from "@/lib/import/limits";
 import { ImportError, parseSheet, suggestMapping, type ParsedSheet } from "@/lib/import/parse";
@@ -92,16 +95,29 @@ export async function previewImport(
   return { ok: true, preview: await buildImportPreview(sheet.rows, m, user.id, previewOptions(PREVIEW_MX_MS)) };
 }
 
+export type ConfirmResult = {
+  ok: true;
+  saved: number;
+  /** Rows added to the campaign (for a live or completed campaign: new rounds with queued messages). */
+  linked: number;
+  /** Task 13: contacts saved but not added to a live campaign, with the reason. */
+  refused?: AddRefusal[];
+  /** Task 13: contacts saved, but adding them to the live campaign failed as a whole (copy). */
+  addError?: string;
+};
+
 /**
  * Step 3 (ruling R6): there is no stored preview. The file is parsed and classified again here
- * and only rows that are `new` now are saved, whatever the client last displayed.
+ * and only rows that are `new` now are saved, whatever the client last displayed. Recently
+ * contacted rows are `new` (Task 13: a warning, not a block). With a campaign past draft, the
+ * saved contacts are then added through addContactsToCampaign (rounds, messages, refusals).
  */
 export async function confirmImport(
   fileBase64: string,
   filename: string,
   mapping: ColumnMapping,
   campaignId?: string,
-): Promise<{ ok: true; saved: number; linked: number } | Failure> {
+): Promise<ConfirmResult | Failure> {
   const user = await requireUser();
   const sheet = await parse(fileBase64, filename);
   if ("ok" in sheet) return sheet;
@@ -110,16 +126,27 @@ export async function confirmImport(
   if (campaignId !== undefined && !UUID.test(campaignId)) return { ok: false, error: "That campaign link is not valid." };
 
   const p = await buildImportPreview(sheet.rows, m, user.id, previewOptions(CONFIRM_MX_MS));
+  let res: Awaited<ReturnType<typeof commitImport>>;
   try {
-    const res = await commitImport(p.new, user.id, campaignId, {
+    res = await commitImport(p.new, user.id, campaignId, {
       new: p.new.length,
-      alreadyContacted: p.alreadyContacted.length,
+      recentlyContacted: p.recentlyContacted,
       suppressed: p.suppressed.length,
       invalid: p.invalid.length,
     });
-    return { ok: true, ...res };
   } catch (e) {
     if (e instanceof CampaignAccessError) return { ok: false, error: e.message };
+    throw e;
+  }
+  if (!res.pendingAdd || !campaignId) return { ok: true, saved: res.saved, linked: res.linked };
+  try {
+    const added = await addContactsToCampaign(user.id, campaignId, res.pendingAdd);
+    revalidatePath(`/campaigns/${campaignId}`);
+    return { ok: true, saved: res.saved, linked: added.added, refused: added.refused };
+  } catch (e) {
+    if (e instanceof CampaignError || e instanceof UnresolvedPlaceholders) {
+      return { ok: true, saved: res.saved, linked: 0, addError: e.message };
+    }
     throw e;
   }
 }

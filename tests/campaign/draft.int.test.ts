@@ -2,6 +2,7 @@ import type { Pool } from "pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
   createDraftCampaign,
+  listAddableContacts,
   listEligibleContacts,
   setCampaignContacts,
   setCampaignMode,
@@ -262,21 +263,45 @@ describe("database guards (migration 0006)", () => {
 });
 
 describe("listEligibleContacts", () => {
-  it("lists only contacts that can be emailed now", async () => {
+  it("lists only contacts that can be emailed now (Task 13: already contacted is listed, with its last send)", async () => {
     const id = await createDraftCampaign(rep, { name: "x", mailboxId: mailbox });
     const ok = await contact("ok@fine.example", { first_name: "Ines", company: "Halyard" });
-    await contact("done@fine.example", { status: "contacted", last_contacted_at: new Date() });
     await contact("gone@fine.example", { status: "unsubscribed" });
+    await contact("bounced@fine.example", { status: "bounced" });
     await contact("blocked@fine.example");
     await contact("x@eu.suppressed.example", { domain: "eu.suppressed.example" });
     await q(
       "insert into suppressions (kind, value, reason) values ('email', 'blocked@fine.example', 'manual'), ('domain', 'suppressed.example', 'client')",
     );
-    // Already queued in someone else's live campaign.
-    const busy = await contact("busy@fine.example");
+    // Emailed by a teammate 3 days ago, in a campaign that is still running: listed, flagged.
+    const done = await contact("done@fine.example", { status: "contacted", last_contacted_at: new Date() });
     const live = await createDraftCampaign(otherRep, { name: "y", mailboxId: otherMailbox });
-    await q("insert into campaign_contacts (campaign_id, contact_id) values ($1, $2)", [live, busy]);
+    const [doneCc] = await q<{ id: string }>(
+      "insert into campaign_contacts (campaign_id, contact_id) values ($1, $2) returning id",
+      [live, done],
+    );
+    await q(
+      "insert into messages (campaign_contact_id, step_no, mailbox_id, due_at, status, sent_at) values ($1, 0, $2, now(), 'sent', now() - interval '3 days')",
+      [doneCc.id, otherMailbox],
+    );
     await q("update campaigns set status = 'running' where id = $1", [live]);
+    // Queued in someone else's campaign: left out (it would be refused).
+    const busy = await contact("busy@fine.example");
+    const [busyCc] = await q<{ id: string }>(
+      "insert into campaign_contacts (campaign_id, contact_id) values ($1, $2) returning id",
+      [live, busy],
+    );
+    await q("insert into messages (campaign_contact_id, step_no, mailbox_id, due_at) values ($1, 0, $2, now())", [busyCc.id, otherMailbox]);
+    // Latest message 'unknown' (may have been delivered): left out of the wizard.
+    const unsure = await contact("unsure@fine.example");
+    const [unsureCc] = await q<{ id: string }>(
+      "insert into campaign_contacts (campaign_id, contact_id) values ($1, $2) returning id",
+      [live, unsure],
+    );
+    await q("insert into messages (campaign_contact_id, step_no, mailbox_id, due_at, status) values ($1, 0, $2, now(), 'unknown')", [
+      unsureCc.id,
+      otherMailbox,
+    ]);
     // Linked to this draft already (e.g. via import ?campaign=).
     const linked = await contact("linked@fine.example");
     await q("insert into campaign_contacts (campaign_id, contact_id) values ($1, $2)", [id, linked]);
@@ -284,10 +309,36 @@ describe("listEligibleContacts", () => {
     const rows = await listEligibleContacts(rep, id);
     expect(rows.map((r) => [r.email, r.selected])).toEqual([
       ["linked@fine.example", true],
+      ["done@fine.example", false],
       ["ok@fine.example", false],
     ]);
-    expect(rows[1]).toMatchObject({ id: ok, first_name: "Ines", company: "Halyard" });
+    expect(rows[2]).toMatchObject({ id: ok, first_name: "Ines", company: "Halyard", recent_at: null });
+    expect(rows[1].recent_at).toBeTruthy();
+    expect(Math.round((Date.now() - new Date(rows[1].recent_at!).getTime()) / 86_400_000)).toBe(3);
   });
+
+  it("listAddableContacts (add-contacts flow) also lists contacts whose latest message is unknown, flagged", async () => {
+    const id = await createDraftCampaign(rep, { name: "x", mailboxId: mailbox });
+    await q("update campaigns set status = 'completed' where id = $1", [id]);
+    const unsure = await contact("unsure@fine.example");
+    const [cc] = await q<{ id: string }>(
+      "insert into campaign_contacts (campaign_id, contact_id) values ($1, $2) returning id",
+      [id, unsure],
+    );
+    await q("insert into messages (campaign_contact_id, step_no, mailbox_id, due_at, status) values ($1, 0, $2, now(), 'unknown')", [
+      cc.id,
+      mailbox,
+    ]);
+    await contact("ok@fine.example");
+    const rows = await listAddableContacts(rep, id);
+    expect(rows.map((r) => [r.email, r.latest_unknown, r.in_campaign])).toEqual([
+      ["ok@fine.example", false, false],
+      ["unsure@fine.example", true, true],
+    ]);
+    await q("update campaigns set status = 'cancelled' where id = $1", [id]);
+    await expect(listAddableContacts(rep, id)).rejects.toMatchObject({ code: "not_addable" });
+  });
+
   it("matches parent-domain suppressions literally: '_' and '%' are not wildcards (Minor 8)", async () => {
     const id = await createDraftCampaign(rep, { name: "x", mailboxId: mailbox });
     await q(

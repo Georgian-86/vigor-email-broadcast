@@ -15,7 +15,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { useToast } from "@/components/ui/toast";
 import { MAX_IMPORT_BYTES } from "@/lib/import/limits";
 import type { ColumnMapping, ImportPreview } from "@/lib/import/preview";
-import { confirmImport, parseUpload, previewImport, type UploadInfo } from "./actions";
+import { confirmImport, parseUpload, previewImport, type ConfirmResult, type UploadInfo } from "./actions";
 import { PreviewTabs } from "./preview-tabs";
 
 type Upload = { base64: string; filename: string; info: UploadInfo };
@@ -47,7 +47,7 @@ export function ImportFlow({ campaignId }: { campaignId?: string }) {
   const [preview, setPreview] = React.useState<ImportPreview | null>(null);
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
-  const [saved, setSaved] = React.useState<{ saved: number; linked: number } | null>(null);
+  const [saved, setSaved] = React.useState<ConfirmResult | null>(null);
 
   const steps: Step[] = (["Upload", "Map columns", "Review"] as const).map((label, i) => {
     const at = { upload: 0, map: 1, review: 2, done: 3 }[stage];
@@ -204,9 +204,11 @@ export function ImportFlow({ campaignId }: { campaignId?: string }) {
           <p className="text-sm text-muted">
             <span className="tabular font-mono text-text">{preview.new.length}</span> of{" "}
             <span className="tabular font-mono text-text">
-              {preview.new.length + preview.alreadyContacted.length + preview.suppressed.length + preview.invalid.length}
+              {preview.new.length + preview.suppressed.length + preview.invalid.length}
             </span>{" "}
             rows can be saved. The rest are held back and will not be saved.
+            {preview.recentlyContacted > 0 &&
+              ` ${preview.recentlyContacted} of them ${preview.recentlyContacted === 1 ? "was" : "were"} emailed by the team in the last 14 days: check the badges before you send.`}
           </p>
           <PreviewTabs preview={preview} />
           <div className="flex items-center gap-2">
@@ -227,18 +229,36 @@ export function ImportFlow({ campaignId }: { campaignId?: string }) {
             title={`${saved.saved} ${saved.saved === 1 ? "contact" : "contacts"} saved`}
             description={
               campaignId
-                ? `${saved.linked} added to the campaign. Contacts you already added before are not duplicated.`
+                ? saved.addError
+                  ? `None were added to the campaign: ${saved.addError}`
+                  : `${saved.linked} added to the campaign.${
+                      saved.refused?.length
+                        ? ` ${saved.refused.length} could not be added; see below.`
+                        : " Contacts already in a draft are not duplicated."
+                    }`
                 : "They are ready to add to a campaign. Held-back rows were not saved."
             }
             action={
               <div className="flex items-center gap-2">
                 <Button onClick={restart}>Import another file</Button>
                 <Button asChild variant="ghost">
-                  <Link href="/">Back to overview</Link>
+                  <Link href={campaignId ? `/campaigns/${campaignId}` : "/"}>
+                    {campaignId ? "Back to campaign" : "Back to overview"}
+                  </Link>
                 </Button>
               </div>
             }
           />
+          {!!saved.refused?.length && (
+            <ul aria-label="Not added" className="flex flex-col gap-1 px-6 pb-6 text-sm">
+              {saved.refused.map((r) => (
+                <li key={r.contactId}>
+                  <span className="font-mono text-text">{r.email}</span>{" "}
+                  <span className="text-muted">{r.message}</span>
+                </li>
+              ))}
+            </ul>
+          )}
         </section>
       )}
     </div>

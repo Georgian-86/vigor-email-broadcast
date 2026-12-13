@@ -21,7 +21,9 @@ export type CampaignErrorCode =
   | "invalid_window"
   | "template_invalid"
   | "template_not_owned"
-  | "attachments_unsupported";
+  | "attachments_unsupported"
+  | "not_addable"
+  | "too_many_contacts";
 
 /** Says what happened and what to do (design §5). */
 const COPY: Record<CampaignErrorCode, string> = {
@@ -38,6 +40,8 @@ const COPY: Record<CampaignErrorCode, string> = {
   template_invalid: "The template cannot be sent as it is. Open it in Templates and fix the problems shown there.",
   template_not_owned: "A campaign can only use its owner's templates. Pick one of theirs, or duplicate this one into their account.",
   attachments_unsupported: "Attachments are not supported yet. Remove them, then schedule again.",
+  not_addable: "This campaign was cancelled, so contacts cannot be added. Start a new campaign instead.",
+  too_many_contacts: "Add at most 2,000 contacts at a time. Split the selection and add the rest next.",
 };
 
 export class CampaignError extends Error {
@@ -66,7 +70,7 @@ export class UnresolvedPlaceholders extends Error {
 
 export const UNRESOLVED_EXAMPLES = 10;
 
-type StepTemplate = { subject: string; body_text: string; body_html: string | null };
+export type StepTemplate = { subject: string; body_text: string; body_html: string | null };
 export type RenderRow = TemplateVarSource & { seed: string };
 
 /**
@@ -101,7 +105,7 @@ export function assertSendableTemplate(tpl: StepTemplate & { name?: string }): v
   if (!v.ok) throw new CampaignError("template_invalid", Object.values(v.errors).join(" "));
 }
 
-type CampaignRow = WindowConfig & {
+export type CampaignRow = WindowConfig & {
   id: string;
   owner_id: string;
   mailbox_id: string;
@@ -109,7 +113,7 @@ type CampaignRow = WindowConfig & {
   start_at: Date | null;
 };
 
-async function lockCampaign(c: PoolClient, campaignId: string): Promise<CampaignRow> {
+export async function lockCampaign(c: PoolClient, campaignId: string): Promise<CampaignRow> {
   // RLS: a rep only sees their own campaigns; admins see all. Invisible = not found.
   const { rows } = await c.query<CampaignRow>(
     `select id, owner_id, mailbox_id, status, timezone, window_start::text as window_start,
@@ -119,6 +123,45 @@ async function lockCampaign(c: PoolClient, campaignId: string): Promise<Campaign
   );
   if (!rows[0]) throw new CampaignError("not_found");
   return rows[0];
+}
+
+/**
+ * The checks every path that queues messages runs, as the actor (RLS): the campaign sends from its
+ * owner's mailbox, has no attachments (Phase 2), and its step-0 template is the owner's and passes
+ * R25/R26. Returns the step-0 template, read `for share` (orders against a concurrent saveTemplate).
+ */
+export async function loadSendSetup(c: PoolClient, camp: CampaignRow): Promise<StepTemplate> {
+  // Admins pass RLS on any mailbox; a campaign still only sends from its owner's mailbox.
+  const mb = await c.query<{ owner_id: string }>("select owner_id from mailboxes where id = $1", [camp.mailbox_id]);
+  if (mb.rows[0]?.owner_id !== camp.owner_id) throw new CampaignError("mailbox_not_owned");
+
+  const attachments = await c.query("select 1 from attachments where campaign_id = $1 limit 1", [camp.id]);
+  if (attachments.rowCount) throw new CampaignError("attachments_unsupported");
+
+  // templates RLS: only a template the actor can see counts. `for share` orders this against a
+  // concurrent saveTemplate (R28): whichever commits first, the other sees its result.
+  const step = await c.query<StepTemplate & { name: string; owner_id: string }>(
+    `select t.name, t.subject, t.body_text, t.body_html, t.owner_id
+       from campaign_steps s join templates t on t.id = s.template_id
+      where s.campaign_id = $1 and s.step_no = 0
+        for share of t`,
+    [camp.id],
+  );
+  const tpl = step.rows[0];
+  if (!tpl) throw new CampaignError("no_template");
+  if (tpl.owner_id !== camp.owner_id) throw new CampaignError("template_not_owned");
+  assertSendableTemplate(tpl);
+  return tpl;
+}
+
+/** Fails the whole call when any row would render with a gap, malformed spintax or unsafe html. */
+export function assertRenders(tpl: StepTemplate, rows: RenderRow[]): void {
+  const check = checkRender(tpl, rows);
+  if (check.unresolved.length) {
+    throw new UnresolvedPlaceholders(check.unresolved.slice(0, UNRESOLVED_EXAMPLES), check.unresolved.length);
+  }
+  if (check.invalid) throw new CampaignError("template_invalid", "Some placeholders or spintax groups are malformed.");
+  if (check.unsafeHtml) throw new CampaignError("template_invalid", "A spintax choice or placeholder builds HTML outside the simple formatting allowed (no images, styles or generated tags).");
 }
 
 const UUID = /^[\da-f]{8}(?:\x2d[\da-f]{4}){3}\x2d[\da-f]{12}$/i;
@@ -152,26 +195,7 @@ export async function scheduleCampaign(
       now,
     ]);
 
-    // Admins pass RLS on any mailbox; a campaign still only sends from its owner's mailbox.
-    const mb = await c.query<{ owner_id: string }>("select owner_id from mailboxes where id = $1", [camp.mailbox_id]);
-    if (mb.rows[0]?.owner_id !== camp.owner_id) throw new CampaignError("mailbox_not_owned");
-
-    const attachments = await c.query("select 1 from attachments where campaign_id = $1 limit 1", [camp.id]);
-    if (attachments.rowCount) throw new CampaignError("attachments_unsupported");
-
-    // templates RLS: only a template the actor can see counts. `for share` orders this against a
-    // concurrent saveTemplate (R28): whichever commits first, the other sees its result.
-    const step = await c.query<StepTemplate & { name: string; owner_id: string }>(
-      `select t.name, t.subject, t.body_text, t.body_html, t.owner_id
-         from campaign_steps s join templates t on t.id = s.template_id
-        where s.campaign_id = $1 and s.step_no = 0
-          for share of t`,
-      [camp.id],
-    );
-    const tpl = step.rows[0];
-    if (!tpl) throw new CampaignError("no_template");
-    if (tpl.owner_id !== camp.owner_id) throw new CampaignError("template_not_owned");
-    assertSendableTemplate(tpl);
+    const tpl = await loadSendSetup(c, camp);
 
     const startFrom = camp.start_at && camp.start_at > now ? camp.start_at : now;
     let dueAt: Date;
@@ -193,12 +217,7 @@ export async function scheduleCampaign(
     if (rows.length === 0) throw new CampaignError("no_contacts");
 
     const pending = rows.filter((r) => !r.queued).map((r) => ({ ...r, seed: randomUUID() }));
-    const check = checkRender(tpl, pending);
-    if (check.unresolved.length) {
-      throw new UnresolvedPlaceholders(check.unresolved.slice(0, UNRESOLVED_EXAMPLES), check.unresolved.length);
-    }
-    if (check.invalid) throw new CampaignError("template_invalid", "Some placeholders or spintax groups are malformed.");
-    if (check.unsafeHtml) throw new CampaignError("template_invalid", "A spintax choice or placeholder builds HTML outside the simple formatting allowed (no images, styles or generated tags).");
+    assertRenders(tpl, pending);
 
     await leaveUserRole(c);
     let queued = 0;

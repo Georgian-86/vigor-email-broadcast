@@ -4,6 +4,7 @@ import { auditWith } from "@/lib/audit";
 import { leaveUserRole, withUser } from "@/lib/db/server";
 import type { CampaignMode } from "@/lib/db/types";
 import { ALWAYS_OPEN, nextWindowStart } from "@/lib/engine/pacing";
+import { RECENT_CONTACT_DAYS } from "./recent";
 import { CampaignError } from "./schedule";
 
 /**
@@ -67,7 +68,7 @@ export async function setCampaignContacts(
     await c.query(
       `insert into campaign_contacts (campaign_id, contact_id)
        select $1, co.id from contacts co where co.id = any($2::uuid[])
-       on conflict (campaign_id, contact_id) do nothing`,
+       on conflict (campaign_id, contact_id, round) do nothing`,
       [camp.id, ids],
     );
     const { rows } = await c.query<{ n: number }>(
@@ -189,43 +190,102 @@ export type EligibleContact = {
   last_name: string | null;
   company: string | null;
   selected: boolean;
+  /** ISO time of the latest send to this contact within RECENT_CONTACT_DAYS (Task 13 warning), else null. */
+  recent_at: string | null;
+};
+
+export type AddableContact = Omit<EligibleContact, "selected"> & {
+  /** Already in this campaign (adding again starts a new round). */
+  in_campaign: boolean;
+  /** Their latest message is 'unknown': adding needs the explicit acknowledgement. */
+  latest_unknown: boolean;
 };
 
 export const ELIGIBLE_LIMIT = 2000;
 
+type ContactRowSql = Omit<AddableContact, "recent_at"> & { selected: boolean; recent_at: Date | null };
+
 /**
- * Contacts the rep can add to this draft: never contacted (status new, no last contact), not
- * suppressed by address or by the address's domain or a parent domain (R14), and not already in
- * another live campaign (scheduled, running or paused). Contacts already linked to the draft are
- * listed first and marked selected. The tick re-checks all of this at send time.
+ * Team contacts a campaign could email now (shared by the wizard and the add-contacts flow):
+ * not unsubscribed, bounced or replied, not suppressed by address, domain or a parent domain
+ * (R14), and with no message queued or sending anywhere on the team. Task 13: contacts emailed
+ * before are listed (with `recent_at` when within 14 days) - a warning, never a block. Service
+ * role: other reps' campaigns are invisible under RLS but still decide who is busy. The tick
+ * re-checks suppression at send time.
+ */
+async function eligibleRows(c: PoolClient, campaignId: string): Promise<ContactRowSql[]> {
+  const { rows } = await c.query<ContactRowSql>(
+    `select co.id, co.email, co.first_name, co.last_name, co.company,
+            exists (select 1 from campaign_contacts mine
+                     where mine.campaign_id = $1 and mine.contact_id = co.id) as selected,
+            exists (select 1 from campaign_contacts mine
+                     where mine.campaign_id = $1 and mine.contact_id = co.id) as in_campaign,
+            (select max(m.sent_at) from messages m join campaign_contacts x on x.id = m.campaign_contact_id
+              where x.contact_id = co.id and m.status = 'sent' and m.sent_at > $3) as recent_at,
+            coalesce((select m.status = 'unknown' from messages m join campaign_contacts x on x.id = m.campaign_contact_id
+                       where x.contact_id = co.id order by m.created_at desc, m.id desc limit 1), false) as latest_unknown
+       from contacts co
+      where co.status not in ('unsubscribed', 'bounced', 'replied')
+        and not exists (
+          select 1 from suppressions s
+           where (s.kind = 'email' and s.value = co.email)
+              or (s.kind = 'domain' and (split_part(co.email, '@', 2) = s.value
+                                         -- parent-domain match by suffix, not LIKE ('_'/'%' are literal)
+                                         or right(split_part(co.email, '@', 2), length(s.value) + 1) = '.' || s.value)))
+        and not exists (
+          select 1 from messages m join campaign_contacts x on x.id = m.campaign_contact_id
+           where x.contact_id = co.id and m.status in ('queued', 'sending'))
+      order by selected desc, co.email
+      limit $2`,
+    [campaignId, ELIGIBLE_LIMIT, new Date(Date.now() - RECENT_CONTACT_DAYS * 86_400_000)],
+  );
+  return rows;
+}
+
+/**
+ * The wizard's list for a draft: eligibleRows, minus contacts whose latest message is 'unknown'
+ * (they need the explicit acknowledgement, which only the add-contacts flow asks for). Contacts
+ * already linked to the draft come first, marked selected.
  */
 export async function listEligibleContacts(userId: string, campaignId: string): Promise<EligibleContact[]> {
   return withUser(userId, async (c) => {
     if (!isId(campaignId)) throw new CampaignError("not_found");
     const camp = await c.query("select 1 from campaigns where id = $1", [campaignId]);
     if (!camp.rowCount) throw new CampaignError("not_found");
-    // Other reps' live campaigns are invisible under RLS but must still exclude their contacts.
     await leaveUserRole(c);
-    const { rows } = await c.query<EligibleContact>(
-      `select co.id, co.email, co.first_name, co.last_name, co.company,
-              exists (select 1 from campaign_contacts mine
-                       where mine.campaign_id = $1 and mine.contact_id = co.id) as selected
-         from contacts co
-        where co.status = 'new' and co.last_contacted_at is null
-          and not exists (
-            select 1 from suppressions s
-             where (s.kind = 'email' and s.value = co.email)
-                or (s.kind = 'domain' and (split_part(co.email, '@', 2) = s.value
-                                           -- parent-domain match by suffix, not LIKE ('_'/'%' are literal)
-                                           or right(split_part(co.email, '@', 2), length(s.value) + 1) = '.' || s.value)))
-          and not exists (
-            select 1 from campaign_contacts other join campaigns oc on oc.id = other.campaign_id
-             where other.contact_id = co.id and other.campaign_id <> $1
-               and oc.status in ('scheduled', 'running', 'paused'))
-        order by selected desc, co.email
-        limit $2`,
-      [campaignId, ELIGIBLE_LIMIT],
-    );
-    return rows;
+    return (await eligibleRows(c, campaignId))
+      .filter((r) => !r.latest_unknown)
+      .map(({ id, email, first_name, last_name, company, selected, recent_at }) => ({
+        id,
+        email,
+        first_name,
+        last_name,
+        company,
+        selected,
+        recent_at: recent_at?.toISOString() ?? null,
+      }));
+  });
+}
+
+/** The add-contacts flow's list for a campaign past draft (never a cancelled one). */
+export async function listAddableContacts(userId: string, campaignId: string): Promise<AddableContact[]> {
+  return withUser(userId, async (c) => {
+    if (!isId(campaignId)) throw new CampaignError("not_found");
+    const camp = await c.query<{ status: string }>("select status from campaigns where id = $1", [campaignId]);
+    if (!camp.rows[0]) throw new CampaignError("not_found");
+    if (camp.rows[0].status === "cancelled") throw new CampaignError("not_addable");
+    await leaveUserRole(c);
+    return (await eligibleRows(c, campaignId))
+      .map(({ id, email, first_name, last_name, company, in_campaign, latest_unknown, recent_at }) => ({
+        id,
+        email,
+        first_name,
+        last_name,
+        company,
+        in_campaign,
+        latest_unknown,
+        recent_at: recent_at?.toISOString() ?? null,
+      }))
+      .sort((a, b) => a.email.localeCompare(b.email));
   });
 }
