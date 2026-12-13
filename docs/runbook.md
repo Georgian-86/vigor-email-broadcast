@@ -99,6 +99,15 @@ If a check fails: SPF/DKIM/DMARC records not showing -> wrong host name or not y
 7. Database connection string (see section 4 for why): Dashboard -> Connect -> **Transaction pooler** (port **6543**). This is your `DATABASE_URL`.
    **TLS:** Dashboard -> Database -> Settings -> **SSL Configuration**: switch on **Enforce SSL on incoming connections**, and click **Download certificate**. The PEM file's whole contents become `DATABASE_CA_CERT` on Vercel (Step 3). Production refuses to start without it (the app verifies the database server's certificate).
 8. Check the database role (see section 5): run the SQL there before going further.
+9. **Attachments bucket and GC job (migration 0012).** Check the private bucket exists:
+   ```sql
+   select id, public from storage.buckets where id = 'attachments';
+   ```
+   Expect 1 row with `public = f`. If missing (the 0012 guard skipped it because the `storage` schema was absent), create it in Dashboard -> Storage -> New bucket, name `attachments`, **Public off**. Check the daily GC job and that `engine-tick` now has a 90 s timeout:
+   ```sql
+   select jobname, schedule, active from cron.job where jobname in ('attachments-gc', 'engine-tick');
+   ```
+   Expect `attachments-gc` at `41 4 * * *` and `engine-tick` at `5 seconds`. If `attachments-gc` is missing, enable the extensions and re-run the `do $guard$ ... $guard$;` block from `0012_attachments.sql`. The phase-1 `attachments` table is unused and stays empty.
 
 ### Step 3. Vercel project
 
@@ -378,6 +387,20 @@ Fix: the rep removes the offending markup in Templates (or uses plain text only)
 
 ### Recently contacted contacts and reusable campaigns (Task 13)
 Nothing is held back for having been emailed before. Import review, the campaign wizard and **Add contacts** (campaign page) warn about anyone the team sent to, drafted in Gmail for, or may have delivered to (`unknown`) in the last 14 days, with a preview of what was sent. Reps add more contacts to an existing campaign instead of creating a new one; a contact already in it gets a new round. Refused when linked (add contacts, wizard, import into a campaign) and again when a draft is scheduled (refused rows become `skipped`): suppressed, role addresses, anyone with an email still queued or sending (the message names who and which campaign), and anyone whose last email is `unknown` unless the rep ticks "I understand this may already have been delivered" (recorded in `campaign_contacts.unknown_ack_at` for drafts and `messages.recent_contact_ack_at`). If two reps add the same person at the same moment, the tick sends one and cancels the other with reason `race_duplicate`; a message that would follow an unconfirmed (`unknown`) send without that acknowledgement is cancelled with reason `unknown_unacked`. Old rows may still show `cooldown` (the retired 90-day rule).
+
+### Attachments (Task 14)
+Files live in the private Storage bucket `attachments`: uploads land in `pending/<uuid>` and verified files in `blobs/<sha256>` (stored once, shared by every template that uses the same file). The tick keeps a 200 MB cache in `/tmp/vigor-att` on each Vercel instance and sends at most one message with attachments per tick. The `/api/engine/tick` route needs `maxDuration = 90`, which requires the Vercel **Pro** plan (Hobby caps functions at 60 s).
+
+- **GC:** pg_cron `attachments-gc` (04:41 UTC daily) POSTs `/api/engine/gc` with the cron secret; it deletes `pending/` objects and unreferenced blobs older than 24 h. Check it ran:
+  ```sql
+  select status, start_time from cron.job_run_details
+   where jobid = (select jobid from cron.job where jobname = 'attachments-gc') order by start_time desc limit 3;
+  select status_code, content from net._http_response order by created desc limit 5;
+  ```
+  By hand: `curl -i -X POST -H "Authorization: Bearer $SECRET" $APP/api/engine/gc` returns counts only.
+- **`mailbox.attachments_unavailable`** in `events`: a file could not be fetched from Storage or failed its SHA-256 check. The mailbox is parked for 5 minutes and nothing is sent or changed; it retries by itself. If it repeats, check the bucket and that the blob row's object exists under `blobs/<sha256>`.
+- **Locked files:** files of a template cannot change while a campaign using it is scheduled, running or paused (`template_locked`). Duplicate the template to change them.
+- **Egress monitoring:** every message carries its files, so a 10 MB attachment to 100 contacts is about 1 GB of Gmail upload plus the cache fills. **Check Supabase egress + Vercel data transfer after the first attachment campaign** (Supabase Dashboard -> Usage -> Egress; Vercel -> Usage -> Data Transfer) and again weekly while attachment campaigns run.
 
 ### Stored email bodies (purge job)
 `messages.body_text` keeps the plain-text part as sent, for the preview. The daily pg_cron job `purge-message-bodies` (03:17 UTC, migration 0011) clears bodies older than 30 days. Check it exists and ran:
