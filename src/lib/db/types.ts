@@ -146,6 +146,8 @@ export interface CampaignContact {
   vars: Record<string, unknown>;
   status: CampaignContactStatus;
   gmail_thread_id: string | null;
+  /** 1 for the first addition; each re-addition of the contact to the campaign is the next round. */
+  round: number;
 }
 
 export interface Message {
@@ -164,6 +166,10 @@ export interface Message {
   error: string | null;
   claimed_at: Date | null;
   attempt: number;
+  /** Rendered plain-text part as sent; written at the 'sending' commit, purged after 30 days. */
+  body_text: string | null;
+  /** Set when a rep confirmed re-adding a contact whose latest message was 'unknown'. */
+  recent_contact_ack_at: Date | null;
 }
 
 export interface AppEvent {
