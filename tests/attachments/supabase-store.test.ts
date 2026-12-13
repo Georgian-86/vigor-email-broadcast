@@ -208,6 +208,34 @@ describe("supabaseStore against the Storage REST API (real storage-js client)", 
     expect(err).not.toBeInstanceOf(StoreNotFoundError);
   });
 
+  it("download (review R1): only an OBJECT-level not-found is definite; a missing bucket or a bare 404 is transient", async () => {
+    const key = `blobs/${"a".repeat(64)}`;
+    const transient = async () => {
+      const err = await store().download(key).catch((e) => e);
+      expect(err).toBeInstanceOf(StoreError);
+      expect(err).not.toBeInstanceOf(StoreNotFoundError);
+    };
+    // "Bucket not found", newer (404) and older (400) storage-api shapes: a misconfiguration.
+    override = (_r, res) => (json(res, 404, { statusCode: "404", error: "Bucket not found", message: "Bucket not found" }), true);
+    await transient();
+    override = (_r, res) => (json(res, 400, { statusCode: "404", error: "Bucket not found", message: "Bucket not found" }), true);
+    await transient();
+    // A bare 404 with no storage error body (wrong project URL or path, a proxy).
+    override = (_r, res) => {
+      res.writeHead(404, { "content-type": "text/html" });
+      res.end("<html>Not Found</html>");
+      return true;
+    };
+    await transient();
+    override = (_r, res) => (json(res, 404, {}), true);
+    await transient();
+    // Object-level: the NoSuchKey code, or the "Object not found" message.
+    override = (_r, res) => (json(res, 404, { statusCode: "404", code: "NoSuchKey", error: "x", message: "x" }), true);
+    await expect(store().download(key)).rejects.toBeInstanceOf(StoreNotFoundError);
+    override = (_r, res) => (json(res, 400, { statusCode: "404", error: "not_found", message: "Object not found" }), true);
+    await expect(store().download(key)).rejects.toBeInstanceOf(StoreNotFoundError);
+  });
+
   it("download: aborting the signal stops the request", async () => {
     const key = `blobs/${"b".repeat(64)}`;
     override = () => true; // never answers

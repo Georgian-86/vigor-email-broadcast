@@ -42,9 +42,9 @@
     "semantic_hash": ""
   },
   "docs/02-architecture.md": {
-    "mtime": 1797168821.1182368,
-    "seen": 1797168915.347563,
-    "ast_hash": "28e201c89eade66d4aab451cfba5df7d",
+    "mtime": 1797169158.7936003,
+    "seen": 1797169324.242434,
+    "ast_hash": "4f3e31bd258fa0040a206303cbc88d4b",
     "semantic_hash": ""
   },
   "docs/superpowers/plans/2026-12-05-phase1-mvp-send.md": {
@@ -1008,15 +1008,15 @@
     "semantic_hash": ""
   },
   "src/lib/engine/tick.ts": {
-    "mtime": 1797143816.8146038,
-    "seen": 1797144116.428511,
-    "ast_hash": "88559acba8447b2933dcaed3eb0b957b",
+    "mtime": 1797169128.9551756,
+    "seen": 1797169324.238709,
+    "ast_hash": "7a6d177e62032e87a0a1936728284a02",
     "semantic_hash": ""
   },
   "tests/engine/tick.int.test.ts": {
-    "mtime": 1797168820.960497,
-    "seen": 1797168915.3466613,
-    "ast_hash": "15f9831908cd8f27c3de063450b918b9",
+    "mtime": 1797169117.0037813,
+    "seen": 1797169324.240996,
+    "ast_hash": "6bf275d21ee621431de894f00a7e9048",
     "semantic_hash": ""
   },
   "e2e/campaign.spec.ts": {
@@ -1608,9 +1608,9 @@
     "semantic_hash": ""
   },
   "docs/runbook.md": {
-    "mtime": 1797143912.154742,
-    "seen": 1797144116.4302893,
-    "ast_hash": "130181f70d1a90785c6f162f7202702d",
+    "mtime": 1797169158.7943907,
+    "seen": 1797169324.2424896,
+    "ast_hash": "6b3411bc0317db079b8a833f3d1aaeeb",
     "semantic_hash": ""
   },
   "src/lib/db/pool-config.ts": {
@@ -2022,9 +2022,9 @@
     "semantic_hash": ""
   },
   "src/lib/attachments/cache.ts": {
-    "mtime": 1797143576.4999058,
-    "seen": 1797144116.4281394,
-    "ast_hash": "e86e79d4c924c34c9e349e47568c6d9e",
+    "mtime": 1797169105.4040387,
+    "seen": 1797169324.2378166,
+    "ast_hash": "75d6ef7e97bafa9dacb06d4bb03cd57e",
     "semantic_hash": ""
   },
   "src/lib/attachments/filename.ts": {
@@ -2052,15 +2052,15 @@
     "semantic_hash": ""
   },
   "src/lib/attachments/store.ts": {
-    "mtime": 1797143458.2785559,
-    "seen": 1797144116.4281821,
-    "ast_hash": "d69d60122d809d2fa075e648c6cda188",
+    "mtime": 1797169105.4019115,
+    "seen": 1797169324.2379806,
+    "ast_hash": "3b3070b53b60e81e1cafa58e2d27b043",
     "semantic_hash": ""
   },
   "src/lib/attachments/upload.ts": {
-    "mtime": 1797143467.8671243,
-    "seen": 1797144116.4281838,
-    "ast_hash": "bb24e698075aa9c437645afec258901f",
+    "mtime": 1797169117.0021427,
+    "seen": 1797169324.2379832,
+    "ast_hash": "4531eae6eb285defc6c8cfc55a4caa46",
     "semantic_hash": ""
   },
   "src/lib/engine/cron-auth.ts": {
@@ -2070,9 +2070,9 @@
     "semantic_hash": ""
   },
   "tests/attachments/cache.test.ts": {
-    "mtime": 1797143561.3677,
-    "seen": 1797144116.4292006,
-    "ast_hash": "d40946828f1b8f6d4b7bd03f62fa5c19",
+    "mtime": 1797169089.497701,
+    "seen": 1797169324.2400954,
+    "ast_hash": "0089476dd31dc5188606695ae7291757",
     "semantic_hash": ""
   },
   "tests/attachments/filename.test.ts": {
@@ -2100,9 +2100,9 @@
     "semantic_hash": ""
   },
   "tests/attachments/upload.int.test.ts": {
-    "mtime": 1797143467.8673348,
-    "seen": 1797144116.4292252,
-    "ast_hash": "fd13ec98d11ff628f2908bff58e1391b",
+    "mtime": 1797169089.4987688,
+    "seen": 1797169324.2402148,
+    "ast_hash": "cdb9689ca7b835afc7fc6693c5892e82",
     "semantic_hash": ""
   },
   "tests/db/attachments.int.test.ts": {
@@ -2148,9 +2148,9 @@
     "semantic_hash": ""
   },
   "tests/attachments/supabase-store.test.ts": {
-    "mtime": 1797143684.9699764,
-    "seen": 1797144116.429224,
-    "ast_hash": "f65ff95bf75c04269fdf2a8e02cb5e7a",
+    "mtime": 1797169089.4961948,
+    "seen": 1797169324.2402117,
+    "ast_hash": "c19bb173a4e95c8009e70df16c7255e6",
     "semantic_hash": ""
   },
   "package-lock.json": {

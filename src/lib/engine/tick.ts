@@ -101,7 +101,8 @@ export interface TickDeps {
 }
 
 export interface AttachmentFetcher {
-  get(sha256: string, signal?: AbortSignal): Promise<Buffer>;
+  /** `size` is attachment_blobs.size_bytes: a download of another length is transient (review R3). */
+  get(sha256: string, signal?: AbortSignal, size?: number): Promise<Buffer>;
 }
 
 const STALE_SENDING_MINUTES = 10;
@@ -433,7 +434,9 @@ interface Turn {
  */
 class Rollback extends Error {
   constructor(
-    readonly next: { kind: "warm"; shas: string[]; messageId: string } | { kind: "skip"; reason: SkipReason },
+    readonly next:
+      | { kind: "warm"; files: { sha256: string; size: number }[]; messageId: string }
+      | { kind: "skip"; reason: SkipReason },
   ) {
     super("rollback");
     this.name = "Rollback";
@@ -500,7 +503,7 @@ async function prepareWithAttachments(
         if (attempt > 0) return { kind: "skip", reason: "attachments_busy" };
         const budget = Math.min(ATTACHMENT_WARM_TIMEOUT_MS, turn.remainingMs() - ATTACHMENT_MIN_REMAINING_MS);
         if (budget <= 0) return { kind: "skip", reason: "deadline" };
-        const { shas, messageId } = err.next;
+        const { files, messageId } = err.next;
 
         // M1: reserve the mailbox, unless another tick already did (it is downloading: skip as a gap).
         const now = deps.now();
@@ -517,8 +520,8 @@ async function prepareWithAttachments(
 
         try {
           await withTimeout(budget, async (signal) => {
-            for (const sha of shas) {
-              if (!turn.warmed.has(sha)) turn.warmed.set(sha, await fetcher.get(sha, signal));
+            for (const f of files) {
+              if (!turn.warmed.has(f.sha256)) turn.warmed.set(f.sha256, await fetcher.get(f.sha256, signal, f.size));
             }
           });
         } catch (fetchErr) {
@@ -836,8 +839,8 @@ async function prepare(
   // Task 14: the step template's files, in order. Checked last, after every check that can cancel
   // or fail the message, so nothing is downloaded for a message that would not be sent.
   const files = (
-    await c.query<{ filename: string; sha256: string; mime: string }>(
-      `select ta.filename, b.sha256, b.mime
+    await c.query<{ filename: string; sha256: string; mime: string; size_bytes: number }>(
+      `select ta.filename, b.sha256, b.mime, b.size_bytes
          from campaign_steps st
          join template_attachments ta on ta.template_id = st.template_id
          join attachment_blobs b on b.sha256 = ta.blob_sha256
@@ -850,7 +853,11 @@ async function prepare(
     if (turn.attachmentSent) throw new Rollback({ kind: "skip", reason: "attachments_busy" });
     if (turn.remainingMs() < ATTACHMENT_MIN_REMAINING_MS) throw new Rollback({ kind: "skip", reason: "deadline" });
     if (files.some((f) => !turn.warmed.has(f.sha256))) {
-      throw new Rollback({ kind: "warm", shas: files.map((f) => f.sha256), messageId });
+      throw new Rollback({
+        kind: "warm",
+        files: files.map((f) => ({ sha256: f.sha256, size: f.size_bytes })),
+        messageId,
+      });
     }
   }
 

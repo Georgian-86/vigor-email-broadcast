@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { AttachmentIntegrityError, createAttachmentCache } from "@/lib/attachments/cache";
+import { AttachmentIntegrityError, AttachmentSizeMismatchError, createAttachmentCache } from "@/lib/attachments/cache";
 
 const sha = (b: Buffer) => createHash("sha256").update(b).digest("hex");
 const body = (n: number, fill = 1) => Buffer.alloc(n, fill);
@@ -162,7 +162,7 @@ describe("attachment cache (/tmp/vigor-att/<sha256>)", () => {
       expect(readdirSync(dir)).toEqual([sha(keep)]);
     });
 
-    it("remembers a blob that failed verification or is missing for 5 minutes (no repeated egress)", async () => {
+    it("remembers a hash mismatch for 5 minutes but a missing object for only 60 s (review R2)", async () => {
       let now = Date.now();
       const b = body(50);
       const wrong = "c".repeat(64);
@@ -180,9 +180,29 @@ describe("attachment cache (/tmp/vigor-att/<sha256>)", () => {
       await expect(c.get(wrong)).rejects.toBeInstanceOf(AttachmentIntegrityError);
       await expect(c.get("d".repeat(64))).rejects.toMatchObject({ name: "StoreNotFoundError" });
       expect(source).toHaveBeenCalledTimes(2);
-      now += 5 * 60_000 + 1;
+      // After 60 s the missing object is tried again (it may have been restored); the mismatch is not.
+      now += 60_000 + 1;
+      await expect(c.get("d".repeat(64))).rejects.toThrow("gone");
       await expect(c.get(wrong)).rejects.toBeInstanceOf(AttachmentIntegrityError);
       expect(source).toHaveBeenCalledTimes(3);
+      now += 4 * 60_000;
+      await expect(c.get(wrong)).rejects.toBeInstanceOf(AttachmentIntegrityError);
+      expect(source).toHaveBeenCalledTimes(4);
+    });
+
+    it("a download shorter (or longer) than the recorded size is transient, not a mismatch (review R3)", async () => {
+      const b = body(100);
+      let served = b.subarray(0, 60); // the stream ended early without an error
+      const source = vi.fn(async () => Readable.from([served]));
+      const c = createAttachmentCache({ dir, source });
+      const err = await c.get(sha(b), undefined, 100).catch((e) => e);
+      expect(err).toBeInstanceOf(AttachmentSizeMismatchError);
+      expect(err).not.toBeInstanceOf(AttachmentIntegrityError);
+      expect(readdirSync(dir)).toEqual([]);
+      // Not remembered: the next try downloads again and succeeds.
+      served = b;
+      expect((await c.get(sha(b), undefined, 100)).equals(b)).toBe(true);
+      expect(source).toHaveBeenCalledTimes(2);
     });
 
     it("does not remember transient failures (timeouts, 5xx, resets)", async () => {

@@ -9,7 +9,7 @@ import { isPublicPath } from "@/lib/auth/paths";
 import { closeDb, createCampaignWithMessage, createMailbox, createUser, resetDb } from "../helpers/db";
 import { NO_MEDIA } from "../helpers/sender";
 import { createHash } from "node:crypto";
-import { AttachmentIntegrityError } from "@/lib/attachments/cache";
+import { AttachmentIntegrityError, AttachmentSizeMismatchError } from "@/lib/attachments/cache";
 import { maxDuration as tickMaxDuration } from "@/app/api/engine/tick/route";
 import {
   ATTACHMENT_MIN_REMAINING_MS,
@@ -2096,6 +2096,25 @@ describe("Task 14: messages with attachments", () => {
     expect(mb.next_send_at.getTime()).toBeGreaterThanOrEqual(before + 4 * 60_000);
     expect(await events("mailbox.attachments_unavailable")).toEqual([
       { entity_id: mailboxId, payload: { error: "StoreError" } },
+    ]);
+  });
+
+  it("R3: the fetcher gets the recorded size; a short download parks the mailbox and keeps the message queued", async () => {
+    const s = await seed();
+    await attach(s.campaignId, [{ name: "deck.pdf", bytes: PDF, mime: "application/pdf" }]);
+    const f = fakeSender();
+    const a = fetcher(() => new AttachmentSizeMismatchError());
+    const before = Date.now();
+    const r = await runTick(deps(f.senderFor, { attachments: a.attachments }));
+    expect(a.get).toHaveBeenCalledWith(sha(PDF), expect.anything(), PDF.length);
+    expect(f.calls).toHaveLength(0);
+    expect(r.failed).toBe(0);
+    expect(r.skipped.attachments_unavailable).toBe(1);
+    expect(await msg(s.messageId)).toMatchObject({ status: "queued", claimed_at: null, attempt: 0 });
+    const [mb] = await q<{ next_send_at: Date }>("select next_send_at from mailboxes where id = $1", [mailboxId]);
+    expect(mb.next_send_at.getTime()).toBeGreaterThanOrEqual(before + 4 * 60_000);
+    expect(await events("mailbox.attachments_unavailable")).toEqual([
+      { entity_id: mailboxId, payload: { error: "AttachmentSizeMismatchError" } },
     ]);
   });
 

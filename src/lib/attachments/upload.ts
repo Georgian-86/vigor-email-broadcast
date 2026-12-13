@@ -20,7 +20,8 @@ export type AttachmentErrorCode = "not_found" | "locked" | "type" | "bad_upload"
 
 const COPY: Record<Exclude<AttachmentErrorCode, LimitCode | "locked">, string> = {
   not_found: "Template not found. It may have been removed, or it belongs to someone else.",
-  type: "Only PDF, PNG, JPEG and Word (.docx) files can be attached. Macro-enabled documents are refused.",
+  type:
+    "Only PDF, PNG, JPEG and Word (.docx) files can be attached. Macro-enabled documents are refused (embedded documents stored uncompressed are not supported).",
   bad_upload: "The upload did not arrive. Try attaching the file again.",
 };
 

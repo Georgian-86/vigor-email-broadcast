@@ -400,7 +400,7 @@ Files live in the private Storage bucket `attachments`: uploads land in `pending
   ```
   By hand: `curl -i -X POST -H "Authorization: Bearer $SECRET" $APP/api/engine/gc` returns counts only.
 - **`attachment_unavailable`** (failed message, flagged on the campaign page): a file is missing from Storage or failed its SHA-256 check. That message was not sent (no Gmail call). Check the bucket and that `blobs/<sha256>` exists for the template's files; to fix, duplicate the template, upload the file again and use the copy.
-- **`mailbox.attachments_unavailable`** in `events`: Storage did not answer in time or returned a 5xx. The mailbox is parked for 5 minutes and nothing is sent or changed; it retries by itself. If it repeats, check Supabase Storage status.
+- **`mailbox.attachments_unavailable`** in `events`: Storage did not answer in time, returned a 5xx, said the bucket does not exist, answered a bare 404 (wrong `NEXT_PUBLIC_SUPABASE_URL`), or a download came back shorter than the recorded size. The mailbox is parked for 5 minutes and nothing is sent or changed; it retries by itself. If it repeats, check Supabase Storage status, the bucket (Step 2.9) and the Vercel env values.
 - **Locked files:** files of a template cannot change while a campaign using it is scheduled, running or paused (`template_locked`). Duplicate the template to change them.
 - **Egress monitoring:** every message carries its files, so a 10 MB attachment to 100 contacts is about 1 GB of Gmail upload plus the cache fills. **Check Supabase egress + Vercel data transfer after the first attachment campaign** (Supabase Dashboard -> Usage -> Egress; Vercel -> Usage -> Data Transfer) and again weekly while attachment campaigns run.
 

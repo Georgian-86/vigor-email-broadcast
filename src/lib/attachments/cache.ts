@@ -19,13 +19,25 @@ export class AttachmentIntegrityError extends Error {
   }
 }
 
+/**
+ * The download ended with a different byte count than attachment_blobs.size_bytes (review R3): a
+ * truncated transfer, not proof the stored file is bad. Transient: never remembered, never fails a
+ * message.
+ */
+export class AttachmentSizeMismatchError extends Error {
+  constructor() {
+    super("attachment download size does not match the recorded size");
+    this.name = "AttachmentSizeMismatchError";
+  }
+}
+
 export type BlobSource = (sha256: string, signal?: AbortSignal) => Promise<Readable | AsyncIterable<Uint8Array>>;
 
 export interface AttachmentCache {
   readonly dir: string;
   readonly maxBytes: number;
-  /** The verified bytes of blobs/<sha256>. */
-  get(sha256: string, signal?: AbortSignal): Promise<Buffer>;
+  /** The verified bytes of blobs/<sha256>; `size` (attachment_blobs.size_bytes) is checked when given. */
+  get(sha256: string, signal?: AbortSignal, size?: number): Promise<Buffer>;
   stats(): { hits: number; misses: number };
 }
 
@@ -37,12 +49,18 @@ const TMP_PREFIX = ".tmp-";
 const STALE_TMP_MS = 10 * 60_000;
 /** Hits evict too, but at most this often (a stat of every file per send would be wasteful). */
 const EVICT_EVERY_MS = 60_000;
-/** A blob that failed verification or is missing is refused without downloading for this long. */
+/** A blob that failed verification is refused without downloading for this long. */
 export const BAD_BLOB_MEMO_MS = 5 * 60_000;
+/** A missing object is remembered only briefly (review R2): an operator may restore it. */
+export const MISSING_BLOB_MEMO_MS = 60_000;
 
-/** Failures that will not fix themselves: a hash mismatch, too large, or Storage's "not found". */
-const isPermanent = (err: unknown) =>
-  err instanceof AttachmentIntegrityError || (err instanceof Error && err.name === "StoreNotFoundError");
+/** How long to remember a failure without downloading again; 0 for transient failures. */
+const memoFor = (err: unknown) =>
+  err instanceof AttachmentIntegrityError
+    ? BAD_BLOB_MEMO_MS
+    : err instanceof Error && err.name === "StoreNotFoundError"
+      ? MISSING_BLOB_MEMO_MS
+      : 0;
 
 const digest = (b: Buffer) => createHash("sha256").update(b).digest("hex");
 
@@ -99,7 +117,7 @@ export function createAttachmentCache(opts: {
     }
   }
 
-  async function download(sha: string, file: string, signal?: AbortSignal): Promise<Buffer> {
+  async function download(sha: string, file: string, signal?: AbortSignal, expected?: number): Promise<Buffer> {
     await mkdir(dir, { recursive: true });
     const tmp = path.join(dir, `${TMP_PREFIX}${randomUUID()}`);
     const fh = await open(tmp, "wx");
@@ -116,6 +134,7 @@ export function createAttachmentCache(opts: {
         chunks.push(c);
         await fh.write(c);
       }
+      if (expected !== undefined && size !== expected) throw new AttachmentSizeMismatchError();
       if (hash.digest("hex") !== sha) throw new AttachmentIntegrityError("attachment blob sha256 mismatch");
       await fh.close();
       await rename(tmp, file); // atomic: readers see the whole file or none
@@ -132,7 +151,7 @@ export function createAttachmentCache(opts: {
   return {
     dir,
     maxBytes,
-    async get(sha, signal) {
+    async get(sha, signal, size) {
       if (!SHA.test(sha)) throw new AttachmentIntegrityError("attachment id must be a sha256 hex digest");
       const file = path.join(dir, sha);
       const cached = await readVerified(file, sha);
@@ -150,9 +169,10 @@ export function createAttachmentCache(opts: {
       counts.misses++;
       let buf: Buffer;
       try {
-        buf = await download(sha, file, signal);
+        buf = await download(sha, file, signal, size);
       } catch (err) {
-        if (isPermanent(err)) bad.set(sha, { until: clock() + BAD_BLOB_MEMO_MS, err });
+        const ms = memoFor(err);
+        if (ms) bad.set(sha, { until: clock() + ms, err });
         throw err;
       }
       await evict(sha);

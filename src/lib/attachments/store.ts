@@ -69,11 +69,16 @@ export class StoreNotFoundError extends StoreError {
   }
 }
 
-/** Storage's "no such object": HTTP 404, or the NoSuchKey / not_found codes some versions send with 400. */
+/**
+ * Storage's OBJECT-level "no such object" (review R1): the NoSuchKey code, or the "Object not found"
+ * message older storage-api versions send with HTTP 400. Anything else that looks like a 404 ("Bucket
+ * not found", a bare 404 from a wrong project URL or a proxy) is a misconfiguration: transient, so
+ * the engine parks the mailbox instead of failing messages.
+ */
 function isNotFound(error: unknown): boolean {
-  const e = error as { status?: unknown; statusCode?: unknown; code?: unknown } | null;
+  const e = error as { code?: unknown; message?: unknown } | null;
   if (!e || typeof e !== "object") return false;
-  return e.status === 404 || e.statusCode === "404" || e.code === "NoSuchKey" || e.code === "not_found";
+  return e.code === "NoSuchKey" || (typeof e.message === "string" && /^object not found$/i.test(e.message.trim()));
 }
 
 const assertPath = (p: string) => {

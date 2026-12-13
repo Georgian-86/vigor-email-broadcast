@@ -147,7 +147,10 @@ describe("finalizeAttachment", () => {
     z.file("word/vbaProject.bin", "x");
     const docm = await z.generateAsync({ type: "nodebuffer" });
     const u2 = await upload(m, docm, "letter.docx");
-    await expect(finalizeAttachment(owner, tpl, u2.pendingPath, "letter.docx", m.store)).rejects.toMatchObject({ code: "type" });
+    await expect(finalizeAttachment(owner, tpl, u2.pendingPath, "letter.docx", m.store)).rejects.toMatchObject({
+      code: "type",
+      message: expect.stringContaining("(embedded documents stored uncompressed are not supported)"),
+    });
     expect(m.objects.size).toBe(0);
     expect(await q("select 1 from attachment_blobs")).toHaveLength(0);
   });
