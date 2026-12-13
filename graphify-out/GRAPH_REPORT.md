@@ -1,17 +1,17 @@
 # Graph Report - vigor-email-broadcast  (2026-12-13)
 
 ## Corpus Check
-- 284 files · ~183,490 words
+- 284 files · ~183,489 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 9 file(s) not represented in the graph (top: .csv 4, (none) 2, .example 1)
 
 ## Summary
-- 1991 nodes · 5845 edges · 91 communities (82 shown, 9 thin omitted)
-- Extraction: 98% EXTRACTED · 2% INFERRED · 0% AMBIGUOUS · INFERRED: 123 edges (avg confidence: 0.92)
+- 1991 nodes · 5844 edges · 91 communities (81 shown, 10 thin omitted)
+- Extraction: 98% EXTRACTED · 2% INFERRED · 0% AMBIGUOUS · INFERRED: 122 edges (avg confidence: 0.92)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `3b210bdb`
+- Built from commit: `8be8e656`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -67,7 +67,7 @@
 - inventory.tsx
 - attachments-section.tsx
 - convert
-- GmailAuthError
+- draft.int.test.ts
 - import/actions.ts
 - route.int.test.ts
 - signature-policy.ts
@@ -79,11 +79,12 @@
 - templates/actions.ts
 - schedule.ts
 - Phase 2 backlog (deferred from Phase 1 reviews)
-- unsubscribe.spec.ts
+- pg
 - senderFor
 - suppression-tools.tsx
 - result-copy.ts
 - auditWith
+- deps
 - tick.int.test.ts
 - token.ts
 - vitest
@@ -97,7 +98,6 @@
 - mx.ts
 - attachments.spec.ts
 - import.spec.ts
-- require.ts
 - add-contacts.ts
 - htmlPolicyViolations
 - attachments.int.test.ts
@@ -118,12 +118,12 @@
 10. `UiInventory()` - 47 edges
 
 ## Surprising Connections (you probably didn't know these)
-- `Task 4: Engine + tick route + Test connection` --references--> `SkipReason`  [INFERRED]
-  docs/superpowers/plans/2026-12-06-gmail-oauth-connect.md → src/lib/engine/tick.ts
-- `Tick (every 5 s since 0010; idle ticks exit after one cheap query)` --references--> `TickResult`  [INFERRED]
-  docs/02-architecture.md → src/lib/engine/tick.ts
 - `1. Stack` --references--> `withUser()`  [INFERRED]
   docs/02-architecture.md → src/lib/db/server.ts
+- `Tick (every 5 s since 0010; idle ticks exit after one cheap query)` --references--> `TickResult`  [INFERRED]
+  docs/02-architecture.md → src/lib/engine/tick.ts
+- `Task 4: Engine + tick route + Test connection` --references--> `SkipReason`  [INFERRED]
+  docs/superpowers/plans/2026-12-06-gmail-oauth-connect.md → src/lib/engine/tick.ts
 - `Task 1: Migration 0008 — auth mode, OAuth status, private token table` --references--> `MailboxAuthMode`  [INFERRED]
   docs/superpowers/plans/2026-12-06-gmail-oauth-connect.md → src/lib/db/types.ts
 - `Task 6: UI` --references--> `setCampaignMode()`  [INFERRED]
@@ -133,7 +133,7 @@
 - 2-file cycle: `src/lib/gmail/client.ts -> src/lib/gmail/oauth.ts -> src/lib/gmail/client.ts`
 - 2-file cycle: `src/lib/gmail/client.ts -> src/lib/gmail/token-crypto.ts -> src/lib/gmail/client.ts`
 
-## Communities (91 total, 9 thin omitted)
+## Communities (91 total, 10 thin omitted)
 
 ### Community 0 - "pacing.ts"
 Cohesion: 0.06
@@ -197,7 +197,7 @@ Nodes (21): @supabase/ssr@^0.12.7, @supabase/ssr, GET(), POST(), assertNoDevAuth
 
 ### Community 20 - "client.ts"
 Cohesion: 0.11
-Nodes (19): DraftData, draftIds(), Env, gmailSenderFor(), client(), mediaDraftParams(), mediaSendParams(), oauthErrorOf() (+11 more)
+Nodes (20): DraftData, draftIds(), Env, gmailSenderFor(), client(), mediaDraftParams(), mediaSendParams(), oauthErrorOf() (+12 more)
 
 ### Community 21 - "render.ts"
 Cohesion: 0.07
@@ -220,8 +220,8 @@ Cohesion: 0.36
 Nodes (6): daysAgo(), mapping, noAddr(), preview(), resolver(), sentTo()
 
 ### Community 26 - "Sender"
-Cohesion: 0.36
-Nodes (4): TestMailboxDeps, deliver(), SendJob, Sender
+Cohesion: 0.27
+Nodes (6): Rulings, TestMailboxDeps, classifySendError(), deliver(), SendJob, Sender
 
 ### Community 27 - "cn"
 Cohesion: 0.11
@@ -277,15 +277,15 @@ Nodes (14): alpha(), args(), channel(), clamp(), contrast(), hslToRgb(), f(), k(
 
 ### Community 41 - "types.ts"
 Cohesion: 0.12
-Nodes (23): addSuppressionAction(), Fail, fail(), FORBIDDEN, removeSuppressionAction(), uploadSuppressionsAction(), submit(), remove() (+15 more)
+Nodes (24): addSuppressionAction(), Fail, fail(), FORBIDDEN, removeSuppressionAction(), submit(), remove(), SuppressionRow (+16 more)
 
 ### Community 42 - "campaign.spec.ts"
 Cohesion: 0.10
 Nodes (14): CAMPAIGN_NAMES, DESKTOP, devUserId(), LINT_TEMPLATE, MOBILE, OUT, pool, Row (+6 more)
 
 ### Community 43 - "withService"
-Cohesion: 0.11
-Nodes (26): AddMailboxInput, listMailboxes(), listOwners(), listSuppressions(), MailboxRow, OwnerOption, PAGE_SIZE, SuppressionRow (+18 more)
+Cohesion: 0.08
+Nodes (31): listMailboxes(), listOwners(), listSuppressions(), MailboxRow, OwnerOption, PAGE_SIZE, AuthUser, devUser() (+23 more)
 
 ### Community 44 - "db.ts"
 Cohesion: 0.11
@@ -296,16 +296,16 @@ Cohesion: 0.20
 Nodes (12): saveConnection(), decryptToken(), encryptToken(), Env, loadKey(), tokenAad(), TokenDecryptError, ENV (+4 more)
 
 ### Community 46 - "schedule.int.test.ts"
-Cohesion: 0.12
-Nodes (12): submit(), ALL_DAYS, draft(), ENV, fakeSender(), senderFor(), messages(), q() (+4 more)
+Cohesion: 0.13
+Nodes (11): submit(), ALL_DAYS, draft(), ENV, fakeSender(), senderFor(), messages(), q() (+3 more)
 
 ### Community 47 - "mailboxes.ts"
-Cohesion: 0.16
-Nodes (19): addMailboxAction(), AddMailboxResult, changeAuthModeAction(), FORBIDDEN, testMailboxAction(), run(), run(), addMailbox() (+11 more)
+Cohesion: 0.12
+Nodes (25): addMailboxAction(), AddMailboxResult, changeAuthModeAction(), FORBIDDEN, testMailboxAction(), run(), run(), uploadSuppressionsAction() (+17 more)
 
 ### Community 48 - "admin.spec.ts"
-Cohesion: 0.08
-Nodes (12): CSV_DOMAINS, DESKTOP, MOBILE, OUT, pool, SUPPRESSIONS, THEMES, pool (+4 more)
+Cohesion: 0.14
+Nodes (7): CSV_DOMAINS, DESKTOP, MOBILE, OUT, pool, SUPPRESSIONS, THEMES
 
 ### Community 49 - "import.test.ts"
 Cohesion: 0.17
@@ -327,9 +327,9 @@ Nodes (22): attachmentFailure(), createAttachmentUploadAction(), finalizeAttachm
 Cohesion: 0.50
 Nodes (4): cleanHref(), convert(), isElement(), isText()
 
-### Community 54 - "GmailAuthError"
-Cohesion: 0.23
-Nodes (9): Tick (every 5 s since 0010; idle ticks exit after one cheap query), Task 7: Gmail client + MIME builder, GmailAuthError, NotAllowedMailbox, oauthSenderFor(), gmailFor(), sendErrorOf(), SendingDisabled (+1 more)
+### Community 54 - "draft.int.test.ts"
+Cohesion: 0.38
+Nodes (4): inCampaign(), q(), TPL, mailbox()
 
 ### Community 55 - "import/actions.ts"
 Cohesion: 0.36
@@ -375,9 +375,9 @@ Nodes (32): Task 11: Templates & campaign builder UI, addContactsToCampaign(), a
 Cohesion: 0.29
 Nodes (6): From Task 10 re-review (signature), From Task 8 review (Draft mode for OAuth), From the final whole-branch review, Per-task deferred minors, Phase 2 backlog (deferred from Phase 1 reviews), Task 12 review follow-ups (2026-12-12, minor)
 
-### Community 66 - "unsubscribe.spec.ts"
-Cohesion: 0.22
-Nodes (5): OUT, THEMES, token, RFC-8058, VIEWPORTS
+### Community 66 - "pg"
+Cohesion: 0.10
+Nodes (10): pool, pool, OUT, THEMES, token, RFC-8058, VIEWPORTS, @playwright/test@^1.65.2 (+2 more)
 
 ### Community 68 - "suppression-tools.tsx"
 Cohesion: 0.12
@@ -388,16 +388,16 @@ Cohesion: 0.47
 Nodes (4): GmailNotice, gmailNotice(), GmailNoticeTone, VOCAB
 
 ### Community 70 - "auditWith"
-Cohesion: 0.19
-Nodes (13): Rulings, Task 4: Engine + tick route + Test connection, auditWith(), classifySendError(), parkForReconnect(), prepare(), cancel(), defer() (+5 more)
+Cohesion: 0.27
+Nodes (10): Task 4: Engine + tick route + Test connection, auditWith(), parkForReconnect(), prepare(), cancel(), defer(), fail(), release() (+2 more)
 
 ### Community 73 - "tick.int.test.ts"
 Cohesion: 0.06
 Nodes (49): dynamic, json(), maxDuration, POST(), runtime, AbortReason, assertTickConfig(), ATTACHMENT_MIN_REMAINING_MS (+41 more)
 
 ### Community 74 - "token.ts"
-Cohesion: 0.12
-Nodes (21): RFC-9110, ConfirmPage(), DonePage(), metadata, Ctx, GET(), POST(), redirect() (+13 more)
+Cohesion: 0.13
+Nodes (20): RFC-9110, ConfirmPage(), DonePage(), metadata, Ctx, GET(), POST(), redirect() (+12 more)
 
 ### Community 76 - "vitest"
 Cohesion: 0.11
@@ -408,8 +408,8 @@ Cohesion: 0.12
 Nodes (12): AttachmentCache, AttachmentIntegrityError, BAD_BLOB_MEMO_MS, BlobSource, CACHE_DIR, CACHE_MAX_BYTES, createAttachmentCache(), download() (+4 more)
 
 ### Community 79 - "client.test.ts"
-Cohesion: 0.10
-Nodes (13): dryRunSender(), allowed, draftsCreate, gmailFactory, JWT, KEY, KEY_B64, NO_RETRY (+5 more)
+Cohesion: 0.08
+Nodes (17): Tick (every 5 s since 0010; idle ticks exit after one cheap query), Task 7: Gmail client + MIME builder, dryRunSender(), NotAllowedMailbox, SendingDisabled, allowed, draftsCreate, gmailFactory (+9 more)
 
 ### Community 80 - "template-form.tsx"
 Cohesion: 0.13
@@ -420,8 +420,8 @@ Cohesion: 0.18
 Nodes (11): assertPath(), isNotFound(), localStore(), file(), files(), StoreError, StoreNotFoundError, supabaseStore() (+3 more)
 
 ### Community 84 - "Review Focus"
-Cohesion: 0.13
-Nodes (14): 6. Security, Global Constraints, Go-live-for-testing sequence (after Tasks 1–7 merged to `main`), Manual-only verification, Review Focus, Risks, Task 1: Migration 0008 — auth mode, OAuth status, private token table, Task 2: Token crypto (+6 more)
+Cohesion: 0.12
+Nodes (19): 6. Security, Global Constraints, Go-live-for-testing sequence (after Tasks 1–7 merged to `main`), Manual-only verification, Review Focus, Risks, Task 1: Migration 0008 — auth mode, OAuth status, private token table, Task 2: Token crypto (+11 more)
 
 ### Community 85 - "template/queries.ts"
 Cohesion: 0.18
@@ -439,10 +439,6 @@ Nodes (11): CAMPAIGN_NAMES, cleanup(), CONTACTS, LOCKED_PDF, OUT, PDF, pool, see
 Cohesion: 0.18
 Nodes (9): FIXTURE, OUT, pool, SAVED_EMAILS, SEEDED_CONTACTS, settle(), THEMES, toMapping() (+1 more)
 
-### Community 89 - "require.ts"
-Cohesion: 0.21
-Nodes (11): AuthUser, devUser(), endsWithDomain(), Env, ForbiddenError, resolveUser(), SessionUser, UserRole (+3 more)
-
 ### Community 90 - "add-contacts.ts"
 Cohesion: 0.15
 Nodes (18): 3. Data model (Postgres), ADD_CONTACTS_MAX, AddContactsResult, AddRefusal, AddRefusalReason, Candidate, classifyCandidates(), LATEST_UNKNOWN_AT_SQL() (+10 more)
@@ -452,8 +448,8 @@ Cohesion: 0.22
 Nodes (10): parse5@^7.3.0, parse5, ALLOWED_TAGS, HtmlPolicyViolation, htmlPolicyViolations(), add(), tag(), normaliseHref() (+2 more)
 
 ### Community 92 - "attachments.int.test.ts"
-Cohesion: 0.19
-Nodes (9): inCampaign(), q(), TPL, attach(), blob(), q(), sha(), useInLiveCampaign() (+1 more)
+Cohesion: 0.39
+Nodes (5): attach(), blob(), q(), sha(), useInLiveCampaign()
 
 ### Community 93 - "highlight.ts"
 Cohesion: 0.40
@@ -464,24 +460,24 @@ Cohesion: 0.67
 Nodes (3): escAttr(), escText(), toHtml()
 
 ## Knowledge Gaps
-- **13 isolated node(s):** `RFC-822`, `RFC-5322`, `RFC-822`, `RFC-822`, `RFC-822` (+8 more)
-  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 716 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
-- **9 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
+- **13 isolated node(s):** `RFC-822`, `RFC-5322`, `RFC-822`, `RFC-822`, `RFC-5322` (+8 more)
+  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 717 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
+- **10 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
 
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `vitest` connect `vitest` to `pacing.ts`, `email-preview.tsx`, `campaigns/actions.ts`, `dependencies`, `devDependencies`, `require.ts`, `resolveUser`, `client.ts`, `render.ts`, `contrast.test.ts`, `preview.int.test.ts`, `signature.ts`, `upload.ts`, `store.ts`, `import/actions.ts`, `parse.ts`, `sniff.test.ts`, `types.ts`, `db.ts`, `oauth-callback.int.test.ts`, `schedule.int.test.ts`, `mailboxes.ts`, `import.test.ts`, `db/server.ts`, `attachments-section.tsx`, `import/actions.ts`, `route.int.test.ts`, `my-gmail.ts`, `Button`, `add-contacts.int.test.ts`, `oauth.ts`, `gc.int.test.ts`, `templates/actions.ts`, `suppression-tools.tsx`, `result-copy.ts`, `tick.int.test.ts`, `token.ts`, `cache.ts`, `client.test.ts`, `mx.ts`, `htmlPolicyViolations`, `attachments.int.test.ts`, `highlight.ts`?**
-  _High betweenness centrality (0.114) - this node is a cross-community bridge._
+- **Why does `vitest` connect `vitest` to `pacing.ts`, `email-preview.tsx`, `campaigns/actions.ts`, `dependencies`, `devDependencies`, `require.ts`, `resolveUser`, `client.ts`, `render.ts`, `contrast.test.ts`, `preview.int.test.ts`, `signature.ts`, `upload.ts`, `store.ts`, `import/actions.ts`, `parse.ts`, `sniff.test.ts`, `types.ts`, `db.ts`, `oauth-callback.int.test.ts`, `schedule.int.test.ts`, `mailboxes.ts`, `import.test.ts`, `db/server.ts`, `attachments-section.tsx`, `draft.int.test.ts`, `import/actions.ts`, `route.int.test.ts`, `my-gmail.ts`, `Button`, `add-contacts.int.test.ts`, `oauth.ts`, `gc.int.test.ts`, `templates/actions.ts`, `suppression-tools.tsx`, `result-copy.ts`, `tick.int.test.ts`, `token.ts`, `cache.ts`, `client.test.ts`, `mx.ts`, `htmlPolicyViolations`, `attachments.int.test.ts`, `highlight.ts`?**
+  _High betweenness centrality (0.129) - this node is a cross-community bridge._
 - **Are the 3 inferred relationships involving `withService()` (e.g. with `3. Data model (Postgres)` and `Global Constraints`) actually correct?**
   _`withService()` has 3 INFERRED edges - model-reasoned connections that need verification._
 - **What connects `RFC-822`, `RFC-5322`, `RFC-822` to the rest of the system?**
   _13 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `pacing.ts` be split into smaller, more focused modules?**
   _Cohesion score 0.06398809523809523 - nodes in this community are weakly interconnected._
-- **Why does `pg` connect `admin.spec.ts` to `dependencies`, `devDependencies`, `signature.ts`, `upload.ts`, `draft.ts`, `types.ts`, `campaign.spec.ts`, `db.ts`, `schedule.int.test.ts`, `mailboxes.ts`, `db/server.ts`, `route.int.test.ts`, `add-contacts.int.test.ts`, `gc.int.test.ts`, `templates/actions.ts`, `schedule.ts`, `tick.int.test.ts`, `vitest`, `attachments.spec.ts`, `import.spec.ts`, `require.ts`, `add-contacts.ts`, `attachments.int.test.ts`?**
-  _High betweenness centrality (0.078) - this node is a cross-community bridge._
+- **Why does `pg` connect `pg` to `dependencies`, `devDependencies`, `signature.ts`, `upload.ts`, `draft.ts`, `types.ts`, `campaign.spec.ts`, `withService`, `db.ts`, `schedule.int.test.ts`, `admin.spec.ts`, `db/server.ts`, `draft.int.test.ts`, `route.int.test.ts`, `add-contacts.int.test.ts`, `gc.int.test.ts`, `templates/actions.ts`, `schedule.ts`, `tick.int.test.ts`, `vitest`, `attachments.spec.ts`, `import.spec.ts`, `add-contacts.ts`, `attachments.int.test.ts`?**
+  _High betweenness centrality (0.080) - this node is a cross-community bridge._
 - **Should `email-preview.tsx` be split into smaller, more focused modules?**
   _Cohesion score 0.05454545454545454 - nodes in this community are weakly interconnected._
-- **Why does `next` connect `Button` to `pacing.ts`, `campaigns/actions.ts`, `dependencies`, `devDependencies`, `app/layout.tsx`, `inventory.tsx`, `require.ts`, `resolveUser`, `cn`, `signature.ts`, `import/actions.ts`, `(app)/page.tsx`, `types.ts`, `mailboxes.ts`, `inventory.tsx`, `attachments-section.tsx`, `import/actions.ts`, `templates/actions.ts`, `suppression-tools.tsx`, `token.ts`, `template-form.tsx`, `u/layout.tsx`, `template/queries.ts`, `require.ts`?**
-  _High betweenness centrality (0.048) - this node is a cross-community bridge._
+- **Why does `next` connect `Button` to `pacing.ts`, `campaigns/actions.ts`, `dependencies`, `devDependencies`, `app/layout.tsx`, `inventory.tsx`, `require.ts`, `resolveUser`, `cn`, `signature.ts`, `import/actions.ts`, `(app)/page.tsx`, `types.ts`, `withService`, `mailboxes.ts`, `inventory.tsx`, `attachments-section.tsx`, `import/actions.ts`, `templates/actions.ts`, `suppression-tools.tsx`, `token.ts`, `template-form.tsx`, `u/layout.tsx`, `template/queries.ts`?**
+  _High betweenness centrality (0.060) - this node is a cross-community bridge._

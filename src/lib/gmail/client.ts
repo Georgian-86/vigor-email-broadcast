@@ -162,7 +162,7 @@ export const NO_RETRY = { retry: false, retryConfig: { retry: 0, noResponseRetri
 export const SEND_TIMEOUT_MS = 20_000;
 export const SEND_OPTS = { ...NO_RETRY, timeout: SEND_TIMEOUT_MS } as const;
 /**
- * Task 14: a message with attachments (up to 24 MB) gets 30 s, still with no retry. The tick only
+ * Task 14: a message with attachments (up to 25,000,000 bytes) gets 30 s, still with no retry. The tick only
  * starts one when at least this much time is left (ATTACHMENT_MIN_REMAINING_MS) and the route's
  * maxDuration covers it. A timeout or kill leaves the message `unknown`, never retried.
  */

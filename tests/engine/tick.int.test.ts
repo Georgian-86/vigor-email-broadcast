@@ -2140,7 +2140,7 @@ describe("Task 14: messages with attachments", () => {
     expect(f.calls).toHaveLength(0);
   });
 
-  it("refuses a message that would exceed 24 MB encoded (fails, no Gmail call)", async () => {
+  it("refuses a message that would exceed 25 MB encoded (fails, no Gmail call)", async () => {
     const s = await seed();
     const big1 = Buffer.concat([Buffer.from("%PDF-"), Buffer.alloc(9 * 1024 * 1024, 1)]);
     const big2 = Buffer.concat([Buffer.from("%PDF-"), Buffer.alloc(9 * 1024 * 1024, 2)]);
@@ -2154,6 +2154,6 @@ describe("Task 14: messages with attachments", () => {
     const r = await runTick(deps(f.senderFor, { attachments: { get: async (x: string) => blobs.get(x)! } }));
     expect(f.calls).toHaveLength(0);
     expect(r.failed).toBe(1);
-    expect(await msg(s.messageId)).toMatchObject({ status: "failed", error: "mime_invalid:message exceeds 24 MB once encoded" });
+    expect(await msg(s.messageId)).toMatchObject({ status: "failed", error: "mime_invalid:message exceeds 25 MB once encoded" });
   });
 });

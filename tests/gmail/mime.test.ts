@@ -357,13 +357,13 @@ describe("buildMimeMessage with attachments (Task 14)", () => {
         })),
       }),
     );
-    // ~24.5 million bytes: over a decimal 24,000,000 cap, under 24 MiB.
+    // ~24.5 million bytes: under the 25,000,000-byte cap.
     expect(rfc822.length).toBeGreaterThan(24_000_000);
     expect(rfc822.length).toBeLessThanOrEqual(MAX_ENCODED_BYTES);
   });
 
-  it("refuses a message whose encoded size exceeds 24 MB", async () => {
-    // 18 MB of attachments base64-encode to ~24.3 MB.
+  it("refuses a message whose encoded size exceeds 25,000,000 bytes", async () => {
+    // 18 MiB of attachments base64-encode to ~25.8 million bytes.
     const big = Buffer.alloc(9 * 1024 * 1024, 7);
     await expect(
       buildMimeMessage(
@@ -374,7 +374,7 @@ describe("buildMimeMessage with attachments (Task 14)", () => {
           ],
         }),
       ),
-    ).rejects.toThrow(/24 MB/);
+    ).rejects.toThrow(/25 MB/);
     // 17 MB (the per-email limit) fits.
     const ok = Buffer.alloc(8.5 * 1024 * 1024, 7);
     const { rfc822 } = await buildMimeMessage(
@@ -386,6 +386,6 @@ describe("buildMimeMessage with attachments (Task 14)", () => {
       }),
     );
     expect(rfc822.length).toBeLessThanOrEqual(MAX_ENCODED_BYTES);
-    expect(MAX_ENCODED_BYTES).toBe(24 * 1024 * 1024);
+    expect(MAX_ENCODED_BYTES).toBe(25_000_000); // review M4 ruling
   });
 });

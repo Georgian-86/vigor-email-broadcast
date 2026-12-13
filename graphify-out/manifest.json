@@ -42,9 +42,9 @@
     "semantic_hash": ""
   },
   "docs/02-architecture.md": {
-    "mtime": 1797143912.15388,
-    "seen": 1797144116.430259,
-    "ast_hash": "d8aeb102f632513716cf80f63b762951",
+    "mtime": 1797168821.1182368,
+    "seen": 1797168915.347563,
+    "ast_hash": "28e201c89eade66d4aab451cfba5df7d",
     "semantic_hash": ""
   },
   "docs/superpowers/plans/2026-12-05-phase1-mvp-send.md": {
@@ -834,15 +834,15 @@
     "semantic_hash": ""
   },
   "src/lib/gmail/client.ts": {
-    "mtime": 1797141420.634079,
-    "seen": 1797142623.8805187,
-    "ast_hash": "ca400cd3c102f4ccdf57920311a27856",
+    "mtime": 1797168820.9543703,
+    "seen": 1797168915.3451858,
+    "ast_hash": "884d332481c286d32e5ab0ccebbaa7e0",
     "semantic_hash": ""
   },
   "src/lib/gmail/mime.ts": {
-    "mtime": 1797143401.3758717,
-    "seen": 1797144116.428564,
-    "ast_hash": "83bbca426f422eb722e208ee1869926b",
+    "mtime": 1797168820.953886,
+    "seen": 1797168915.3452332,
+    "ast_hash": "89cfb63ef06e2cf9ce7e8d11359b6c81",
     "semantic_hash": ""
   },
   "tests/gmail/client.test.ts": {
@@ -852,9 +852,9 @@
     "semantic_hash": ""
   },
   "tests/gmail/mime.test.ts": {
-    "mtime": 1797143401.3762712,
-    "seen": 1797144116.4296038,
-    "ast_hash": "f356cd28ba948d3d58919953c1c8bf90",
+    "mtime": 1797168875.5819118,
+    "seen": 1797168915.3467243,
+    "ast_hash": "4283c7d651f680f669b8875ad02b71ad",
     "semantic_hash": ""
   },
   "e2e/unsubscribe.spec.ts": {
@@ -1014,9 +1014,9 @@
     "semantic_hash": ""
   },
   "tests/engine/tick.int.test.ts": {
-    "mtime": 1797143842.7265222,
-    "seen": 1797144116.4295669,
-    "ast_hash": "23ab3e80e0bbcd6ff5015934ad6ca4b5",
+    "mtime": 1797168820.960497,
+    "seen": 1797168915.3466613,
+    "ast_hash": "15f9831908cd8f27c3de063450b918b9",
     "semantic_hash": ""
   },
   "e2e/campaign.spec.ts": {

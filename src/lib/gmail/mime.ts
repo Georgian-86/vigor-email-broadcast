@@ -31,13 +31,12 @@ export type OutgoingMail = {
 };
 
 /**
- * Largest encoded message accepted (Task 14), in binary units: 24 MiB = 25,165,824 bytes. Review M4
- * asked for 24,000,000, but the brief's 17 MB budget (17,825,792 bytes of files) base64-encodes, with
- * MIME line breaks, to about 24.42 million bytes, so a decimal 24 MB cap would refuse every template
- * that uses the full budget at send time. Kept at 24 MiB pending an owner decision (see the task 14
- * report, fix round 1); tests pin that the full budget fits.
+ * Largest encoded message accepted (Task 14): 25,000,000 bytes (owner ruling on review M4), at or
+ * below Gmail's 25 MB limit whichever unit it uses. The full 17 MB budget (17,825,792 bytes of
+ * files) base64-encodes, with MIME line breaks, to about 24.42 million bytes, so it fits with room
+ * for the text, HTML and headers.
  */
-export const MAX_ENCODED_BYTES = 24 * 1024 * 1024;
+export const MAX_ENCODED_BYTES = 25_000_000;
 
 export class MimeError extends Error {
   constructor(message: string) {
@@ -178,6 +177,6 @@ export async function buildMimeMessage(m: OutgoingMail): Promise<{ rfc822: Buffe
   });
 
   const rfc822 = await composer.compile().build();
-  if (rfc822.length > MAX_ENCODED_BYTES) throw new MimeError("message exceeds 24 MB once encoded");
+  if (rfc822.length > MAX_ENCODED_BYTES) throw new MimeError("message exceeds 25 MB once encoded");
   return { rfc822, text };
 }
