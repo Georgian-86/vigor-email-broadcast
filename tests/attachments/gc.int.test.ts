@@ -47,8 +47,8 @@ describe("collectAttachmentGarbage", () => {
   it("deletes only pending uploads and unreferenced blobs older than 24 h", async () => {
     const m = memoryStore();
     const now = new Date();
-    m.put(`pending/${uuid(1)}`, Buffer.from("old"), new Date(now.getTime() - GC_AGE_MS - HOUR));
-    m.put(`pending/${uuid(2)}`, Buffer.from("new"), new Date(now.getTime() - HOUR));
+    m.put(`pending/${tpl}/${uuid(1)}`, Buffer.from("old"), new Date(now.getTime() - GC_AGE_MS - HOUR));
+    m.put(`pending/${tpl}/${uuid(2)}`, Buffer.from("new"), new Date(now.getTime() - HOUR));
     await blob(1, GC_AGE_MS + HOUR, false); // old, unreferenced -> deleted
     await blob(2, GC_AGE_MS + HOUR, true); // old, referenced -> kept
     await blob(3, HOUR, false); // new, unreferenced -> kept (24 h grace)
@@ -56,7 +56,7 @@ describe("collectAttachmentGarbage", () => {
 
     const r = await collectAttachmentGarbage(m.store, now);
     expect(r).toEqual({ pendingDeleted: 1, blobsDeleted: 1 });
-    expect([...m.objects.keys()].sort()).toEqual([`blobs/${sha(2)}`, `blobs/${sha(3)}`, `pending/${uuid(2)}`].sort());
+    expect([...m.objects.keys()].sort()).toEqual([`blobs/${sha(2)}`, `blobs/${sha(3)}`, `pending/${tpl}/${uuid(2)}`].sort());
     expect((await q<{ sha256: string }>("select sha256 from attachment_blobs order by sha256")).map((r) => r.sha256)).toEqual([sha(2), sha(3)]);
   });
 
@@ -106,14 +106,15 @@ describe("POST /api/engine/gc", () => {
   });
 
   it("runs the GC and returns counts only", async () => {
-    mkdirSync(path.join(dir, "pending"), { recursive: true });
-    const old = path.join(dir, "pending", uuid(7));
+    const folder = path.join(dir, "pending", uuid(8));
+    mkdirSync(folder, { recursive: true });
+    const old = path.join(folder, uuid(7));
     writeFileSync(old, "x");
     const t = new Date(Date.now() - GC_AGE_MS - HOUR);
     utimesSync(old, t, t);
     const res = await call(`Bearer ${"c".repeat(40)}`);
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ pendingDeleted: 1, blobsDeleted: 0 });
-    expect(readdirSync(path.join(dir, "pending"))).toEqual([]);
+    expect(readdirSync(folder)).toEqual([]);
   });
 });

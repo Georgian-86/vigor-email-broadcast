@@ -1,4 +1,4 @@
-import type { AttachmentStore } from "@/lib/attachments/store";
+import { StoreNotFoundError, type AttachmentStore } from "@/lib/attachments/store";
 
 /** In-memory AttachmentStore for tests (no network). `objects` maps path -> { bytes, createdAt }. */
 export function memoryStore() {
@@ -12,7 +12,7 @@ export function memoryStore() {
     async download(p) {
       calls.push(`download:${p}`);
       const o = objects.get(p);
-      if (!o) throw new Error("not found");
+      if (!o) throw new StoreNotFoundError("download");
       const b = o.bytes;
       return (async function* () {
         for (let i = 0; i < b.length; i += 64 * 1024) yield b.subarray(i, i + 64 * 1024);

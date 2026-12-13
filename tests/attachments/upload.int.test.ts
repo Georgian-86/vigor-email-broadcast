@@ -6,6 +6,7 @@ import {
   AttachmentError,
   createAttachmentUpload,
   finalizeAttachment,
+  fromDb,
   listTemplateAttachments,
   removeAttachment,
 } from "@/lib/attachments/upload";
@@ -62,10 +63,10 @@ async function lock() {
 }
 
 describe("createAttachmentUpload", () => {
-  it("returns a signed upload URL for pending/<uuid> with the type from the extension", async () => {
+  it("returns a signed upload URL for pending/<templateId>/<uuid> with the type from the extension", async () => {
     const m = memoryStore();
     const u = await createAttachmentUpload(owner, tpl, "Deck.PDF", 1234, m.store);
-    expect(u.pendingPath).toMatch(/^pending\/[0-9a-f-]{36}$/);
+    expect(u.pendingPath).toMatch(new RegExp(`^pending/${tpl}/[0-9a-f-]{36}$`));
     expect(u.uploadUrl).toBe(`https://storage.test/upload/sign/attachments/${u.pendingPath}?token=t`);
     expect(u.mime).toBe("application/pdf");
   });
@@ -188,10 +189,36 @@ describe("finalizeAttachment", () => {
     await expect(finalizeAttachment(owner, tpl, u.pendingPath, "a.pdf", m.store)).rejects.toMatchObject({ code: "locked" });
   });
 
+  it("refuses a pending path issued for another template and leaves that upload alone (review M5)", async () => {
+    const m = memoryStore();
+    const tpl2 = (await q<{ id: string }>(
+      "insert into templates (owner_id, name, subject, body_text) values ($1, 'T2', 'S', 'Body') returning id",
+      [owner],
+    ))[0].id;
+    const u = await createAttachmentUpload(owner, tpl2, "a.pdf", 1010, m.store);
+    m.put(u.pendingPath, pdf());
+    await expect(finalizeAttachment(owner, tpl, u.pendingPath, "a.pdf", m.store)).rejects.toMatchObject({ code: "bad_upload" });
+    expect(m.objects.has(u.pendingPath)).toBe(true);
+    expect(m.calls.filter((c) => c.startsWith("download:"))).toEqual([]);
+    // The old flat layout is refused too.
+    await expect(
+      finalizeAttachment(owner, tpl, "pending/00000000-0000-4000-8000-000000000000", "a.pdf", m.store),
+    ).rejects.toMatchObject({ code: "bad_upload" });
+  });
+
   it("a missing upload is bad_upload", async () => {
     const m = memoryStore();
     const u = await createAttachmentUpload(owner, tpl, "a.pdf", 10, m.store);
     await expect(finalizeAttachment(owner, tpl, u.pendingPath, "a.pdf", m.store)).rejects.toBeInstanceOf(AttachmentError);
+  });
+});
+
+describe("fromDb (0012 trigger refusals)", () => {
+  it("maps template_locked to its own copy constant, not a rewritten count (review M7)", () => {
+    expect(() => fromDb(new Error("template_locked"))).toThrow(
+      expect.objectContaining({ code: "locked", message: "Used by a live campaign. Duplicate it to make changes." }),
+    );
+    expect(() => fromDb(new Error("other"))).toThrow("other");
   });
 });
 

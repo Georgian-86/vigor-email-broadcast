@@ -2,15 +2,15 @@ import { createHash } from "node:crypto";
 import type { PoolClient } from "pg";
 import { auditWith } from "@/lib/audit";
 import { withService, withUser } from "@/lib/db/server";
-import { liveCampaignCount, lockedCopy } from "@/lib/template/save";
+import { LOCKED_BY_LIVE_CAMPAIGN_COPY, liveCampaignCount, lockedCopy } from "@/lib/template/save";
 import { sanitiseFilename } from "./filename";
 import { ATTACHMENT_LIMITS, checkAttachmentLimits, mimeForFilename, type AttachmentMime, type LimitCode } from "./limits";
 import { createSniffer } from "./sniff";
-import { blobPath, isPendingPath, newPendingPath, type AttachmentStore } from "./store";
+import { blobPath, isPendingPathFor, newPendingPath, type AttachmentStore } from "./store";
 
 /**
  * Template attachments (Task 14). The browser uploads straight to Storage (signed URL to
- * pending/<uuid>); finalize then reads that object once, as a stream, through sha256 and the
+ * pending/<templateId>/<uuid>); finalize then reads that object once, as a stream, through sha256 and the
  * magic-byte check, and either moves it to blobs/<sha256> or (same file already stored) deletes it.
  * Ownership and the R28 lock are checked under RLS; the 0012 trigger enforces the limits and the
  * lock again for every writer.
@@ -67,10 +67,10 @@ function assertLimits(existing: number[], size: number): void {
   if (!r.ok) throw new AttachmentError(r.code, r.message);
 }
 
-/** Maps the 0012 trigger's refusals to AttachmentError. */
-function fromDb(err: unknown): never {
+/** Maps the 0012 trigger's refusals to AttachmentError (exported for tests). */
+export function fromDb(err: unknown): never {
   const msg = (err as { message?: unknown })?.message;
-  if (msg === "template_locked") throw new AttachmentError("locked", lockedCopy(1).replace("1 live campaign", "a live campaign"));
+  if (msg === "template_locked") throw new AttachmentError("locked", LOCKED_BY_LIVE_CAMPAIGN_COPY);
   if (msg === "attachments_too_many") assertLimits(new Array(ATTACHMENT_LIMITS.maxFiles).fill(1), 1);
   if (msg === "attachments_too_large") assertLimits([ATTACHMENT_LIMITS.maxTotalBytes], 1);
   throw err;
@@ -78,7 +78,7 @@ function fromDb(err: unknown): never {
 
 /**
  * Step 1: checks ownership, the lock and the limits for a file of `size` bytes, then returns a
- * signed upload URL for a fresh pending/<uuid>. The type comes from the extension here; the
+ * signed upload URL for a fresh pending/<templateId>/<uuid>. The type comes from the extension here; the
  * bytes are checked at finalize.
  */
 export async function createAttachmentUpload(
@@ -95,7 +95,7 @@ export async function createAttachmentUpload(
     assertLimits((await attachedSizes(c, templateId)).map((r) => r.size), Number(size));
   });
   const mime = mimeForFilename(String(filename))!;
-  const pendingPath = newPendingPath();
+  const pendingPath = newPendingPath(templateId);
   const { url } = await store.createSignedUpload(pendingPath);
   return { pendingPath, uploadUrl: url, mime };
 }
@@ -131,7 +131,8 @@ export async function finalizeAttachment(
   filename: string,
   store: AttachmentStore,
 ): Promise<TemplateAttachment> {
-  if (!isPendingPath(pendingPath)) throw new AttachmentError("bad_upload");
+  // Only an upload issued for this template (review M5); another template's upload is left alone.
+  if (!isPendingPathFor(pendingPath, templateId)) throw new AttachmentError("bad_upload");
   // Fast refusal before reading anything.
   await withUser(userId, (c) => lockTemplate(c, templateId));
 

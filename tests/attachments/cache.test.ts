@@ -125,4 +125,77 @@ describe("attachment cache (/tmp/vigor-att/<sha256>)", () => {
     await expect(c.get("b".repeat(64))).rejects.toBeInstanceOf(AttachmentIntegrityError);
     expect(readdirSync(dir)).toEqual([]);
   });
+
+  describe("housekeeping (review M2)", () => {
+    it("deletes .tmp-* files older than 10 minutes left by a killed download, keeps fresh ones", async () => {
+      const stale = path.join(dir, ".tmp-stale");
+      const fresh = path.join(dir, ".tmp-fresh");
+      writeFileSync(stale, body(10));
+      writeFileSync(fresh, body(10));
+      const old = new Date(Date.now() - 11 * 60_000);
+      utimesSync(stale, old, old);
+      const b = body(20);
+      const c = createAttachmentCache({ dir, source: sourceOf(new Map([[sha(b), b]])) });
+      await c.get(sha(b));
+      expect(readdirSync(dir).sort()).toEqual([".tmp-fresh", sha(b)].sort());
+    });
+
+    it("also evicts on hits, at most once a minute", async () => {
+      let now = Date.now();
+      const keep = body(60, 1);
+      const c = createAttachmentCache({
+        dir,
+        source: sourceOf(new Map([[sha(keep), keep]])),
+        maxBytes: 100,
+        clock: () => now,
+      });
+      await c.get(sha(keep)); // miss: evicts (nothing to do)
+      // Another instance filled the shared directory past the cap with an older file.
+      const other = body(60, 2);
+      writeFileSync(path.join(dir, sha(other)), other);
+      const old = new Date(Date.now() - 120_000);
+      utimesSync(path.join(dir, sha(other)), old, old);
+      await c.get(sha(keep)); // hit inside the throttle window: no eviction yet
+      expect(readdirSync(dir)).toContain(sha(other));
+      now += 61_000;
+      await c.get(sha(keep)); // hit after a minute: evicts the least recently used file
+      expect(readdirSync(dir)).toEqual([sha(keep)]);
+    });
+
+    it("remembers a blob that failed verification or is missing for 5 minutes (no repeated egress)", async () => {
+      let now = Date.now();
+      const b = body(50);
+      const wrong = "c".repeat(64);
+      const source = vi.fn(async (s: string) => {
+        if (s === wrong) return Readable.from([b]); // bytes that do not match the id
+        const e = new Error("gone");
+        e.name = "StoreNotFoundError";
+        throw e;
+      });
+      const c = createAttachmentCache({ dir, source, clock: () => now });
+      await expect(c.get(wrong)).rejects.toBeInstanceOf(AttachmentIntegrityError);
+      await expect(c.get("d".repeat(64))).rejects.toThrow("gone");
+      expect(source).toHaveBeenCalledTimes(2);
+      // Within 5 minutes: refused at once, without downloading.
+      await expect(c.get(wrong)).rejects.toBeInstanceOf(AttachmentIntegrityError);
+      await expect(c.get("d".repeat(64))).rejects.toMatchObject({ name: "StoreNotFoundError" });
+      expect(source).toHaveBeenCalledTimes(2);
+      now += 5 * 60_000 + 1;
+      await expect(c.get(wrong)).rejects.toBeInstanceOf(AttachmentIntegrityError);
+      expect(source).toHaveBeenCalledTimes(3);
+    });
+
+    it("does not remember transient failures (timeouts, 5xx, resets)", async () => {
+      const b = body(30);
+      let fail = true;
+      const source = vi.fn(async () => {
+        if (fail) throw new Error("503");
+        return Readable.from([b]);
+      });
+      const c = createAttachmentCache({ dir, source });
+      await expect(c.get(sha(b))).rejects.toThrow("503");
+      fail = false;
+      expect((await c.get(sha(b))).equals(b)).toBe(true);
+    });
+  });
 });

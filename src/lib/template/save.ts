@@ -29,6 +29,8 @@ export class TemplateLocked extends Error {
 
 export const lockedCopy = (n: number) =>
   `Used by ${n} live ${n === 1 ? "campaign" : "campaigns"}. Duplicate it to make changes.`;
+/** The same refusal when the count is unknown (the 0012 trigger's template_locked; review M7). */
+export const LOCKED_BY_LIVE_CAMPAIGN_COPY = "Used by a live campaign. Duplicate it to make changes.";
 
 /** Live campaigns using a template, as far as the actor can see (owners see their own; admins all). */
 export async function liveCampaignCount(c: PoolClient, templateId: string): Promise<number> {

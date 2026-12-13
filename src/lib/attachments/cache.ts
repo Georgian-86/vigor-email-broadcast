@@ -33,6 +33,16 @@ export const CACHE_DIR = "/tmp/vigor-att";
 export const CACHE_MAX_BYTES = 200 * 1024 * 1024;
 const SHA = /^[0-9a-f]{64}$/;
 const TMP_PREFIX = ".tmp-";
+/** A temp file this old belongs to a download that was killed (review M2). */
+const STALE_TMP_MS = 10 * 60_000;
+/** Hits evict too, but at most this often (a stat of every file per send would be wasteful). */
+const EVICT_EVERY_MS = 60_000;
+/** A blob that failed verification or is missing is refused without downloading for this long. */
+export const BAD_BLOB_MEMO_MS = 5 * 60_000;
+
+/** Failures that will not fix themselves: a hash mismatch, too large, or Storage's "not found". */
+const isPermanent = (err: unknown) =>
+  err instanceof AttachmentIntegrityError || (err instanceof Error && err.name === "StoreNotFoundError");
 
 const digest = (b: Buffer) => createHash("sha256").update(b).digest("hex");
 
@@ -41,11 +51,16 @@ export function createAttachmentCache(opts: {
   dir?: string;
   maxBytes?: number;
   log?: (event: string, data: object) => void;
+  /** Milliseconds now, for the eviction throttle and the bad-blob memo (tests). */
+  clock?: () => number;
 }): AttachmentCache {
   const dir = opts.dir ?? CACHE_DIR;
   const maxBytes = opts.maxBytes ?? CACHE_MAX_BYTES;
   const log = opts.log ?? ((e, d) => console.info(e, d));
   const counts = { hits: 0, misses: 0 };
+  const clock = opts.clock ?? Date.now;
+  let lastEvict = 0;
+  const bad = new Map<string, { until: number; err: unknown }>();
 
   async function readVerified(file: string, sha: string): Promise<Buffer | null> {
     let buf: Buffer;
@@ -60,9 +75,16 @@ export function createAttachmentCache(opts: {
   }
 
   async function evict(keep: string): Promise<void> {
+    lastEvict = clock();
     const entries = await readdir(dir).catch(() => [] as string[]);
     const files: { name: string; size: number; used: number }[] = [];
     for (const name of entries) {
+      if (name.startsWith(TMP_PREFIX)) {
+        // Left behind by a download whose function was killed: never renamed, never counted.
+        const s = await stat(path.join(dir, name)).catch(() => null);
+        if (s && Date.now() - s.mtimeMs > STALE_TMP_MS) await unlink(path.join(dir, name)).catch(() => undefined);
+        continue;
+      }
       if (!SHA.test(name)) continue;
       const s = await stat(path.join(dir, name)).catch(() => null);
       if (s) files.push({ name, size: s.size, used: Math.max(s.atimeMs, s.mtimeMs) });
@@ -118,11 +140,21 @@ export function createAttachmentCache(opts: {
         counts.hits++;
         const now = new Date();
         await utimes(file, now, now).catch(() => undefined);
+        if (clock() - lastEvict >= EVICT_EVERY_MS) await evict(sha);
         log("attachments.cache", { ...counts });
         return cached;
       }
+      const known = bad.get(sha);
+      if (known && known.until > clock()) throw known.err;
+      bad.delete(sha);
       counts.misses++;
-      const buf = await download(sha, file, signal);
+      let buf: Buffer;
+      try {
+        buf = await download(sha, file, signal);
+      } catch (err) {
+        if (isPermanent(err)) bad.set(sha, { until: clock() + BAD_BLOB_MEMO_MS, err });
+        throw err;
+      }
       await evict(sha);
       log("attachments.cache", { ...counts });
       return buf;

@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vitest";
+import { ATTACHMENT_LIMITS } from "@/lib/attachments/limits";
 import { buildMime, buildMimeMessage, buildMimeWithText, MAX_ENCODED_BYTES, MimeError, type OutgoingMail } from "@/lib/gmail/mime";
 
 const base: OutgoingMail = {
@@ -342,6 +343,23 @@ describe("buildMimeMessage with attachments (Task 14)", () => {
     await expect(
       buildMimeMessage(withAtt({ attachments: [{ filename: "a.exe", contentType: "application/octet-stream", content: pdf }] })),
     ).rejects.toBeInstanceOf(MimeError);
+  });
+
+  it("accepts the full 17 MB budget (3 files) with a large HTML body (review M4)", async () => {
+    const per = Math.floor(ATTACHMENT_LIMITS.maxTotalBytes / 3);
+    const { rfc822 } = await buildMimeMessage(
+      withAtt({
+        html: `<p>${"x".repeat(100_000)}</p>`,
+        attachments: [0, 1, 2].map((i) => ({
+          filename: `f${i}.pdf`,
+          contentType: "application/pdf",
+          content: Buffer.alloc(per, 7),
+        })),
+      }),
+    );
+    // ~24.5 million bytes: over a decimal 24,000,000 cap, under 24 MiB.
+    expect(rfc822.length).toBeGreaterThan(24_000_000);
+    expect(rfc822.length).toBeLessThanOrEqual(MAX_ENCODED_BYTES);
   });
 
   it("refuses a message whose encoded size exceeds 24 MB", async () => {

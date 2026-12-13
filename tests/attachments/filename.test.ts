@@ -12,6 +12,14 @@ describe("sanitiseFilename (safe in MIME headers)", () => {
     expect(sanitiseFilename("a'b\u0000c\t.pdf", "application/pdf")).toBe("abc.pdf");
   });
 
+  it("strips format characters (bidi overrides, zero-width) and C1 controls (review M6)", () => {
+    // "invoice<RLO>fdp.png" would display as "invoicegnp.pdf".
+    expect(sanitiseFilename("invoice\u202efdp.png", "image/png")).toBe("invoicefdp.png");
+    expect(sanitiseFilename("\ufeffre\u200bport\u2066.pdf", "application/pdf")).toBe("report.pdf");
+    expect(sanitiseFilename("a\u0085b\u009fc.pdf", "application/pdf")).toBe("abc.pdf");
+    expect(sanitiseFilename("Ärger résumé.pdf", "application/pdf")).toBe("Ärger résumé.pdf");
+  });
+
   it("drops any path: only the last segment is kept, separators never survive", () => {
     expect(sanitiseFilename("../../etc/passwd.pdf", "application/pdf")).toBe("passwd.pdf");
     expect(sanitiseFilename("C:\\Users\\me\\deck.pdf", "application/pdf")).toBe("deck.pdf");

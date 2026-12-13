@@ -7,16 +7,26 @@ import { createClient } from "@supabase/supabase-js";
 /**
  * Object storage for attachments (Task 14): the PRIVATE Supabase Storage bucket `attachments`,
  * reached server-side with the service role only. Layout:
- *   pending/<uuid>   a browser upload through a signed upload URL, not yet verified
+ *   pending/<templateId>/<uuid>   a browser upload through a signed upload URL, not yet verified;
+ *                                 finalize only accepts it for that template (review M5)
  *   blobs/<sha256>   a verified file, stored once however many templates use it
  * Files never pass through a Vercel function on the way in (4.5 MB body limit).
  */
 export const BUCKET = "attachments";
-const PENDING = /^pending\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const UUID_RE = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+const PENDING = new RegExp(`^pending/${UUID_RE}/${UUID_RE}$`);
+const TEMPLATE_ID = new RegExp(`^${UUID_RE}$`);
 const BLOB = /^blobs\/[0-9a-f]{64}$/;
 
 export const isPendingPath = (p: string) => typeof p === "string" && PENDING.test(p);
-export const newPendingPath = () => `pending/${randomUUID()}`;
+/** True only for a pending upload issued for this template (review M5). */
+export const isPendingPathFor = (p: string, templateId: string) =>
+  isPendingPath(p) && p.startsWith(`pending/${String(templateId).toLowerCase()}/`);
+export const newPendingPath = (templateId: string) => {
+  const id = String(templateId).toLowerCase();
+  if (!TEMPLATE_ID.test(id)) throw new StoreError("path");
+  return `pending/${id}/${randomUUID()}`;
+};
 export const blobPath = (sha256: string) => `blobs/${sha256}`;
 
 export interface StoredObject {
@@ -32,7 +42,7 @@ export interface AttachmentStore {
   /** Moves from -> to; "exists" (and nothing moved) when `to` is already there. */
   move(from: string, to: string): Promise<"moved" | "exists">;
   remove(paths: string[]): Promise<void>;
-  /** Objects directly under a folder ("pending" or "blobs"). */
+  /** Objects under "blobs", or under every pending/<templateId>/ folder for "pending". */
   list(folder: "pending" | "blobs"): Promise<StoredObject[]>;
 }
 
@@ -49,6 +59,21 @@ export class StoreError extends Error {
     super(`attachment storage ${op} failed`);
     this.name = "StoreError";
   }
+}
+
+/** Storage said the object does not exist (a definite answer, unlike a timeout or a 5xx). */
+export class StoreNotFoundError extends StoreError {
+  constructor(op: string) {
+    super(op);
+    this.name = "StoreNotFoundError";
+  }
+}
+
+/** Storage's "no such object": HTTP 404, or the NoSuchKey / not_found codes some versions send with 400. */
+function isNotFound(error: unknown): boolean {
+  const e = error as { status?: unknown; statusCode?: unknown; code?: unknown } | null;
+  if (!e || typeof e !== "object") return false;
+  return e.status === 404 || e.statusCode === "404" || e.code === "NoSuchKey" || e.code === "not_found";
 }
 
 const assertPath = (p: string) => {
@@ -75,6 +100,7 @@ export function supabaseStore(env: Env = process.env): AttachmentStore {
     async download(p, signal) {
       assertPath(p);
       const { data, error } = await bucket().download(p, {}, { signal }).asStream();
+      if (error && isNotFound(error)) throw new StoreNotFoundError("download");
       if (error || !data) throw new StoreError("download");
       return data as unknown as AsyncIterable<Uint8Array>;
     },
@@ -98,15 +124,25 @@ export function supabaseStore(env: Env = process.env): AttachmentStore {
     },
     async list(folder) {
       const b = bucket();
-      const out: StoredObject[] = [];
-      for (let offset = 0; ; offset += 1000) {
-        const { data, error } = await b.list(folder, { limit: 1000, offset, sortBy: { column: "created_at", order: "asc" } });
-        if (error || !data) throw new StoreError("list");
-        for (const o of data) {
-          if (o.id && o.created_at) out.push({ path: `${folder}/${o.name}`, createdAt: new Date(o.created_at) });
+      // One folder, paged. Storage returns sub-folders as entries with id null.
+      const page = async (prefix: string) => {
+        const files: StoredObject[] = [];
+        const folders: string[] = [];
+        for (let offset = 0; ; offset += 1000) {
+          const { data, error } = await b.list(prefix, { limit: 1000, offset, sortBy: { column: "name", order: "asc" } });
+          if (error || !data) throw new StoreError("list");
+          for (const o of data) {
+            if (o.id && o.created_at) files.push({ path: `${prefix}/${o.name}`, createdAt: new Date(o.created_at) });
+            else if (!o.id) folders.push(`${prefix}/${o.name}`);
+          }
+          if (data.length < 1000) return { files, folders };
         }
-        if (data.length < 1000) return out;
-      }
+      };
+      const top = await page(folder);
+      if (folder === "blobs") return top.files;
+      const out: StoredObject[] = [];
+      for (const f of top.folders) if (TEMPLATE_ID.test(f.slice("pending/".length))) out.push(...(await page(f)).files);
+      return out;
     },
   };
 }
@@ -131,7 +167,7 @@ export function localStore(dir: string): AttachmentStore {
       try {
         await access(file(p));
       } catch {
-        throw new StoreError("download");
+        throw new StoreNotFoundError("download");
       }
       return createReadStream(file(p));
     },
@@ -154,11 +190,18 @@ export function localStore(dir: string): AttachmentStore {
       }
     },
     async list(folder) {
-      const names = await readdir(file(folder)).catch(() => [] as string[]);
+      const files = async (rel: string) => {
+        const out: StoredObject[] = [];
+        for (const name of await readdir(file(rel)).catch(() => [] as string[])) {
+          const s = await stat(path.join(file(rel), name)).catch(() => null);
+          if (s?.isFile()) out.push({ path: `${rel}/${name}`, createdAt: s.mtime });
+        }
+        return out;
+      };
+      if (folder === "blobs") return files("blobs");
       const out: StoredObject[] = [];
-      for (const name of names) {
-        const s = await stat(path.join(file(folder), name)).catch(() => null);
-        if (s?.isFile()) out.push({ path: `${folder}/${name}`, createdAt: s.mtime });
+      for (const id of await readdir(file("pending")).catch(() => [] as string[])) {
+        if (TEMPLATE_ID.test(id)) out.push(...(await files(`pending/${id}`)));
       }
       return out;
     },
@@ -177,7 +220,7 @@ export async function localStoreAccept(dir: string, token: string, body: Buffer)
   }
   await rm(t, { force: true });
   if (!PENDING.test(p)) return false;
-  await mkdir(path.join(dir, "pending"), { recursive: true });
+  await mkdir(path.dirname(path.join(dir, p)), { recursive: true });
   await writeFile(path.join(dir, p), body, { flag: "wx" });
   return true;
 }

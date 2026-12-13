@@ -31,8 +31,11 @@ export type OutgoingMail = {
 };
 
 /**
- * Largest encoded message accepted (Task 14). Gmail's limit is 25 MB; 17 MB of files base64-encode
- * to about 23 MB, which leaves room for the text, HTML and headers.
+ * Largest encoded message accepted (Task 14), in binary units: 24 MiB = 25,165,824 bytes. Review M4
+ * asked for 24,000,000, but the brief's 17 MB budget (17,825,792 bytes of files) base64-encodes, with
+ * MIME line breaks, to about 24.42 million bytes, so a decimal 24 MB cap would refuse every template
+ * that uses the full budget at send time. Kept at 24 MiB pending an owner decision (see the task 14
+ * report, fix round 1); tests pin that the full budget fits.
  */
 export const MAX_ENCODED_BYTES = 24 * 1024 * 1024;
 
