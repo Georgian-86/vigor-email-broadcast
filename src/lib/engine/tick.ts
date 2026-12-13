@@ -22,7 +22,9 @@ import {
   type MailboxAuth,
   type Sender,
 } from "@/lib/gmail/client";
-import { buildMimeWithText, MimeError } from "@/lib/gmail/mime";
+import { buildMimeMessage, MimeError } from "@/lib/gmail/mime";
+import { createAttachmentCache } from "@/lib/attachments/cache";
+import { blobPath, storeFromEnv } from "@/lib/attachments/store";
 import { COMPOSE_SCOPE } from "@/lib/gmail/oauth";
 import { cleanSignature, mailboxDomain } from "@/lib/gmail/signature-policy";
 import { suppressionCandidates } from "@/lib/suppression/match";
@@ -53,7 +55,11 @@ export type SkipReason =
   | "deadline"
   | "not_connected"
   /** A message from this mailbox is still `sending` (Gmail call in flight): review C1. */
-  | "inflight";
+  | "inflight"
+  /** Task 14: this tick already sent its one message with attachments; this one waits. */
+  | "attachments_busy"
+  /** Task 14: a file could not be fetched or verified; the mailbox waits a few minutes. */
+  | "attachments_unavailable";
 
 export type AbortReason = "config" | "auth" | "gmail_unavailable";
 
@@ -86,8 +92,16 @@ export interface TickDeps {
   now: () => Date;
   rng: () => number;
   env?: Env;
-  /** Stop starting new mailboxes after this many ms of wall time (default 40 s). */
+  /** Stop starting new mailboxes after this many ms of wall time (default DEFAULT_DEADLINE_MS). */
   deadlineMs?: number;
+  /** Task 14: wall time the whole tick may use (default TICK_BUDGET_MS = the route's maxDuration). */
+  budgetMs?: number;
+  /** Task 14: verified attachment bytes by sha256 (default: the per-instance /tmp cache over Storage). */
+  attachments?: AttachmentFetcher;
+}
+
+export interface AttachmentFetcher {
+  get(sha256: string, signal?: AbortSignal): Promise<Buffer>;
 }
 
 const STALE_SENDING_MINUTES = 10;
@@ -96,6 +110,21 @@ const STALE_SENDING_MINUTES = 10;
  * (10 s) and a send (20 s timeout), which must finish inside the route's 60 s maxDuration.
  */
 export const DEFAULT_DEADLINE_MS = 25_000;
+/**
+ * Task 14 deadline math. The tick route's maxDuration is 90 s (TICK_BUDGET_MS). A late plain turn
+ * is DEFAULT_DEADLINE_MS + TOKEN_REFRESH_MS + SEND_TIMEOUT_MS = 25 + 10 + 20 = 55 s. A message with
+ * attachments is sent only while ATTACHMENT_MIN_REMAINING_MS (30 s = SEND_ATTACHMENT_TIMEOUT_MS) is
+ * left after the token refresh and the T2 margin, so it also ends by 90 s; otherwise it is released
+ * before any Gmail call. Its files are downloaded (at most ATTACHMENT_WARM_TIMEOUT_MS) before the
+ * claim transaction, never while a lock is held.
+ */
+export const TICK_BUDGET_MS = 90_000;
+export const TOKEN_REFRESH_MS = 10_000;
+export const RECORD_MARGIN_MS = 5_000;
+export const ATTACHMENT_MIN_REMAINING_MS = 30_000;
+const ATTACHMENT_WARM_TIMEOUT_MS = 20_000;
+/** A mailbox whose attachment cannot be fetched waits this long (no download loop every 5 s). */
+const ATTACHMENT_PARK_MS = 5 * 60_000;
 /** Longest a capped mailbox is parked before the next tick re-checks it (review N1). */
 const CAP_PARK_MS = 10 * 60_000;
 const RETRY_DELAY_MS = 5 * 60_000;
@@ -156,7 +185,20 @@ function emptyResult(): TickResult {
     requeued: 0,
     staleMarkedUnknown: 0,
     errored: 0,
-    skipped: { paused: 0, locked: 0, not_allowed: 0, cap: 0, domain_cap: 0, gap: 0, empty: 0, deadline: 0, not_connected: 0, inflight: 0 },
+    skipped: {
+      paused: 0,
+      locked: 0,
+      not_allowed: 0,
+      cap: 0,
+      domain_cap: 0,
+      gap: 0,
+      empty: 0,
+      deadline: 0,
+      not_connected: 0,
+      inflight: 0,
+      attachments_busy: 0,
+      attachments_unavailable: 0,
+    },
   };
 }
 
@@ -217,7 +259,10 @@ interface SendJob {
   campaignOwnerId: string;
   mode: "draft" | "send";
   attempt: number;
-  raw: string;
+  /** Plain messages: base64url for messages.send `raw` (unchanged path). */
+  raw?: string;
+  /** Task 14: messages with attachments: RFC 822 bytes for the media upload path. */
+  rfc822?: Buffer;
   sender: Sender;
   /** oauth_connected_at the sender's grant was loaded under; a newer connect must not be overwritten. */
   oauthConnectedAt: Date | null;
@@ -297,6 +342,13 @@ export async function runTick(deps: TickDeps): Promise<TickResult> {
   }
   const started = Date.now();
   const deadlineMs = deps.deadlineMs ?? DEFAULT_DEADLINE_MS;
+  const budgetMs = deps.budgetMs ?? TICK_BUDGET_MS;
+  const fetcher = deps.attachments ?? defaultFetcher();
+  const turn: Turn = {
+    warmed: new Map(),
+    attachmentSent: false,
+    remainingMs: () => budgetMs - TOKEN_REFRESH_MS - RECORD_MARGIN_MS - (Date.now() - started),
+  };
 
   // T0: crash recovery. Stale `sending` rows become `unknown` and are never retried.
   result.staleMarkedUnknown = await withService(async (c) => {
@@ -327,8 +379,9 @@ export async function runTick(deps: TickDeps): Promise<TickResult> {
     // transaction back (the claim included, before any Gmail call); a throw after the Gmail call
     // leaves the row `sending`, which the sweeper turns into `unknown`. Neither is retried here.
     let stage: "prepare" | "deliver" = "prepare";
+    turn.warmed = new Map();
     try {
-      const phase1 = await withService((c) => prepare(c, mb.id, deps, cfg, result));
+      const phase1 = await prepareWithAttachments(mb.id, deps, cfg, result, turn, fetcher);
       if (phase1.kind === "skip") {
         result.skipped[phase1.reason]++;
         continue;
@@ -340,6 +393,8 @@ export async function runTick(deps: TickDeps): Promise<TickResult> {
       if (phase1.kind === "done") continue;
 
       stage = "deliver";
+      // At most one message with attachments per tick, counted when its Gmail call starts.
+      if (phase1.job.rfc822) turn.attachmentSent = true;
       const aborted = await deliver(phase1.job, deps, cfg, result);
       if (aborted) {
         result.aborted = aborted;
@@ -351,6 +406,95 @@ export async function runTick(deps: TickDeps): Promise<TickResult> {
     }
   }
   return result;
+}
+
+/** Per-tick attachment state (Task 14). */
+interface Turn {
+  /** Verified bytes fetched for this mailbox turn, by sha256 (outside any transaction). */
+  warmed: Map<string, Buffer>;
+  attachmentSent: boolean;
+  /** Time left for a Gmail call after the token refresh and the T2 margin. */
+  remainingMs: () => number;
+}
+
+/**
+ * Thrown inside T1 to roll the whole transaction back (the claim included: nothing was committed,
+ * no attempt used, no gap reserved). `warm`: fetch these files outside any lock, then try again.
+ */
+class Rollback extends Error {
+  constructor(readonly next: { kind: "warm"; shas: string[] } | { kind: "skip"; reason: SkipReason }) {
+    super("rollback");
+    this.name = "Rollback";
+  }
+}
+
+let cache: AttachmentFetcher | undefined;
+/** The per-instance /tmp cache over Storage (service role), created on first use. */
+function defaultFetcher(): AttachmentFetcher {
+  cache ??= createAttachmentCache({ source: (sha, signal) => storeFromEnv().download(blobPath(sha), signal) });
+  return cache;
+}
+
+function withTimeout<T>(ms: number, run: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  const ctl = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      ctl.abort();
+      const e = new Error("attachment download timed out");
+      e.name = "AttachmentTimeout";
+      reject(e);
+    }, ms);
+  });
+  return Promise.race([run(ctl.signal), timeout]).finally(() => clearTimeout(timer));
+}
+
+/**
+ * T1, plus the attachment warm-up (Task 14). When the claimed message has attachments that are not
+ * fetched yet, T1 rolls back, the files are downloaded with no transaction open, and T1 runs once
+ * more. A fetch failure parks the mailbox for a few minutes (no message is touched).
+ */
+async function prepareWithAttachments(
+  mailboxId: string,
+  deps: TickDeps,
+  cfg: Config,
+  result: TickResult,
+  turn: Turn,
+  fetcher: AttachmentFetcher,
+): Promise<Phase1> {
+  for (let attempt = 0; ; attempt++) {
+    const processed = result.processed;
+    try {
+      return await withService((c) => prepare(c, mailboxId, deps, cfg, result, turn));
+    } catch (err) {
+      if (!(err instanceof Rollback)) throw err;
+      result.processed = processed; // the claim was rolled back
+      if (err.next.kind === "skip") return { kind: "skip", reason: err.next.reason };
+      // A second miss means another message (other files) was claimed after the warm-up: next tick.
+      if (attempt > 0) return { kind: "skip", reason: "attachments_busy" };
+      const budget = Math.min(ATTACHMENT_WARM_TIMEOUT_MS, turn.remainingMs() - ATTACHMENT_MIN_REMAINING_MS);
+      if (budget <= 0) return { kind: "skip", reason: "deadline" };
+      try {
+        await withTimeout(budget, async (signal) => {
+          for (const sha of err.next.kind === "warm" ? err.next.shas : []) {
+            if (!turn.warmed.has(sha)) turn.warmed.set(sha, await fetcher.get(sha, signal));
+          }
+        });
+      } catch (fetchErr) {
+        const error = fetchErr instanceof Error ? fetchErr.name : "error";
+        console.error("engine.attachments_unavailable", { mailbox_id: mailboxId, error });
+        await withService(async (c) => {
+          const until = new Date(deps.now().getTime() + ATTACHMENT_PARK_MS);
+          await c.query("update mailboxes set next_send_at = greatest(coalesce(next_send_at, $2), $2) where id = $1", [
+            mailboxId,
+            until,
+          ]);
+          await auditWith(c, "mailbox.attachments_unavailable", "mailbox", mailboxId, { error });
+        });
+        return { kind: "skip", reason: "attachments_unavailable" };
+      }
+    }
+  }
 }
 
 /** Fresh transaction; error name only (messages can embed addresses or row values). */
@@ -377,6 +521,7 @@ async function prepare(
   deps: TickDeps,
   cfg: Config,
   result: TickResult,
+  turn: Turn,
 ): Promise<Phase1> {
   // Row lock serialises overlapping ticks on this mailbox; a locked row means another tick has it.
   const { rows: mbRows } = await c.query<MailboxRow>(
@@ -513,9 +658,6 @@ async function prepare(
   if (ctx.campaign_status !== "scheduled" && ctx.campaign_status !== "running") {
     return defer("campaign_paused", null);
   }
-  // R23: attachments are Phase 2; never send a campaign without the files it promises.
-  const att = await c.query("select 1 from attachments where campaign_id = $1 limit 1", [ctx.campaign_id]);
-  if (att.rowCount) return fail("attachments_unsupported_phase1");
   // Drafts need gmail.compose. A connection made before it was requested cannot draft: park the
   // mailbox for reconnect and release the message (nothing reached Gmail); send mode is unaffected.
   if (mb.auth_mode === "oauth" && ctx.mode === "draft" && !mb.oauth_scopes?.includes(COMPOSE_SCOPE)) {
@@ -622,12 +764,33 @@ async function prepare(
     signature = { text: mb.signature_text, html: clean.ok ? clean.html : "" };
   }
 
+  // Task 14: the step template's files, in order. Checked last, after every check that can cancel
+  // or fail the message, so nothing is downloaded for a message that would not be sent.
+  const files = (
+    await c.query<{ filename: string; sha256: string; mime: string }>(
+      `select ta.filename, b.sha256, b.mime
+         from campaign_steps st
+         join template_attachments ta on ta.template_id = st.template_id
+         join attachment_blobs b on b.sha256 = ta.blob_sha256
+        where st.campaign_id = $1 and st.step_no = $2
+        order by ta.position, ta.created_at`,
+      [ctx.campaign_id, claimed.step_no],
+    )
+  ).rows;
+  if (files.length) {
+    if (turn.attachmentSent) throw new Rollback({ kind: "skip", reason: "attachments_busy" });
+    if (turn.remainingMs() < ATTACHMENT_MIN_REMAINING_MS) throw new Rollback({ kind: "skip", reason: "deadline" });
+    if (files.some((f) => !turn.warmed.has(f.sha256))) {
+      throw new Rollback({ kind: "warm", shas: files.map((f) => f.sha256) });
+    }
+  }
+
   const rfc822 = `<${messageId}@${cfg.allowedDomain}>`;
   const renderedSubject = subject.output.trim();
-  let raw: string;
+  let mime: Buffer;
   let bodyText: string;
   try {
-    ({ raw, text: bodyText } = await buildMimeWithText({
+    ({ rfc822: mime, text: bodyText } = await buildMimeMessage({
       from: { name: fromName, email: mb.email },
       to: ctx.email,
       subject: renderedSubject,
@@ -638,6 +801,15 @@ async function prepare(
       postalAddress: cfg.postalAddress,
       ...(signature ? { signature } : {}),
       messageId: rfc822,
+      ...(files.length
+        ? {
+            attachments: files.map((f) => ({
+              filename: f.filename,
+              contentType: f.mime,
+              content: turn.warmed.get(f.sha256)!,
+            })),
+          }
+        : {}),
     }));
   } catch (err) {
     if (err instanceof MimeError) return fail(`mime_invalid:${err.message}`);
@@ -669,7 +841,8 @@ async function prepare(
       campaignOwnerId: ctx.campaign_owner_id,
       mode: ctx.mode,
       attempt: claimed.attempt,
-      raw,
+      // Plain messages keep the raw path unchanged; messages with files use the media upload.
+      ...(files.length ? { rfc822: mime } : { raw: mime.toString("base64url") }),
       sender,
       oauthConnectedAt,
       gapS,
@@ -731,10 +904,10 @@ async function deliver(
   let outcome: Outcome;
   try {
     if (job.mode === "draft") {
-      const d = await job.sender.createDraft(job.raw);
+      const d = job.rfc822 ? await job.sender.createDraftMime(job.rfc822) : await job.sender.createDraft(job.raw!);
       outcome = { kind: "ok", id: d.messageId, threadId: d.threadId, draftId: d.id };
     } else {
-      const s = await job.sender.send(job.raw);
+      const s = job.rfc822 ? await job.sender.sendMime(job.rfc822) : await job.sender.send(job.raw!);
       outcome = { kind: "ok", id: s.id, threadId: s.threadId };
     }
   } catch (err) {

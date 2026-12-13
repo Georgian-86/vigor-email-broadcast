@@ -158,7 +158,7 @@ export function localStore(dir: string): AttachmentStore {
       const out: StoredObject[] = [];
       for (const name of names) {
         const s = await stat(path.join(file(folder), name)).catch(() => null);
-        if (s?.isFile()) out.push({ path: `${folder}/${name}`, createdAt: s.birthtime.getTime() ? s.birthtime : s.mtime });
+        if (s?.isFile()) out.push({ path: `${folder}/${name}`, createdAt: s.mtime });
       }
       return out;
     },

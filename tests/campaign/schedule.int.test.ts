@@ -134,7 +134,7 @@ afterAll(async () => {
 beforeEach(async () => {
   await pool.query(
     `delete from events; delete from suppressions; delete from messages; delete from campaign_contacts;
-     delete from campaign_steps; delete from attachments; delete from templates; delete from campaigns;
+     delete from campaign_steps; delete from attachments; delete from templates; delete from attachment_blobs; delete from campaigns;
      delete from contacts; delete from mailboxes; delete from profiles; delete from auth.users`,
   );
   rep = await createUser("rita@vigor.test");
@@ -304,7 +304,7 @@ describe("scheduleCampaign", () => {
     await expect(scheduleCampaign(c.id, rep)).rejects.toMatchObject({ code: "template_invalid" });
   });
 
-  it("refuses campaigns with no contacts, no template, attachments or a non-draft status", async () => {
+  it("refuses campaigns with no contacts, no template or a non-draft status (attachments no longer refused)", async () => {
     const empty = await draft({ contacts: [] });
     await expect(scheduleCampaign(empty.id, rep)).rejects.toMatchObject({ code: "no_contacts" });
 
@@ -312,16 +312,27 @@ describe("scheduleCampaign", () => {
     await q("delete from campaign_steps where campaign_id = $1", [noStep.id]);
     await expect(scheduleCampaign(noStep.id, rep)).rejects.toMatchObject({ code: "no_template" });
 
+    // Task 14: attachments are supported now (template attachments); the phase-1 table is ignored.
     const attached = await draft();
     await q(
       "insert into attachments (campaign_id, storage_path, filename, mime, size_bytes) values ($1, 'x', 'deck.pdf', 'application/pdf', 1)",
       [attached.id],
     );
-    await expect(scheduleCampaign(attached.id, rep)).rejects.toMatchObject({ code: "attachments_unsupported" });
+    await expect(scheduleCampaign(attached.id, rep)).resolves.toMatchObject({ queued: 3, refused: [] });
 
     const done = await draft({ status: "cancelled" });
     await expect(scheduleCampaign(done.id, rep)).rejects.toMatchObject({ code: "not_schedulable" });
     expect(new CampaignError("not_found").message).toMatch(/not found/i);
+  });
+
+  it("Task 14: a template with attachments schedules, and its attachments are then frozen (R28 lock)", async () => {
+    const c = await draft();
+    const [{ template_id }] = await q<{ template_id: string }>("select template_id from campaign_steps where campaign_id = $1", [c.id]);
+    const sha = "c".repeat(64);
+    await q("insert into attachment_blobs (sha256, size_bytes, mime) values ($1, 10, 'application/pdf')", [sha]);
+    await q("insert into template_attachments (template_id, blob_sha256, filename) values ($1, $2, 'deck.pdf')", [template_id, sha]);
+    await expect(scheduleCampaign(c.id, rep)).resolves.toMatchObject({ queued: 3, refused: [] });
+    await expect(q("delete from template_attachments where template_id = $1", [template_id])).rejects.toThrow(/template_locked/);
   });
 
   it("refuses a window that can never send", async () => {

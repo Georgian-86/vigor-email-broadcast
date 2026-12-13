@@ -22,7 +22,6 @@ export type CampaignErrorCode =
   | "invalid_window"
   | "template_invalid"
   | "template_not_owned"
-  | "attachments_unsupported"
   | "not_addable"
   | "too_many_contacts";
 
@@ -40,7 +39,6 @@ const COPY: Record<CampaignErrorCode, string> = {
   invalid_window: "The sending window never opens. Check the timezone, the start and end times and the send days.",
   template_invalid: "The template cannot be sent as it is. Open it in Templates and fix the problems shown there.",
   template_not_owned: "A campaign can only use its owner's templates. Pick one of theirs, or duplicate this one into their account.",
-  attachments_unsupported: "Attachments are not supported yet. Remove them, then schedule again.",
   not_addable: "This campaign was cancelled, so contacts cannot be added. Start a new campaign instead.",
   too_many_contacts: "Add at most 2,000 contacts at a time. Split the selection and add the rest next.",
 };
@@ -128,16 +126,13 @@ export async function lockCampaign(c: PoolClient, campaignId: string): Promise<C
 
 /**
  * The checks every path that queues messages runs, as the actor (RLS): the campaign sends from its
- * owner's mailbox, has no attachments (Phase 2), and its step-0 template is the owner's and passes
+ * owner's mailbox, and its step-0 template is the owner's and passes
  * R25/R26. Returns the step-0 template, read `for share` (orders against a concurrent saveTemplate).
  */
 export async function loadSendSetup(c: PoolClient, camp: CampaignRow): Promise<StepTemplate> {
   // Admins pass RLS on any mailbox; a campaign still only sends from its owner's mailbox.
   const mb = await c.query<{ owner_id: string }>("select owner_id from mailboxes where id = $1", [camp.mailbox_id]);
   if (mb.rows[0]?.owner_id !== camp.owner_id) throw new CampaignError("mailbox_not_owned");
-
-  const attachments = await c.query("select 1 from attachments where campaign_id = $1 limit 1", [camp.id]);
-  if (attachments.rowCount) throw new CampaignError("attachments_unsupported");
 
   // templates RLS: only a template the actor can see counts. `for share` orders this against a
   // concurrent saveTemplate (R28): whichever commits first, the other sees its result.

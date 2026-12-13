@@ -1,12 +1,14 @@
-import { createHash, timingSafeEqual } from "node:crypto";
 import { withService } from "@/lib/db/server";
+import { cronAuthorised as authorised } from "@/lib/engine/cron-auth";
 import { assertTickConfig, hasDueWork, runTick } from "@/lib/engine/tick";
 import { senderFromEnv } from "@/lib/gmail/client";
 import { loadAuths } from "@/lib/gmail/oauth-store";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-export const maxDuration = 60;
+// Task 14: 90 s (was 60) so a message with attachments (30 s send timeout) fits; must equal
+// TICK_BUDGET_MS in src/lib/engine/tick.ts (Next needs a literal here).
+export const maxDuration = 90;
 
 const json = (body: unknown, status: number) =>
   new Response(JSON.stringify(body), {
@@ -14,13 +16,6 @@ const json = (body: unknown, status: number) =>
     headers: { "content-type": "application/json", "cache-control": "no-store" },
   });
 
-const digest = (s: string) => createHash("sha256").update(s, "utf8").digest();
-
-/** Constant-time bearer check: comparing fixed-length digests hides the secret's length too. */
-function authorised(header: string | null, secret: string): boolean {
-  const m = /^Bearer (.+)$/.exec(header ?? "");
-  return m !== null && timingSafeEqual(digest(m[1]), digest(secret));
-}
 
 /**
  * Called every 5 s by pg_cron (migrations 0004, 0010). Returns `{ idle: true }` after one cheap query

@@ -8,6 +8,16 @@ import { POST } from "@/app/api/engine/tick/route";
 import { isPublicPath } from "@/lib/auth/paths";
 import { closeDb, createCampaignWithMessage, createMailbox, createUser, resetDb } from "../helpers/db";
 import { NO_MEDIA } from "../helpers/sender";
+import { createHash } from "node:crypto";
+import { AttachmentIntegrityError } from "@/lib/attachments/cache";
+import { maxDuration as tickMaxDuration } from "@/app/api/engine/tick/route";
+import {
+  ATTACHMENT_MIN_REMAINING_MS,
+  TICK_BUDGET_MS,
+  TOKEN_REFRESH_MS,
+  RECORD_MARGIN_MS,
+} from "@/lib/engine/tick";
+import { SEND_ATTACHMENT_TIMEOUT_MS, SEND_TIMEOUT_MS } from "@/lib/gmail/client";
 
 const ENV = {
   ALLOWED_DOMAIN: "vigor.test",
@@ -1317,7 +1327,7 @@ describe("fix round 1", () => {
     expect((await msg(s.messageId)).body_text).toContain("Hi Asha");
   });
 
-  it("R23: a campaign with attachments fails closed", async () => {
+  it("Task 14: a row in the unused phase-1 attachments table no longer fails the message", async () => {
     const s = await seed();
     await pool.query(
       "insert into attachments (campaign_id, storage_path, filename, mime, size_bytes) values ($1, 'p', 'f.pdf', 'application/pdf', 10)",
@@ -1325,9 +1335,10 @@ describe("fix round 1", () => {
     );
     const f = fakeSender();
     const r = await runTick(deps(f.senderFor));
-    expect(f.calls).toHaveLength(0);
-    expect(r.failed).toBe(1);
-    expect(await msg(s.messageId)).toMatchObject({ status: "failed", error: "attachments_unsupported_phase1" });
+    expect(f.calls).toHaveLength(1);
+    expect(f.calls[0].media).toBeUndefined();
+    expect(r).toMatchObject({ sent: 1, failed: 0 });
+    expect(await msg(s.messageId)).toMatchObject({ status: "sent", error: null });
   });
 
   it("R24: a dry-run sender records sent but leaves contact dedupe fields untouched", async () => {
@@ -1842,5 +1853,236 @@ describe("per-user OAuth mailboxes", () => {
       }
     }
     expect((await msg(s.messageId)).status).toBe("queued");
+  });
+});
+
+describe("Task 14: messages with attachments", () => {
+  const PDF = Buffer.concat([Buffer.from("%PDF-1.7\n"), Buffer.alloc(3000, 0x41)]);
+  const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 9, 9, 9]);
+  const sha = (b: Buffer) => createHash("sha256").update(b).digest("hex");
+
+  beforeEach(async () => {
+    await pool.query("delete from template_attachments; delete from attachment_blobs");
+  });
+
+  /**
+   * Attaches files to the step-0 template of the campaign (rows only; bytes come from the fetcher).
+   * The campaign is already live, so the 0012 lock trigger is bypassed for this fixture only.
+   */
+  async function attach(campaignId: string, files: { name: string; bytes: Buffer; mime: string }[]) {
+    await pool.query("alter table template_attachments disable trigger template_attachments_guard");
+    try {
+      await attachRows(campaignId, files);
+    } finally {
+      await pool.query("alter table template_attachments enable trigger template_attachments_guard");
+    }
+  }
+  async function attachRows(campaignId: string, files: { name: string; bytes: Buffer; mime: string }[]) {
+    const [{ template_id }] = await q<{ template_id: string }>(
+      "select template_id from campaign_steps where campaign_id = $1 and step_no = 0",
+      [campaignId],
+    );
+    for (const f of files) {
+      await q(
+        "insert into attachment_blobs (sha256, size_bytes, mime) values ($1, $2, $3) on conflict do nothing",
+        [sha(f.bytes), f.bytes.length, f.mime],
+      );
+      await q("insert into template_attachments (template_id, blob_sha256, filename) values ($1, $2, $3)", [
+        template_id,
+        sha(f.bytes),
+        f.name,
+      ]);
+    }
+  }
+
+  /** The blob fetcher (cache) seam: verified bytes by sha256. Records what the DB looked like then. */
+  function fetcher(fail?: () => Error) {
+    const blobs = new Map([PDF, PNG].map((b) => [sha(b), b]));
+    const seen: { sha: string; advisoryLocks: number; sending: number }[] = [];
+    const get = vi.fn(async (s: string) => {
+      const [{ n }] = await q<{ n: number }>("select count(*)::int as n from pg_locks where locktype = 'advisory'");
+      const [{ m }] = await q<{ m: number }>("select count(*)::int as m from messages where status = 'sending'");
+      seen.push({ sha: s, advisoryLocks: n, sending: m });
+      if (fail) throw fail();
+      const b = blobs.get(s);
+      if (!b) throw new Error("missing blob");
+      return b;
+    });
+    return { attachments: { get }, get, seen };
+  }
+
+  it("deadline math: a late turn (deadline + token refresh + send timeout) fits the route's maxDuration", () => {
+    expect(tickMaxDuration).toBe(90);
+    expect(TICK_BUDGET_MS).toBe(tickMaxDuration * 1000);
+    expect(DEFAULT_DEADLINE_MS + TOKEN_REFRESH_MS + SEND_TIMEOUT_MS).toBeLessThanOrEqual(TICK_BUDGET_MS);
+    expect(ATTACHMENT_MIN_REMAINING_MS).toBe(30_000);
+    expect(ATTACHMENT_MIN_REMAINING_MS).toBeGreaterThanOrEqual(SEND_ATTACHMENT_TIMEOUT_MS);
+    // An attachment send starts only with >= 30 s left after the token refresh and the T2 margin.
+    expect(TOKEN_REFRESH_MS + SEND_ATTACHMENT_TIMEOUT_MS + RECORD_MARGIN_MS).toBeLessThan(TICK_BUDGET_MS);
+  });
+
+  it("sends through the media path: multipart/mixed with the files, footer and headers intact", async () => {
+    const s = await seed({ html: "<p>Hi {{first_name}}</p>" });
+    await attach(s.campaignId, [
+      { name: "Q1 deck.pdf", bytes: PDF, mime: "application/pdf" },
+      { name: "chart.png", bytes: PNG, mime: "image/png" },
+    ]);
+    const f = fakeSender();
+    const a = fetcher();
+    const r = await runTick(deps(f.senderFor, { attachments: a.attachments }));
+    expect(r).toMatchObject({ processed: 1, sent: 1, failed: 0, unknown: 0 });
+    expect(f.calls).toHaveLength(1);
+    expect(f.calls[0]).toMatchObject({ kind: "send", media: true });
+    const mime = decodeMime(f.calls[0].raw);
+    expect(mime).toMatch(/Content-Type: multipart\/mixed/i);
+    expect(mime).toMatch(/Content-Type: multipart\/alternative/i);
+    expect(mime).toContain("List-Unsubscribe: <mailto:rita@vigor.test?subject=unsubscribe>, <https://test.invalid/u/");
+    expect(mime).toContain("List-Unsubscribe-Post: List-Unsubscribe=One-Click");
+    expect(mime).toMatch(/Content-Disposition: attachment; filename="?Q1 deck\.pdf"?/);
+    expect(mime).toMatch(/Content-Type: image\/png; name=chart\.png/);
+    expect(mime).toContain(PDF.toString("base64").slice(0, 40));
+    const m = await msg(s.messageId);
+    expect(m.status).toBe("sent");
+    // body_text is still the text part only (Task 13).
+    expect(m.body_text).toContain("Vigor Launchpad, 1 Main St, Springfield");
+    expect(m.body_text).not.toContain("JVBERi0"); // no base64 file content
+  });
+
+  it("warms the cache BEFORE the claim transaction: no lock held and nothing 'sending' while downloading", async () => {
+    const s = await seed();
+    await attach(s.campaignId, [{ name: "deck.pdf", bytes: PDF, mime: "application/pdf" }]);
+    const a = fetcher();
+    const f = fakeSender();
+    await runTick(deps(f.senderFor, { attachments: a.attachments }));
+    expect(a.seen).toEqual([{ sha: sha(PDF), advisoryLocks: 0, sending: 0 }]);
+    expect(f.calls).toHaveLength(1);
+    expect((await events("message.sent")).length).toBe(1);
+  });
+
+  it("draft mode uses drafts.create through the media path", async () => {
+    const s = await seed({ mode: "draft" });
+    await attach(s.campaignId, [{ name: "deck.pdf", bytes: PDF, mime: "application/pdf" }]);
+    const f = fakeSender();
+    const r = await runTick(deps(f.senderFor, { attachments: fetcher().attachments }));
+    expect(r.drafted).toBe(1);
+    expect(f.calls[0]).toMatchObject({ kind: "draft", media: true });
+    expect(await msg(s.messageId)).toMatchObject({ status: "drafted" });
+  });
+
+  it("at most ONE message with attachments per tick; plain messages still go out", async () => {
+    const owner2 = await createUser("rep2@vigor.test");
+    await pool.query("update profiles set full_name = 'Sam Rep' where id = $1", [owner2]);
+    const mb2 = await createMailbox(owner2, { email: "sam@vigor.test" });
+    const owner3 = await createUser("rep3@vigor.test");
+    await pool.query("update profiles set full_name = 'Lee Rep' where id = $1", [owner3]);
+    const mb3 = await createMailbox(owner3, { email: "lee@vigor.test" });
+    const s1 = await seed();
+    const s2 = await seed({ owner: owner2, mailbox: mb2 });
+    const s3 = await seed({ owner: owner3, mailbox: mb3 });
+    await attach(s1.campaignId, [{ name: "deck.pdf", bytes: PDF, mime: "application/pdf" }]);
+    await attach(s2.campaignId, [{ name: "deck.pdf", bytes: PDF, mime: "application/pdf" }]);
+    const f = fakeSender();
+    const a = fetcher();
+    const r = await runTick(deps(f.senderFor, { attachments: a.attachments }));
+    expect(f.calls.filter((c) => c.media)).toHaveLength(1);
+    expect(f.calls.filter((c) => !c.media)).toHaveLength(1);
+    expect(r.sent).toBe(2);
+    expect(r.skipped.attachments_busy).toBe(1);
+    expect(a.get).toHaveBeenCalledTimes(1); // the second never downloads
+    const statuses = await Promise.all([s1, s2, s3].map(async (s) => (await msg(s.messageId)) as Record<string, unknown>));
+    const waiting = statuses.filter((m) => m.status === "queued");
+    expect(waiting).toHaveLength(1);
+    // Released untouched: no claim, no attempt used, no gap reserved.
+    expect(waiting[0]).toMatchObject({ claimed_at: null, attempt: 0 });
+    expect((await events("message.claimed")).length).toBe(2);
+  });
+
+  it("releases without sending when less than 30 s of tick time is left (no Gmail call, no download)", async () => {
+    const s = await seed();
+    await attach(s.campaignId, [{ name: "deck.pdf", bytes: PDF, mime: "application/pdf" }]);
+    const f = fakeSender();
+    const a = fetcher();
+    // Remaining = budget - token refresh - T2 margin - elapsed < 30 s.
+    const budgetMs = TOKEN_REFRESH_MS + RECORD_MARGIN_MS + ATTACHMENT_MIN_REMAINING_MS - 1;
+    const r = await runTick(deps(f.senderFor, { attachments: a.attachments, budgetMs }));
+    expect(f.calls).toHaveLength(0);
+    expect(a.get).not.toHaveBeenCalled();
+    expect(r.skipped.deadline).toBe(1);
+    expect(r.processed).toBe(0);
+    expect(await msg(s.messageId)).toMatchObject({ status: "queued", claimed_at: null, attempt: 0 });
+    const [mb] = await q<{ next_send_at: Date | null }>("select next_send_at from mailboxes where id = $1", [mailboxId]);
+    expect(mb.next_send_at).toBeNull();
+  });
+
+  it("a plain message is not held back by the attachment time rule", async () => {
+    await seed();
+    const f = fakeSender();
+    const r = await runTick(deps(f.senderFor, { budgetMs: TOKEN_REFRESH_MS + RECORD_MARGIN_MS + ATTACHMENT_MIN_REMAINING_MS - 1 }));
+    expect(r.sent).toBe(1);
+  });
+
+  it("NO_RETRY: a timeout on the media send leaves the message 'unknown' and it is never sent again", async () => {
+    const s = await seed();
+    await attach(s.campaignId, [{ name: "deck.pdf", bytes: PDF, mime: "application/pdf" }]);
+    const f = fakeSender();
+    f.state.fail = () => new GmailSendError("timeout of 30000ms exceeded", undefined, undefined, "ECONNABORTED");
+    const a = fetcher();
+    const r = await runTick(deps(f.senderFor, { attachments: a.attachments }));
+    expect(r.unknown).toBe(1);
+    expect(f.calls).toHaveLength(1);
+    expect(await msg(s.messageId)).toMatchObject({ status: "unknown" });
+    // The gap is re-reserved from completion (review C1).
+    const [mb] = await q<{ next_send_at: Date }>("select next_send_at from mailboxes where id = $1", [mailboxId]);
+    expect(mb.next_send_at.getTime()).toBeGreaterThan(Date.now() + 20_000);
+    f.state.fail = undefined;
+    await pool.query("update mailboxes set next_send_at = null");
+    await runTick(deps(f.senderFor, { attachments: a.attachments }));
+    expect(f.calls).toHaveLength(1);
+  });
+
+  it("a blob that fails verification is never sent: nothing claimed, mailbox parked briefly, audited", async () => {
+    const s = await seed();
+    await attach(s.campaignId, [{ name: "deck.pdf", bytes: PDF, mime: "application/pdf" }]);
+    const f = fakeSender();
+    const a = fetcher(() => new AttachmentIntegrityError("attachment blob sha256 mismatch"));
+    const before = Date.now();
+    const r = await runTick(deps(f.senderFor, { attachments: a.attachments }));
+    expect(f.calls).toHaveLength(0);
+    expect(r.skipped.attachments_unavailable).toBe(1);
+    expect(r.errored).toBe(0);
+    expect(await msg(s.messageId)).toMatchObject({ status: "queued", claimed_at: null, attempt: 0 });
+    const [mb] = await q<{ next_send_at: Date }>("select next_send_at from mailboxes where id = $1", [mailboxId]);
+    expect(mb.next_send_at.getTime()).toBeGreaterThanOrEqual(before + 4 * 60_000);
+    const ev = await events("mailbox.attachments_unavailable");
+    expect(ev).toEqual([{ entity_id: mailboxId, payload: { error: "AttachmentIntegrityError" } }]);
+  });
+
+  it("suppression is re-checked before any download: a suppressed contact is cancelled, nothing fetched", async () => {
+    const s = await seed();
+    await attach(s.campaignId, [{ name: "deck.pdf", bytes: PDF, mime: "application/pdf" }]);
+    await q("insert into suppressions (kind, value, reason) values ('email', $1, 'manual')", [s.email]);
+    const f = fakeSender();
+    const a = fetcher();
+    const r = await runTick(deps(f.senderFor, { attachments: a.attachments }));
+    expect(r.cancelled).toBe(1);
+    expect(a.get).not.toHaveBeenCalled();
+    expect(f.calls).toHaveLength(0);
+  });
+
+  it("refuses a message that would exceed 24 MB encoded (fails, no Gmail call)", async () => {
+    const s = await seed();
+    const big1 = Buffer.concat([Buffer.from("%PDF-"), Buffer.alloc(9 * 1024 * 1024, 1)]);
+    const big2 = Buffer.concat([Buffer.from("%PDF-"), Buffer.alloc(9 * 1024 * 1024, 2)]);
+    // The 0012 trigger allows 17 MB; the fixture bypasses it to reach the MIME guard.
+    await attach(s.campaignId, [
+      { name: "a.pdf", bytes: big1, mime: "application/pdf" },
+      { name: "b.pdf", bytes: big2, mime: "application/pdf" },
+    ]);
+    const blobs = new Map([big1, big2].map((b) => [sha(b), b]));
+    const f = fakeSender();
+    const r = await runTick(deps(f.senderFor, { attachments: { get: async (x: string) => blobs.get(x)! } }));
+    expect(f.calls).toHaveLength(0);
+    expect(r.failed).toBe(1);
+    expect(await msg(s.messageId)).toMatchObject({ status: "failed", error: "mime_invalid:message exceeds 24 MB once encoded" });
   });
 });
