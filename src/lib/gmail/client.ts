@@ -1,3 +1,4 @@
+import { Readable } from "node:stream";
 import { google } from "googleapis";
 import { COMPOSE_SCOPE, refreshAccessToken } from "./oauth";
 import { TokenDecryptError, decryptToken, tokenAad } from "./token-crypto";
@@ -8,6 +9,15 @@ export interface Sender {
   send(raw: string, threadId?: string): Promise<{ id: string; threadId: string }>;
   createDraft(
     raw: string,
+    threadId?: string,
+  ): Promise<{ id: string; messageId: string; threadId: string }>;
+  /**
+   * Task 14: a message with attachments, as RFC 822 bytes, through Gmail's media upload endpoint
+   * (uploadType=multipart: one request, no resumable session). Same at-most-once rules as send.
+   */
+  sendMime(rfc822: Buffer, threadId?: string): Promise<{ id: string; threadId: string }>;
+  createDraftMime(
+    rfc822: Buffer,
     threadId?: string,
   ): Promise<{ id: string; messageId: string; threadId: string }>;
 }
@@ -151,6 +161,42 @@ export const NO_RETRY = { retry: false, retryConfig: { retry: 0, noResponseRetri
  */
 export const SEND_TIMEOUT_MS = 20_000;
 export const SEND_OPTS = { ...NO_RETRY, timeout: SEND_TIMEOUT_MS } as const;
+/**
+ * Task 14: a message with attachments (up to 24 MB) gets 30 s, still with no retry. The tick only
+ * starts one when at least this much time is left (ATTACHMENT_MIN_REMAINING_MS) and the route's
+ * maxDuration covers it. A timeout or kill leaves the message `unknown`, never retried.
+ */
+export const SEND_ATTACHMENT_TIMEOUT_MS = 30_000;
+export const SEND_MEDIA_OPTS = { ...NO_RETRY, timeout: SEND_ATTACHMENT_TIMEOUT_MS } as const;
+
+/**
+ * googleapis turns `media` plus a (non-empty-object) requestBody into ONE multipart/related request
+ * to /upload/gmail/v1/... with uploadType=multipart (googleapis-common createAPIRequest). The body
+ * is a stream because googleapis pipes non-string bodies; a fresh stream per call also means a
+ * stray retry could never resend it.
+ */
+export function mediaSendParams(rfc822: Buffer, threadId?: string) {
+  return {
+    userId: "me",
+    requestBody: threadId !== undefined ? { threadId } : {},
+    media: { mimeType: "message/rfc822", body: Readable.from([rfc822]) },
+  };
+}
+
+export function mediaDraftParams(rfc822: Buffer, threadId?: string) {
+  return {
+    userId: "me",
+    requestBody: { message: threadId !== undefined ? { threadId } : {} },
+    media: { mimeType: "message/rfc822", body: Readable.from([rfc822]) },
+  };
+}
+
+type DraftData = { id?: string | null; message?: { id?: string | null; threadId?: string | null } | null };
+const draftIds = (d: DraftData) => ({
+  id: d.id as string,
+  messageId: d.message?.id as string,
+  threadId: d.message?.threadId as string,
+});
 
 function decodeKey(b64: string | undefined): { client_email: string; private_key: string } {
   if (!b64) throw new GmailConfigError("GOOGLE_SA_KEY_B64 is not set");
@@ -229,6 +275,24 @@ export function gmailSenderFor(
           messageId: res.data.message?.id as string,
           threadId: res.data.message?.threadId as string,
         };
+      } catch (err) {
+        throw wrap(err);
+      }
+    },
+    async sendMime(rfc822, threadId) {
+      const api = client();
+      try {
+        const res = await api.users.messages.send(mediaSendParams(rfc822, threadId), SEND_MEDIA_OPTS);
+        return { id: res.data.id as string, threadId: res.data.threadId as string };
+      } catch (err) {
+        throw wrap(err);
+      }
+    },
+    async createDraftMime(rfc822, threadId) {
+      const api = client();
+      try {
+        const res = await api.users.drafts.create(mediaDraftParams(rfc822, threadId), SEND_MEDIA_OPTS);
+        return draftIds(res.data);
       } catch (err) {
         throw wrap(err);
       }
@@ -312,6 +376,25 @@ export function oauthSenderFor(
         throw sendErrorOf(err);
       }
     },
+    async sendMime(rfc822, threadId) {
+      const api = await gmailFor();
+      try {
+        const res = await api.users.messages.send(mediaSendParams(rfc822, threadId), SEND_MEDIA_OPTS);
+        return { id: res.data.id as string, threadId: res.data.threadId as string };
+      } catch (err) {
+        throw sendErrorOf(err);
+      }
+    },
+    async createDraftMime(rfc822, threadId) {
+      if (auth.scopes && !auth.scopes.includes(COMPOSE_SCOPE)) throw new GmailAuthError("insufficient_scope", true);
+      const api = await gmailFor(COMPOSE_SCOPE);
+      try {
+        const res = await api.users.drafts.create(mediaDraftParams(rfc822, threadId), SEND_MEDIA_OPTS);
+        return draftIds(res.data);
+      } catch (err) {
+        throw sendErrorOf(err);
+      }
+    },
   };
 }
 
@@ -328,6 +411,14 @@ export function dryRunSender(log: (e: object) => void): Sender {
     },
     async createDraft(raw, threadId) {
       log({ kind: "draft", bytes: bytes(raw), threadId });
+      return { id: next(), messageId: next(), threadId: threadId ?? next() };
+    },
+    async sendMime(rfc822, threadId) {
+      log({ kind: "send", bytes: rfc822.length, threadId, attachments: true });
+      return { id: next(), threadId: threadId ?? next() };
+    },
+    async createDraftMime(rfc822, threadId) {
+      log({ kind: "draft", bytes: rfc822.length, threadId, attachments: true });
       return { id: next(), messageId: next(), threadId: threadId ?? next() };
     },
   };

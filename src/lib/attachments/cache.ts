@@ -1,0 +1,132 @@
+import { createHash, randomUUID } from "node:crypto";
+import { mkdir, open, readdir, readFile, rename, stat, unlink, utimes } from "node:fs/promises";
+import path from "node:path";
+import type { Readable } from "node:stream";
+import { ATTACHMENT_LIMITS } from "./limits";
+
+/**
+ * Per-instance cache of attachment blobs for the send path (Task 14). Most emails of a campaign
+ * carry the same files, so a warm function instance downloads each blob from Storage once instead
+ * of once per email (Supabase egress). Correctness never depends on the cache: every read, hit or
+ * miss, is checked against its sha256 before use, and a bad file is deleted.
+ */
+
+/** The blob could not be used (hash mismatch, too large): nothing was sent. Never a send outcome. */
+export class AttachmentIntegrityError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "AttachmentIntegrityError";
+  }
+}
+
+export type BlobSource = (sha256: string, signal?: AbortSignal) => Promise<Readable | AsyncIterable<Uint8Array>>;
+
+export interface AttachmentCache {
+  readonly dir: string;
+  readonly maxBytes: number;
+  /** The verified bytes of blobs/<sha256>. */
+  get(sha256: string, signal?: AbortSignal): Promise<Buffer>;
+  stats(): { hits: number; misses: number };
+}
+
+export const CACHE_DIR = "/tmp/vigor-att";
+export const CACHE_MAX_BYTES = 200 * 1024 * 1024;
+const SHA = /^[0-9a-f]{64}$/;
+const TMP_PREFIX = ".tmp-";
+
+const digest = (b: Buffer) => createHash("sha256").update(b).digest("hex");
+
+export function createAttachmentCache(opts: {
+  source: BlobSource;
+  dir?: string;
+  maxBytes?: number;
+  log?: (event: string, data: object) => void;
+}): AttachmentCache {
+  const dir = opts.dir ?? CACHE_DIR;
+  const maxBytes = opts.maxBytes ?? CACHE_MAX_BYTES;
+  const log = opts.log ?? ((e, d) => console.info(e, d));
+  const counts = { hits: 0, misses: 0 };
+
+  async function readVerified(file: string, sha: string): Promise<Buffer | null> {
+    let buf: Buffer;
+    try {
+      buf = await readFile(file);
+    } catch {
+      return null;
+    }
+    if (digest(buf) === sha) return buf;
+    await unlink(file).catch(() => undefined);
+    return null;
+  }
+
+  async function evict(keep: string): Promise<void> {
+    const entries = await readdir(dir).catch(() => [] as string[]);
+    const files: { name: string; size: number; used: number }[] = [];
+    for (const name of entries) {
+      if (!SHA.test(name)) continue;
+      const s = await stat(path.join(dir, name)).catch(() => null);
+      if (s) files.push({ name, size: s.size, used: Math.max(s.atimeMs, s.mtimeMs) });
+    }
+    let total = files.reduce((a, f) => a + f.size, 0);
+    files.sort((a, b) => a.used - b.used);
+    for (const f of files) {
+      if (total <= maxBytes) break;
+      if (f.name === keep) continue;
+      await unlink(path.join(dir, f.name)).catch(() => undefined);
+      total -= f.size;
+    }
+  }
+
+  async function download(sha: string, file: string, signal?: AbortSignal): Promise<Buffer> {
+    await mkdir(dir, { recursive: true });
+    const tmp = path.join(dir, `${TMP_PREFIX}${randomUUID()}`);
+    const fh = await open(tmp, "wx");
+    let ok = false;
+    try {
+      const hash = createHash("sha256");
+      const chunks: Buffer[] = [];
+      let size = 0;
+      for await (const chunk of await opts.source(sha, signal)) {
+        const c = Buffer.from(chunk as Uint8Array);
+        size += c.length;
+        if (size > ATTACHMENT_LIMITS.maxFileBytes) throw new AttachmentIntegrityError("attachment blob exceeds 15 MB");
+        hash.update(c);
+        chunks.push(c);
+        await fh.write(c);
+      }
+      if (hash.digest("hex") !== sha) throw new AttachmentIntegrityError("attachment blob sha256 mismatch");
+      await fh.close();
+      await rename(tmp, file); // atomic: readers see the whole file or none
+      ok = true;
+      return Buffer.concat(chunks, size);
+    } finally {
+      if (!ok) {
+        await fh.close().catch(() => undefined);
+        await unlink(tmp).catch(() => undefined);
+      }
+    }
+  }
+
+  return {
+    dir,
+    maxBytes,
+    async get(sha, signal) {
+      if (!SHA.test(sha)) throw new AttachmentIntegrityError("attachment id must be a sha256 hex digest");
+      const file = path.join(dir, sha);
+      const cached = await readVerified(file, sha);
+      if (cached) {
+        counts.hits++;
+        const now = new Date();
+        await utimes(file, now, now).catch(() => undefined);
+        log("attachments.cache", { ...counts });
+        return cached;
+      }
+      counts.misses++;
+      const buf = await download(sha, file, signal);
+      await evict(sha);
+      log("attachments.cache", { ...counts });
+      return buf;
+    },
+    stats: () => ({ ...counts }),
+  };
+}

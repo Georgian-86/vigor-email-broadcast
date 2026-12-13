@@ -12,6 +12,7 @@ import {
   removeSuppression,
 } from "@/lib/admin/suppressions";
 import { closeDb, createUser, resetDb } from "../helpers/db";
+import { NO_MEDIA } from "../helpers/sender";
 
 const ENV = {
   ALLOWED_DOMAIN: "vigor.test",
@@ -223,6 +224,7 @@ describe("testMailbox", () => {
     const raws: string[] = [];
     const sender: Sender = {
       dryRun: false,
+      ...NO_MEDIA,
       async send(raw) {
         raws.push(raw);
         return { id: "gm_1", threadId: "th_1" };
@@ -289,6 +291,7 @@ describe("testMailbox", () => {
       env: { ...ENV, SENDING_ENABLED: "true", VERCEL_ENV: "production" },
       senderFor: () => ({
         dryRun: false,
+        ...NO_MEDIA,
         send: async () => {
           throw new GmailAuthError("invalid_grant", true);
         },
@@ -320,6 +323,7 @@ describe("testMailbox", () => {
       env: { ...ENV, SENDING_ENABLED: "true", VERCEL_ENV: "production" },
       senderFor: () => ({
         dryRun: false,
+        ...NO_MEDIA,
         send: async () => {
           throw new GmailAuthError("invalid_grant", true);
         },
@@ -349,6 +353,7 @@ describe("testMailbox", () => {
       env: { ...ENV, SENDING_ENABLED: "true", VERCEL_ENV: "production" },
       senderFor: () => ({
         dryRun: false,
+        ...NO_MEDIA,
         send: async () => {
           // The owner reconnects while the (old) grant is being used.
           await pool.query("update mailboxes set oauth_status = 'connected', oauth_connected_at = now() where id = $1", [id]);
@@ -379,6 +384,7 @@ describe("testMailbox", () => {
       env: { ...ENV, SENDING_ENABLED: "true", VERCEL_ENV: "production" },
       senderFor: () => ({
         dryRun: false,
+        ...NO_MEDIA,
         send: async () => {
           throw new GmailAuthError("invalid_grant", true);
         },
@@ -397,6 +403,7 @@ describe("testMailbox", () => {
       env: live,
       senderFor: () => ({
         dryRun: false,
+        ...NO_MEDIA,
         send: async () => {
           throw new GmailAuthError("unauthorized_client");
         },

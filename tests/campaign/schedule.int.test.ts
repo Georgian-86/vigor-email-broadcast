@@ -44,6 +44,14 @@ function fakeSender() {
       sent.push(mb);
       return { id: `dr_${sent.length}`, messageId: `gm_${sent.length}`, threadId: `th_${sent.length}` };
     },
+    async sendMime() {
+      sent.push(mb);
+      return { id: `gm_${sent.length}`, threadId: `th_${sent.length}` };
+    },
+    async createDraftMime() {
+      sent.push(mb);
+      return { id: `dr_${sent.length}`, messageId: `gm_${sent.length}`, threadId: `th_${sent.length}` };
+    },
   });
   return { sent, senderFor };
 }

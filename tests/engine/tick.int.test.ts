@@ -7,6 +7,7 @@ import { DEFAULT_DEADLINE_MS, assertTickConfig, hasDueWork, runTick, type TickDe
 import { POST } from "@/app/api/engine/tick/route";
 import { isPublicPath } from "@/lib/auth/paths";
 import { closeDb, createCampaignWithMessage, createMailbox, createUser, resetDb } from "../helpers/db";
+import { NO_MEDIA } from "../helpers/sender";
 
 const ENV = {
   ALLOWED_DOMAIN: "vigor.test",
@@ -22,7 +23,7 @@ let ownerId: string;
 let mailboxId: string;
 let mailboxEmail: string;
 
-type Call = { kind: "send" | "draft"; mailbox: string; raw: string; threadId?: string };
+type Call = { kind: "send" | "draft"; mailbox: string; raw: string; threadId?: string; media?: boolean };
 
 /** Records every call; `fail` (if set) is thrown instead of returning ids. */
 function fakeSender(opts: { dryRun?: boolean } = {}) {
@@ -39,6 +40,19 @@ function fakeSender(opts: { dryRun?: boolean } = {}) {
     },
     async createDraft(raw, threadId) {
       calls.push({ kind: "draft", mailbox, raw, threadId });
+      if (state.fail) throw state.fail();
+      n++;
+      return { id: `dr_${n}`, messageId: `gm_${n}`, threadId: `th_${n}` };
+    },
+    // Task 14: media calls get the RFC 822 bytes; recorded base64url-encoded like `raw`.
+    async sendMime(rfc822, threadId) {
+      calls.push({ kind: "send", mailbox, raw: rfc822.toString("base64url"), threadId, media: true });
+      if (state.fail) throw state.fail();
+      n++;
+      return { id: `gm_${n}`, threadId: `th_${n}` };
+    },
+    async createDraftMime(rfc822, threadId) {
+      calls.push({ kind: "draft", mailbox, raw: rfc822.toString("base64url"), threadId, media: true });
       if (state.fail) throw state.fail();
       n++;
       return { id: `dr_${n}`, messageId: `gm_${n}`, threadId: `th_${n}` };
@@ -464,6 +478,7 @@ describe("runTick: caps and gap (checked before claim)", () => {
     const sendCalled = new Promise<void>((r) => (called = r));
     const slow = (mailbox: string): Sender => ({
       dryRun: false,
+      ...NO_MEDIA,
       send: async () => {
         calls.push(mailbox);
         called();
@@ -1464,6 +1479,7 @@ describe("per-user OAuth mailboxes", () => {
       email === mailboxEmail
         ? {
             dryRun: false,
+            ...NO_MEDIA,
             send: async () => {
               throw new GmailAuthError("invalid_grant", true);
             },
@@ -1624,6 +1640,7 @@ describe("per-user OAuth mailboxes", () => {
 
   const failingSender = (onSend?: () => Promise<void>): Sender => ({
     dryRun: false,
+    ...NO_MEDIA,
     send: async () => {
       await onSend?.();
       throw new GmailAuthError("invalid_grant", true);

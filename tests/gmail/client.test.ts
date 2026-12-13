@@ -608,3 +608,85 @@ describe("senderFromEnv with oauth auth", () => {
     expect(new GmailAuthError("invalid_grant").mailboxScoped).toBe(false);
   });
 });
+
+describe("media upload path for messages with attachments (Task 14)", () => {
+  // uploadType=multipart (one request), message/rfc822 body, NO_RETRY, 30 s timeout. No resumable upload.
+  const MEDIA_OPTS = { ...NO_RETRY, timeout: 30_000 };
+  const RFC822 = Buffer.from("From: a@vigor.com\r\nTo: b@example.com\r\nSubject: s\r\n\r\nhi\r\n");
+  const SEND_SCOPE = "https://www.googleapis.com/auth/gmail.send";
+  const COMPOSE_SCOPE = "https://www.googleapis.com/auth/gmail.compose";
+  const encKey = randomBytes(32).toString("base64");
+  const env = { SENDING_ENABLED: "true", GOOGLE_OAUTH_CLIENT_ID: "cid", GOOGLE_OAUTH_CLIENT_SECRET: "cs", GMAIL_TOKEN_ENC_KEY: encKey };
+  const auth = {
+    mode: "oauth" as const,
+    mailboxId: "mb-1",
+    status: "connected" as const,
+    refreshTokenEnc: encryptToken("RT", "mb-1:a@vigor.com", env),
+    scopes: [SEND_SCOPE, COMPOSE_SCOPE],
+  };
+  const okFetch = () =>
+    (async () =>
+      new Response(JSON.stringify({ access_token: "AT", scope: `${SEND_SCOPE} ${COMPOSE_SCOPE}` }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      })) as unknown as typeof fetch;
+
+  const bodyOf = async (call: unknown[]) => {
+    const media = (call[0] as { media: { mimeType: string; body: AsyncIterable<Buffer> } }).media;
+    const chunks: Buffer[] = [];
+    for await (const c of media.body) chunks.push(Buffer.from(c));
+    return { mimeType: media.mimeType, bytes: Buffer.concat(chunks) };
+  };
+
+  it("DWD sendMime: messages.send with media message/rfc822, a JSON part, NO_RETRY and the 30 s timeout", async () => {
+    send.mockResolvedValue({ data: { id: "m1", threadId: "t1" } });
+    const s = gmailSenderFor("a@vigor.com", allowed);
+    await expect(s.sendMime(RFC822)).resolves.toEqual({ id: "m1", threadId: "t1" });
+    expect(send).toHaveBeenCalledTimes(1);
+    const [params, opts] = send.mock.calls[0];
+    expect(params).toMatchObject({ userId: "me", requestBody: {} });
+    expect(params).not.toHaveProperty("requestBody.raw");
+    expect(opts).toEqual(MEDIA_OPTS);
+    expect(await bodyOf(send.mock.calls[0])).toEqual({ mimeType: "message/rfc822", bytes: RFC822 });
+  });
+
+  it("DWD createDraftMime: drafts.create with media and threadId in the JSON part", async () => {
+    draftsCreate.mockResolvedValue({ data: { id: "d1", message: { id: "m9", threadId: "t9" } } });
+    const s = gmailSenderFor("a@vigor.com", allowed);
+    await expect(s.createDraftMime(RFC822, "T")).resolves.toEqual({ id: "d1", messageId: "m9", threadId: "t9" });
+    const [params, opts] = draftsCreate.mock.calls[0];
+    expect(params).toMatchObject({ userId: "me", requestBody: { message: { threadId: "T" } } });
+    expect(opts).toEqual(MEDIA_OPTS);
+    expect((await bodyOf(draftsCreate.mock.calls[0])).bytes).toEqual(RFC822);
+  });
+
+  it("OAuth sendMime and createDraftMime: refresh, then one media call each", async () => {
+    send.mockResolvedValue({ data: { id: "m1", threadId: "t1" } });
+    draftsCreate.mockResolvedValue({ data: { id: "d1", message: { id: "m9", threadId: "t9" } } });
+    const s = oauthSenderFor("a@vigor.com", allowed, auth, env, okFetch());
+    await s.sendMime(RFC822);
+    await s.createDraftMime(RFC822);
+    expect(send.mock.calls[0][1]).toEqual(MEDIA_OPTS);
+    expect(draftsCreate.mock.calls[0][1]).toEqual(MEDIA_OPTS);
+    expect(setCredentials).toHaveBeenCalledWith({ access_token: "AT" });
+  });
+
+  it("a timeout on the media call is a GmailSendError with no status (ambiguous -> unknown), one attempt", async () => {
+    send.mockRejectedValue(Object.assign(new Error("timeout of 30000ms exceeded"), { code: "ECONNABORTED" }));
+    const s = oauthSenderFor("a@vigor.com", allowed, auth, env, okFetch());
+    const err = await s.sendMime(RFC822).catch((e) => e);
+    expect(err).toBeInstanceOf(GmailSendError);
+    expect(err.status).toBeUndefined();
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it("dry-run sender logs bytes only for media sends", async () => {
+    const log = vi.fn();
+    const s = dryRunSender(log);
+    const r = await s.sendMime(RFC822);
+    expect(r.id).toMatch(/^dry_/);
+    await s.createDraftMime(RFC822);
+    expect(log).toHaveBeenCalledWith({ kind: "send", bytes: RFC822.length, threadId: undefined, attachments: true });
+    expect(log).toHaveBeenCalledWith({ kind: "draft", bytes: RFC822.length, threadId: undefined, attachments: true });
+  });
+});

@@ -1,5 +1,6 @@
 import MailComposer from "nodemailer/lib/mail-composer";
 import addressparser from "nodemailer/lib/addressparser";
+import { ATTACHMENT_LIMITS, isAttachmentMime } from "@/lib/attachments/limits";
 import { escapeHtml, plainTextToHtml } from "./plain-html";
 
 export type OutgoingMail = {
@@ -22,8 +23,18 @@ export type OutgoingMail = {
   inReplyTo?: string;
   references?: string;
   messageId: string;
+  /**
+   * Task 14: template attachments (verified bytes from the attachment cache). The text, HTML,
+   * signature and footer are unchanged; the files go after them in multipart/mixed.
+   */
   attachments?: { filename: string; contentType: string; content: Buffer }[];
 };
+
+/**
+ * Largest encoded message accepted (Task 14). Gmail's limit is 25 MB; 17 MB of files base64-encode
+ * to about 23 MB, which leaves room for the text, HTML and headers.
+ */
+export const MAX_ENCODED_BYTES = 24 * 1024 * 1024;
 
 export class MimeError extends Error {
   constructor(message: string) {
@@ -79,6 +90,27 @@ export async function buildMime(m: OutgoingMail): Promise<string> {
  * and postal address). The tick stores that text as messages.body_text for the recent-contact preview.
  */
 export async function buildMimeWithText(m: OutgoingMail): Promise<{ raw: string; text: string }> {
+  const { rfc822, text } = await buildMimeMessage(m);
+  return { raw: rfc822.toString("base64url"), text };
+}
+
+function assertAttachments(list: OutgoingMail["attachments"]): void {
+  if (!list?.length) return;
+  if (list.length > ATTACHMENT_LIMITS.maxFiles) throw new MimeError("too many attachments");
+  for (const a of list) {
+    // Filenames are sanitised at upload (attachments/filename.ts); refuse anything that slipped by.
+    if (!a.filename || /[\u0000-\u001f\u007f"\\/]/.test(a.filename)) {
+      throw new MimeError("attachment filename must not contain control characters, quotes or slashes");
+    }
+    if (!isAttachmentMime(a.contentType)) throw new MimeError("attachment type must be pdf, png, jpeg or docx");
+  }
+}
+
+/**
+ * buildMimeWithText's message as RFC 822 bytes (not base64url): the Gmail media-upload path sends
+ * these as message/rfc822 (messages with attachments). Refuses anything over MAX_ENCODED_BYTES.
+ */
+export async function buildMimeMessage(m: OutgoingMail): Promise<{ rfc822: Buffer; text: string }> {
   for (const [field, value] of [
     ["to", m.to],
     ["subject", m.subject],
@@ -97,6 +129,7 @@ export async function buildMimeWithText(m: OutgoingMail): Promise<{ raw: string;
     throw new MimeError("postalAddress must not be empty");
   }
   assertHttps(m.unsubscribeUrl);
+  assertAttachments(m.attachments);
   if (!/^mailto:[^\s<>,]+$/i.test(m.unsubscribeMailto)) {
     throw new MimeError("unsubscribeMailto must be a mailto: URI");
   }
@@ -141,6 +174,7 @@ export async function buildMimeWithText(m: OutgoingMail): Promise<{ raw: string;
     })),
   });
 
-  const buf = await composer.compile().build();
-  return { raw: buf.toString("base64url"), text };
+  const rfc822 = await composer.compile().build();
+  if (rfc822.length > MAX_ENCODED_BYTES) throw new MimeError("message exceeds 24 MB once encoded");
+  return { rfc822, text };
 }

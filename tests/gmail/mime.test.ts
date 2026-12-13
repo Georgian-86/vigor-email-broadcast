@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { buildMime, MimeError, type OutgoingMail } from "@/lib/gmail/mime";
+import { buildMime, buildMimeMessage, buildMimeWithText, MAX_ENCODED_BYTES, MimeError, type OutgoingMail } from "@/lib/gmail/mime";
 
 const base: OutgoingMail = {
   from: { name: "Dana Rep", email: "dana@vigor.com" },
@@ -274,5 +274,100 @@ describe("buildMime signature", () => {
   it("an all-whitespace signature text is ignored", async () => {
     const mime = await decode({ ...base, signature: { text: "  \n ", html: "" } });
     expect(mime).not.toContain("-- ");
+  });
+});
+
+describe("buildMimeMessage with attachments (Task 14)", () => {
+  const pdf = Buffer.from("%PDF-1.7\n" + "x".repeat(2000));
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
+  const withAtt = (over: Partial<OutgoingMail> = {}): OutgoingMail => ({
+    ...base,
+    html: "<p>Hi Lead</p>",
+    signature: { text: "Dana Rep\nVigor", html: "<b>Dana Rep</b>" },
+    attachments: [
+      { filename: "deck.pdf", contentType: "application/pdf", content: pdf },
+      { filename: "chart.png", contentType: "image/png", content: png },
+    ],
+    ...over,
+  });
+
+  it("returns the RFC 822 bytes; buildMimeWithText's raw is the same message base64url-encoded", async () => {
+    const m = withAtt();
+    const { rfc822, text } = await buildMimeMessage(m);
+    const viaRaw = await buildMimeWithText(m);
+    expect(viaRaw.text).toBe(text);
+    // Same message (boundaries and the Date header differ between builds, never by much).
+    expect(Math.abs(Buffer.from(viaRaw.raw, "base64url").length - rfc822.length)).toBeLessThan(16);
+  });
+
+  it("is multipart/mixed: text + html (alternative) unchanged, then each file as an attachment", async () => {
+    const { rfc822, text } = await buildMimeMessage(withAtt());
+    const mime = rfc822.toString("utf8");
+    const h = headers(mime);
+    expect(h).toMatch(/Content-Type: multipart\/mixed/i);
+    expect(h).toContain("List-Unsubscribe: <mailto:unsub@vigor.com?subject=unsubscribe>, <https://app.vigor.com/u/TOKEN.abc>");
+    expect(h).toContain("List-Unsubscribe-Post: List-Unsubscribe=One-Click");
+    expect(mime).toMatch(/Content-Type: multipart\/alternative/i);
+    expect(mime).toMatch(/Content-Type: text\/plain/i);
+    expect(mime).toMatch(/Content-Type: text\/html/i);
+    // The plain-text part still carries signature, opt-out line and postal address.
+    expect(text).toContain("-- \nDana Rep\nVigor");
+    expect(text).toContain("unsubscribe here: https://app.vigor.com/u/TOKEN.abc");
+    expect(text).toContain("1 Main St, Springfield, USA");
+    expect(mime).toMatch(/Content-Type: application\/pdf; name=deck\.pdf/i);
+    expect(mime).toMatch(/Content-Disposition: attachment; filename=deck\.pdf/i);
+    expect(mime).toMatch(/Content-Type: image\/png; name=chart\.png/i);
+    expect(mime).toContain(pdf.toString("base64").slice(0, 60));
+    // No tracking: nothing remote was added.
+    expect(mime).not.toMatch(/<img/i);
+  });
+
+  it("encodes a non-ASCII filename safely in the headers", async () => {
+    const { rfc822 } = await buildMimeMessage(
+      withAtt({ attachments: [{ filename: "Präsentation März.pdf", contentType: "application/pdf", content: pdf }] }),
+    );
+    const h = rfc822.toString("utf8").replace(/\r\n[ \t]+/g, " ");
+    const disp = /Content-Disposition: attachment;[^\r\n]*/i.exec(h)?.[0] ?? "";
+    expect(disp).toMatch(/filename\*(0\*)?=utf-8''|filename="?=\?utf-8\?/i);
+    expect(/^[\x20-\x7e]*$/.test(disp)).toBe(true);
+  });
+
+  it("refuses a filename with CR/LF or quotes, and a type outside pdf/png/jpeg/docx", async () => {
+    await expect(
+      buildMimeMessage(withAtt({ attachments: [{ filename: "a\r\nBcc: x@y.com.pdf", contentType: "application/pdf", content: pdf }] })),
+    ).rejects.toBeInstanceOf(MimeError);
+    await expect(
+      buildMimeMessage(withAtt({ attachments: [{ filename: 'a".pdf', contentType: "application/pdf", content: pdf }] })),
+    ).rejects.toBeInstanceOf(MimeError);
+    await expect(
+      buildMimeMessage(withAtt({ attachments: [{ filename: "a.exe", contentType: "application/octet-stream", content: pdf }] })),
+    ).rejects.toBeInstanceOf(MimeError);
+  });
+
+  it("refuses a message whose encoded size exceeds 24 MB", async () => {
+    // 18 MB of attachments base64-encode to ~24.3 MB.
+    const big = Buffer.alloc(9 * 1024 * 1024, 7);
+    await expect(
+      buildMimeMessage(
+        withAtt({
+          attachments: [
+            { filename: "a.pdf", contentType: "application/pdf", content: big },
+            { filename: "b.pdf", contentType: "application/pdf", content: big },
+          ],
+        }),
+      ),
+    ).rejects.toThrow(/24 MB/);
+    // 17 MB (the per-email limit) fits.
+    const ok = Buffer.alloc(8.5 * 1024 * 1024, 7);
+    const { rfc822 } = await buildMimeMessage(
+      withAtt({
+        attachments: [
+          { filename: "a.pdf", contentType: "application/pdf", content: ok },
+          { filename: "b.pdf", contentType: "application/pdf", content: ok },
+        ],
+      }),
+    );
+    expect(rfc822.length).toBeLessThanOrEqual(MAX_ENCODED_BYTES);
+    expect(MAX_ENCODED_BYTES).toBe(24 * 1024 * 1024);
   });
 });
