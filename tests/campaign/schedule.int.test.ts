@@ -81,11 +81,10 @@ async function draft(
   const owner = opts.owner ?? rep;
   const [c] = await q<{ id: string }>(
     `insert into campaigns (owner_id, mailbox_id, name, mode, status, timezone, window_start, window_end, send_days, start_at)
-     values ($1, $2, 'Q1 agencies', 'send', $3, 'UTC', $4, $5, $6, $7) returning id`,
+     values ($1, $2, 'Q1 agencies', 'send', 'draft', 'UTC', $3, $4, $5, $6) returning id`,
     [
       owner,
       opts.mailboxId ?? mailbox,
-      opts.status ?? "draft",
       opts.window?.[0] ?? "00:00",
       opts.window?.[1] ?? "23:59:59",
       opts.sendDays ?? ALL_DAYS,
@@ -102,6 +101,8 @@ async function draft(
     ],
   );
   await q("insert into campaign_steps (campaign_id, step_no, template_id) values ($1, 0, $2)", [c.id, t.id]);
+  // Step 0 is locked outside draft (0013): add it first, then set the status.
+  await q("update campaigns set status = $2 where id = $1", [c.id, opts.status ?? "draft"]);
   const emails: string[] = [];
   for (const contact of opts.contacts ?? [{}, {}, {}]) {
     const email = `p${seq++}@prospect-${seq}.example`;
@@ -134,7 +135,7 @@ afterAll(async () => {
 beforeEach(async () => {
   await pool.query(
     `delete from events; delete from suppressions; delete from messages; delete from campaign_contacts;
-     delete from campaign_steps; delete from attachments; delete from templates; delete from attachment_blobs; delete from campaigns;
+     delete from campaigns; delete from attachments; delete from templates; delete from attachment_blobs;
      delete from contacts; delete from mailboxes; delete from profiles; delete from auth.users`,
   );
   rep = await createUser("rita@vigor.test");

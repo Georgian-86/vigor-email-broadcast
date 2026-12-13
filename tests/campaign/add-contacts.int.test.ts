@@ -36,14 +36,16 @@ async function campaign(
   const mb = opts.mailboxId ?? mailbox;
   const [c] = await q<{ id: string }>(
     `insert into campaigns (owner_id, mailbox_id, name, mode, status, timezone, window_start, window_end, send_days, start_at)
-     values ($1, $2, $3, 'send', $4, 'UTC', '00:00', '23:59:59', $5, $6) returning id`,
-    [owner, mb, `Camp ${seq++}`, opts.status ?? "completed", ALL_DAYS, opts.startAt === undefined ? null : opts.startAt],
+     values ($1, $2, $3, 'send', 'draft', 'UTC', '00:00', '23:59:59', $4, $5) returning id`,
+    [owner, mb, `Camp ${seq++}`, ALL_DAYS, opts.startAt === undefined ? null : opts.startAt],
   );
   const [t] = await q<{ id: string }>(
     "insert into templates (owner_id, name, subject, body_text) values ($1, 'Intro', 'Hello {{first_name}}', $2) returning id",
     [owner, opts.text ?? "Hi {{first_name}}, a note about {{company}}."],
   );
   await q("insert into campaign_steps (campaign_id, step_no, template_id) values ($1, 0, $2)", [c.id, t.id]);
+  // Step 0 is locked outside draft (0013): add it first, then set the status.
+  await q("update campaigns set status = $2 where id = $1", [c.id, opts.status ?? "completed"]);
   for (const co of opts.contacts ?? []) {
     const [cc] = await q<{ id: string }>(
       "insert into campaign_contacts (campaign_id, contact_id) values ($1, $2) returning id",
@@ -77,7 +79,7 @@ afterAll(async () => {
 beforeEach(async () => {
   await pool.query(
     `delete from events; delete from suppressions; delete from messages; delete from campaign_contacts;
-     delete from campaign_steps; delete from templates; delete from campaigns; delete from contacts;
+     delete from campaigns; delete from templates; delete from contacts;
      delete from mailboxes; delete from profiles; delete from auth.users`,
   );
   rep = await createUser("rep@vigor.test");

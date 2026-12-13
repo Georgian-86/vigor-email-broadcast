@@ -135,6 +135,9 @@ export async function setCampaignMode(userId: string, campaignId: string, mode: 
   await withUser(userId, async (c) => {
     const camp = await lockDraft(c, campaignId);
     await c.query("update campaigns set mode = $2 where id = $1", [camp.id, mode]);
+    // Draft-mode campaigns have no follow-ups (no send time to count from; the 0013 guard refuses
+    // adding them), so switching to drafts drops any the rep had set.
+    if (mode === "draft") await c.query("delete from campaign_steps where campaign_id = $1 and step_no > 0", [camp.id]);
   });
 }
 

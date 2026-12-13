@@ -50,7 +50,7 @@ afterAll(async () => {
 beforeEach(async () => {
   await pool.query(
     `delete from events; delete from suppressions; delete from messages; delete from campaign_contacts;
-     delete from campaign_steps; delete from templates; delete from attachment_blobs; delete from campaigns; delete from contacts;
+     delete from campaigns; delete from templates; delete from attachment_blobs; delete from contacts;
      delete from mailboxes; delete from profiles; delete from auth.users`,
   );
   rep = await createUser("rita@vigor.test");

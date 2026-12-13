@@ -34,8 +34,8 @@ afterAll(async () => {
 });
 beforeEach(async () => {
   await pool.query(
-    `delete from events; delete from messages; delete from campaign_contacts; delete from campaign_steps;
-     delete from campaigns; delete from template_attachments; delete from attachment_blobs; delete from templates;
+    `delete from events; delete from messages; delete from campaign_contacts; delete from campaigns;
+     delete from template_attachments; delete from attachment_blobs; delete from templates;
      delete from contacts; delete from mailboxes; delete from profiles; delete from auth.users`,
   );
   owner = await createUser("rep@vigor.test");
@@ -56,10 +56,12 @@ async function upload(m: ReturnType<typeof memoryStore>, bytes: Buffer, filename
 
 async function lock() {
   const c = (await q<{ id: string }>(
-    "insert into campaigns (owner_id, mailbox_id, name, mode, status) values ($1, $2, 'C', 'send', 'running') returning id",
+    "insert into campaigns (owner_id, mailbox_id, name, mode) values ($1, $2, 'C', 'send') returning id",
     [owner, mailbox],
   ))[0].id;
+  // Step 0 is locked outside draft (0013): add it first, then go live.
   await q("insert into campaign_steps (campaign_id, step_no, template_id) values ($1, 0, $2)", [c, tpl]);
+  await q("update campaigns set status = 'running' where id = $1", [c]);
 }
 
 describe("createAttachmentUpload", () => {

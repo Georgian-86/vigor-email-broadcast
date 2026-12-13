@@ -133,15 +133,17 @@ async function seed() {
   // A running campaign with real-looking progress, for the detail screenshots.
   const live = await pool.query<{ id: string }>(
     `insert into campaigns (owner_id, mailbox_id, name, mode, status, timezone, window_start, window_end, send_days, start_at)
-     values ($1, $2, 'Q1 studio outreach', 'send', 'running', 'America/New_York', '09:00', '17:00', '{1,2,3,4,5}',
+     values ($1, $2, 'Q1 studio outreach', 'send', 'draft', 'America/New_York', '09:00', '17:00', '{1,2,3,4,5}',
              now() - interval '2 days') returning id`,
     [userId, mailboxId],
   );
   seeded.live = live.rows[0].id;
+  // Step 0 is locked outside draft (0013), so add it first, then go live.
   await pool.query("insert into campaign_steps (campaign_id, step_no, template_id) values ($1, 0, $2)", [
     seeded.live,
     seeded.liveTemplate,
   ]);
+  await pool.query("update campaigns set status = 'running' where id = $1", [seeded.live]);
   const statuses = ["sent", "sent", "sent", "failed", "queued", "queued"];
   for (const [i, email] of SET_B.entries()) {
     const co = await pool.query<{ id: string }>(

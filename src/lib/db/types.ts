@@ -123,7 +123,8 @@ export interface CampaignStep {
   id: string;
   created_at: Date;
   campaign_id: string;
-  step_no: 0 | 1 | 2 | 3;
+  /** 0 is the first touch; 1..4 are follow-ups (0013). */
+  step_no: 0 | 1 | 2 | 3 | 4;
   template_id: string;
   delay_days: number;
 }
@@ -154,7 +155,8 @@ export interface Message {
   id: string;
   created_at: Date;
   campaign_contact_id: string;
-  step_no: 0 | 1 | 2 | 3;
+  /** 0 is the first touch; 1..4 are follow-ups (0013). */
+  step_no: 0 | 1 | 2 | 3 | 4;
   mailbox_id: string;
   due_at: Date;
   status: MessageStatus;
@@ -170,6 +172,8 @@ export interface Message {
   body_text: string | null;
   /** Set when a rep confirmed re-adding a contact whose latest message was 'unknown'. */
   recent_contact_ack_at: Date | null;
+  /** Follow-ups only: when the engine last found the thread free of replies (0013). */
+  reply_checked_at: Date | null;
 }
 
 export interface AppEvent {

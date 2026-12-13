@@ -23,7 +23,11 @@ export type CampaignErrorCode =
   | "template_invalid"
   | "template_not_owned"
   | "not_addable"
-  | "too_many_contacts";
+  | "too_many_contacts"
+  | "followups_invalid"
+  | "followups_draft_mode"
+  | "followup_attachments"
+  | "not_editable";
 
 /** Says what happened and what to do (design §5). */
 const COPY: Record<CampaignErrorCode, string> = {
@@ -41,6 +45,10 @@ const COPY: Record<CampaignErrorCode, string> = {
   template_not_owned: "A campaign can only use its owner's templates. Pick one of theirs, or duplicate this one into their account.",
   not_addable: "This campaign was cancelled, so contacts cannot be added. Start a new campaign instead.",
   too_many_contacts: "Add at most 2,000 contacts at a time. Split the selection and add the rest next.",
+  followups_invalid: "Check the follow-ups.",
+  followups_draft_mode: "Follow-ups are sent automatically, so they need a campaign that sends. Draft-mode campaigns have none.",
+  followup_attachments: "Follow-ups cannot carry attachments. Pick a template without files, or remove its files first.",
+  not_editable: "This campaign has finished or been cancelled, so its follow-ups cannot change.",
 };
 
 export class CampaignError extends Error {

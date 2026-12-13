@@ -97,13 +97,15 @@ async function seed() {
 
   const live = await pool.query<{ id: string }>(
     `insert into campaigns (owner_id, mailbox_id, name, mode, status, timezone, window_start, window_end, send_days, start_at)
-     values ($1, $2, $3, 'send', 'running', 'America/New_York', '09:00', '17:00', '{1,2,3,4,5}', now()) returning id`,
+     values ($1, $2, $3, 'send', 'draft', 'America/New_York', '09:00', '17:00', '{1,2,3,4,5}', now()) returning id`,
     [userId, mb.rows[0].id, CAMPAIGN_NAMES[1]],
   );
+  // Step 0 is locked outside draft (0013), so add it first, then go live.
   await pool.query("insert into campaign_steps (campaign_id, step_no, template_id) values ($1, 0, $2)", [
     live.rows[0].id,
     seeded.lockedTemplate,
   ]);
+  await pool.query("update campaigns set status = 'running' where id = $1", [live.rows[0].id]);
 }
 
 test.describe.configure({ mode: "serial" });

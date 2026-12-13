@@ -120,7 +120,7 @@ async function seed(
   const c = await createCampaignWithMessage({
     ownerId: opts.owner ?? ownerId,
     mailboxId: mb,
-    campaignStatus: opts.campaignStatus ?? "running",
+    campaignStatus: "draft",
     dueIn: opts.dueIn,
   });
   await pool.query(
@@ -141,6 +141,8 @@ async function seed(
     c.campaignId,
     t[0].id,
   ]);
+  // Step 0 is locked outside draft (0013): add it first, then set the status.
+  await pool.query("update campaigns set status = $2 where id = $1", [c.campaignId, opts.campaignStatus ?? "running"]);
   await pool.query("update contacts set first_name = 'asha', company = 'Acme' where id = $1", [c.contactId]);
   const email = (await q<{ email: string }>("select email from contacts where id = $1", [c.contactId]))[0].email;
   return { ...c, email };
@@ -157,7 +159,7 @@ afterAll(async () => {
 beforeEach(async () => {
   await pool.query(
     `delete from events; delete from suppressions; delete from messages; delete from campaign_contacts;
-     delete from campaign_steps; delete from templates; delete from campaigns; delete from contacts;
+     delete from campaigns; delete from templates; delete from contacts;
      delete from mailboxes; delete from profiles; delete from auth.users`,
   );
   ownerId = await createUser("rep@vigor.test");
