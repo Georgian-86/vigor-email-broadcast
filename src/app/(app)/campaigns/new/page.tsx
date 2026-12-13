@@ -123,7 +123,7 @@ export default async function NewCampaignPage({
     body = (
       <ScheduleStep
         campaignId={camp.id}
-        detectTimezone={fresh && !sendNow && camp.timezone === "UTC"}
+        defaultToIst={fresh && !sendNow && camp.timezone === "UTC"}
         initial={{
           when: fresh || sendNow ? "now" : "later",
           startDate: formatInTimeZone(start, camp.timezone, "yyyy-MM-dd"),

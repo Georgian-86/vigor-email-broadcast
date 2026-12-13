@@ -10,7 +10,7 @@ import { Table, TableBody, TableCell, TableEmpty, TableHead, TableHeader, TableR
 import { requireAdminPage } from "@/lib/auth/require";
 import { PAGE_SIZE, listSuppressions } from "@/lib/admin/queries";
 import type { SuppressionReason } from "@/lib/db/types";
-import { formatInTimeZone } from "date-fns-tz";
+import { formatDateIST } from "@/lib/time/ist";
 import { AddSuppressionDialog, RemoveSuppressionButton, UploadSuppressionsDialog } from "./suppression-tools";
 
 export const metadata = { title: "Suppressions" };
@@ -91,7 +91,7 @@ export default async function SuppressionsPage({
                   </Badge>
                 </TableCell>
                 <TableCell mono className="text-xs whitespace-nowrap text-muted max-md:hidden">
-                  {formatInTimeZone(r.created_at, "UTC", "yyyy-MM-dd")}
+                  {formatDateIST(r.created_at)}
                 </TableCell>
                 <TableCell className="text-right">
                   <RemoveSuppressionButton id={r.id} value={r.value} />

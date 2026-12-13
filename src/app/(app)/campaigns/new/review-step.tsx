@@ -4,7 +4,8 @@ import { Callout } from "@/components/ui/callout";
 import { Stat, StatGroup } from "@/components/ui/stat";
 import { ATTACHMENT_WARNING } from "@/lib/attachments/limits";
 import { estimateSchedule } from "@/lib/campaign/eta";
-import { MODE_LABEL, dayList, formatLocalDay, formatWhen, tzLabel } from "@/lib/campaign/format";
+import { MODE_LABEL, dayList, formatLocalDay, tzLabel } from "@/lib/campaign/format";
+import { formatDateTimeIST } from "@/lib/time/ist";
 import type { CampaignView, ReviewCheck } from "@/lib/campaign/queries";
 import { gapBounds, isAlwaysOpen } from "@/lib/engine/pacing";
 import { ScheduleButton } from "./schedule-button";
@@ -135,7 +136,7 @@ export function ReviewStep({
             </>
           ) : (
             <>
-              <span className="tabular font-mono">{formatWhen(start, camp.timezone)}</span>
+              <span className="tabular font-mono">{formatDateTimeIST(start)}</span>
               {start === now && <span className="text-muted"> (now)</span>}
             </>
           )}

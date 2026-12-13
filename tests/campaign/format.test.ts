@@ -22,7 +22,7 @@ describe("windowSummary", () => {
   it("spells out a working-hours window", () => {
     expect(windowSummary(NY_WORK)).toBe("09:00 to 17:00 (New York), Mon to Fri");
     expect(windowSummary({ ...KOL_SEND_NOW, window_start: "05:00", window_end: "17:00" })).toBe(
-      "05:00 to 17:00 (Kolkata), every day",
+      "05:00 to 17:00 (IST), every day",
     );
   });
 });

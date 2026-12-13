@@ -10,7 +10,8 @@ import { Stat, StatGroup } from "@/components/ui/stat";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { Table, TableBody, TableCell, TableEmpty, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { requireUser } from "@/lib/auth/require";
-import { MODE_LABEL, formatWhen, messageNote, queuedNote, windowSummary } from "@/lib/campaign/format";
+import { MODE_LABEL, messageNote, queuedNote, windowSummary } from "@/lib/campaign/format";
+import { formatDateTimeIST } from "@/lib/time/ist";
 import { getCampaign, recentMessages } from "@/lib/campaign/queries";
 import type { MessageStatus } from "@/lib/db/types";
 import { CampaignControls } from "./campaign-controls";
@@ -122,7 +123,7 @@ export default async function CampaignPage({ params }: { params: Promise<{ id: s
             <div className="flex justify-between gap-4">
               <dt className="text-muted">Starts</dt>
               <dd className="tabular font-mono text-text">
-                {camp.start_at ? formatWhen(camp.start_at, camp.timezone) : "On scheduling"}
+                {camp.start_at ? formatDateTimeIST(camp.start_at) : "On scheduling"}
               </dd>
             </div>
           </dl>
@@ -160,7 +161,7 @@ export default async function CampaignPage({ params }: { params: Promise<{ id: s
                       <StatusBadge kind="message" status={m.status} />
                     </TableCell>
                     <TableCell mono className="text-xs whitespace-nowrap text-muted max-md:hidden">
-                      {formatWhen(m.sent_at ?? m.due_at, camp.timezone)}
+                      {formatDateTimeIST(m.sent_at ?? m.due_at)}
                     </TableCell>
                     <TableCell className="max-w-56 truncate text-xs text-muted max-lg:hidden">{messageNote(m.error)}</TableCell>
                   </TableRow>

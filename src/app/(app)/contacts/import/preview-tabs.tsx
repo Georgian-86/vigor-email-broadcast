@@ -14,6 +14,7 @@ import {
 } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { recentLabel } from "@/lib/campaign/format";
+import { formatDateIST } from "@/lib/time/ist";
 import type { ImportPreview, Row } from "@/lib/import/preview";
 import { INVALID_LABEL, SUPPRESSED_LABEL } from "./copy";
 
@@ -22,11 +23,6 @@ const SHOW_MAX = 200;
 
 const name = (r: Row) =>
   [r.first_name, r.last_name].filter(Boolean).join(" ") || "—";
-const day = new Intl.DateTimeFormat("en-GB", {
-  day: "numeric",
-  month: "short",
-  year: "numeric",
-});
 
 function Rows<T extends Row>({
   rows,
@@ -117,7 +113,7 @@ export function PreviewTabs({ preview }: { preview: ImportPreview }) {
                 <span className="flex flex-wrap items-center gap-2">
                   {r.email}
                   {r.recent && (
-                    <Badge tone="warning" title={`Last emailed ${day.format(new Date(r.recent.at))}`}>
+                    <Badge tone="warning" title={`Last emailed ${formatDateIST(r.recent.at)}`}>
                       {recentLabel(r.recent.daysAgo, r.recent.by, r.recent.kind)}
                     </Badge>
                   )}

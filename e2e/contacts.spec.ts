@@ -87,7 +87,7 @@ test("sidebar -> Contacts renders the list (no 404), with search and the import 
   await expect(amara).toContainText("Brightwell Media");
   await expect(amara).toContainText("Never");
   const kenji = page.getByRole("row", { name: new RegExp(B.replace(/\./g, "\\.")) });
-  await expect(kenji).toContainText("2026-12-10 by Jonas Berg");
+  await expect(kenji).toContainText("10 Dec 2026 by Jonas Berg");
 
   // Review M5: a page past the end lands on the last page, not an empty "No contacts yet".
   await page.goto("/contacts?q=e2e.contacts&page=99");

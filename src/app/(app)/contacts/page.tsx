@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { Upload, Users } from "lucide-react";
-import { formatInTimeZone } from "date-fns-tz";
+import { formatDateIST } from "@/lib/time/ist";
 import { PageHeader } from "@/components/shell/page-header";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -13,7 +13,6 @@ import { CONTACTS_PAGE_SIZE, listContacts } from "@/lib/contacts/queries";
 
 export const metadata = { title: "Contacts" };
 
-const day = (d: Date) => formatInTimeZone(d, "UTC", "yyyy-MM-dd");
 
 export default async function ContactsPage({
   searchParams,
@@ -91,12 +90,12 @@ export default async function ContactsPage({
                     {r.company || <span className="text-faint">—</span>}
                   </TableCell>
                   <TableCell mono className="text-xs whitespace-nowrap text-muted max-lg:hidden">
-                    {day(r.created_at)}
+                    {formatDateIST(r.created_at)}
                   </TableCell>
                   <TableCell className="text-sm whitespace-nowrap">
                     {r.last_contacted_at ? (
                       <>
-                        <span className="tabular font-mono text-xs">{day(r.last_contacted_at)}</span>
+                        <span className="tabular font-mono text-xs">{formatDateIST(r.last_contacted_at)}</span>
                         {r.last_contacted_by_name && <span className="text-muted"> by {r.last_contacted_by_name}</span>}
                       </>
                     ) : (

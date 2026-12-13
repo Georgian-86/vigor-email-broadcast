@@ -268,6 +268,7 @@ for (const theme of THEMES) {
       await useTheme(page, theme);
       await page.goto(`/campaigns/${seeded.live}`);
       await expect(page.getByRole("heading", { name: "Q1 studio outreach" })).toBeVisible();
+      await expect(page.getByRole("row", { name: /IST/ }).first()).toBeVisible(); // times are always IST
       await expect(page.locator("main header").getByText("Running", { exact: true })).toBeVisible();
       await expect(page.getByRole("row", { name: /Failed 1/ })).toBeVisible();
       await expect(page.getByText("Gmail refused the message")).toBeVisible();
@@ -373,11 +374,14 @@ test.describe("end to end", () => {
     await page.getByRole("button", { name: "Continue" }).click();
 
     // Schedule: Send now is the default; Schedule for later reveals the fields, with the
-    // browser's zone picked for a fresh draft.
+    // IST picked for a fresh draft whatever the browser's zone (this spec runs the browser in New York).
     await expect(page.locator('[aria-current="step"]')).toContainText("Schedule");
     await expect(page.getByRole("radio", { name: /Send now/ })).toHaveAttribute("aria-checked", "true");
     await expect(page.getByLabel("Start date")).toHaveCount(0);
     await page.getByRole("radio", { name: /Schedule for later/ }).click();
+    await expect(page.getByRole("combobox", { name: "Timezone" })).toHaveText(/IST/);
+    await page.getByRole("combobox", { name: "Timezone" }).click();
+    await page.getByRole("option", { name: /New York/ }).click();
     await expect(page.getByRole("combobox", { name: "Timezone" })).toHaveText(/New York/);
     await page.getByLabel("Start date").fill("2027-02-01");
     await page.getByLabel("Start time").fill("10:00");
@@ -403,6 +407,8 @@ test.describe("end to end", () => {
     const id = page.url().split("/").pop()!;
     await expect(page.getByRole("heading", { name: "Harbor studios, January" })).toBeVisible();
     await expect(page.locator("main header").getByText("Scheduled", { exact: true })).toBeVisible();
+    // Times show in IST whatever the campaign's zone or the browser's: 1 Feb 2027 10:00 New York = 20:30 IST.
+    await expect(page.getByText("Mon 1 Feb 2027, 20:30 IST").first()).toBeVisible();
     const msgs = await pool.query<{ status: string; due_at: Date }>(
       "select m.status, m.due_at from messages m join campaign_contacts cc on cc.id = m.campaign_contact_id where cc.campaign_id = $1",
       [id],
@@ -483,7 +489,7 @@ test.describe("end to end", () => {
       [id],
     );
     expect(camp.rows[0]).toMatchObject({
-      timezone: "America/New_York",
+      timezone: "Asia/Kolkata",
       window_start: "00:00:00",
       window_end: "24:00:00",
       send_days: [1, 2, 3, 4, 5, 6, 7],

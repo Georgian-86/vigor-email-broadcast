@@ -5,14 +5,8 @@ import { Callout } from "@/components/ui/callout";
 import { recentContactsAction } from "@/app/(app)/campaigns/actions";
 import type { RecentView } from "@/lib/campaign/recent-view";
 import { recentLabel } from "@/lib/campaign/format";
+import { formatDateTimeIST } from "@/lib/time/ist";
 
-const when = new Intl.DateTimeFormat("en-GB", {
-  day: "numeric",
-  month: "short",
-  year: "numeric",
-  hour: "2-digit",
-  minute: "2-digit",
-});
 
 /** Shown when a stored body is gone (purged after 30 days) or predates Task 13. */
 export const PREVIEW_UNAVAILABLE = "Preview not available (older than 30 days or sent before this feature)";
@@ -81,7 +75,7 @@ export function RecentContactsPanel({ contactIds }: { contactIds: string[] }) {
                 <p className="text-muted">
                   <span className="text-warning">{recentLabel(m.daysAgo, m.senderName, m.kind)}</span>
                   {" · "}
-                  <span className="tabular font-mono">{when.format(new Date(m.sentAt))}</span>
+                  <span className="tabular font-mono">{formatDateTimeIST(m.sentAt)}</span>
                   {" · from "}
                   <span className="font-mono">{m.mailboxEmail}</span>
                   {" · "}

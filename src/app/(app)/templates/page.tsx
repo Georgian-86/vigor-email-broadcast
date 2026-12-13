@@ -8,7 +8,7 @@ import { ICON } from "@/components/ui/icon";
 import { Table, TableBody, TableCell, TableEmpty, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { requireUser } from "@/lib/auth/require";
 import { listTemplates } from "@/lib/template/queries";
-import { formatInTimeZone } from "date-fns-tz";
+import { formatDateIST } from "@/lib/time/ist";
 
 export const metadata = { title: "Templates" };
 
@@ -69,7 +69,7 @@ export default async function TemplatesPage() {
                   {t.campaigns}
                 </TableCell>
                 <TableCell mono className="text-muted max-md:hidden">
-                  {formatInTimeZone(t.created_at, "UTC", "d MMM yyyy")}
+                  {formatDateIST(t.created_at)}
                 </TableCell>
               </TableRow>
             ))

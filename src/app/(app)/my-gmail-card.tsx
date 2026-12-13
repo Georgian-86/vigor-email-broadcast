@@ -5,17 +5,8 @@ import { ICON } from "@/components/ui/icon";
 import { DisconnectGmailButton } from "./disconnect-gmail-button";
 import { SignatureSection } from "./signature-section";
 import type { MyGmailMailbox } from "@/lib/gmail/my-gmail";
+import { formatDateIST, formatDateTimeIST } from "@/lib/time/ist";
 
-const dateFmt = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
-const syncedFmt = new Intl.DateTimeFormat("en-US", {
-  month: "short",
-  day: "numeric",
-  year: "numeric",
-  hour: "numeric",
-  minute: "2-digit",
-  timeZone: "UTC",
-  timeZoneName: "short",
-});
 
 /** Secondary on purpose: the Overview already carries its one primary action. Posts to our own route handlers; they check Origin and the session, then redirect back with ?gmail=. */
 function ConnectForm({ label, reconnect }: { label: string; reconnect?: boolean }) {
@@ -53,7 +44,7 @@ export function MyGmailCard({ mailboxes }: { mailboxes: MyGmailMailbox[] }) {
                 </div>
                 <p className="max-w-prose text-sm text-muted">
                   {state === "connected"
-                    ? `Connected since ${m.oauth_connected_at ? dateFmt.format(m.oauth_connected_at) : "today"}. Campaigns send or create Gmail drafts from this mailbox. ${m.canImportSignature ? "Read access is used only to import your signature." : "Vigor Outreach cannot read your inbox."}`
+                    ? `Connected since ${m.oauth_connected_at ? formatDateIST(m.oauth_connected_at) : "today"}. Campaigns send or create Gmail drafts from this mailbox. ${m.canImportSignature ? "Read access is used only to import your signature." : "Vigor Outreach cannot read your inbox."}`
                     : state === "needs_reconnect"
                       ? "Google stopped accepting the connection to this mailbox, so sending from it is on hold. Nothing is lost: queued emails wait until you reconnect."
                       : "Connect this mailbox to Google so campaigns can send or create drafts from it. You will be asked to allow sending, managing drafts and read access, which is used only to import your signature."}
@@ -78,7 +69,7 @@ export function MyGmailCard({ mailboxes }: { mailboxes: MyGmailMailbox[] }) {
                 canImport={m.canImportSignature}
                 html={m.signature.html}
                 enabled={m.signature.enabled}
-                syncedLabel={m.signature.syncedAt ? syncedFmt.format(m.signature.syncedAt) : null}
+                syncedLabel={m.signature.syncedAt ? formatDateTimeIST(m.signature.syncedAt) : null}
                 flagged={m.signature.flagged}
               />
             )}

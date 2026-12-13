@@ -55,7 +55,7 @@ test("connected: shows the date, a notice naming the mailbox, and Disconnect", a
   await page.goto("/?gmail=connected");
   await expect(page.getByText(`You can now send from ${BOX}.`)).toBeVisible();
   const card = page.getByRole("region", { name: "My Gmail" });
-  await expect(card).toContainText("Connected since Dec 1, 2026");
+  await expect(card).toContainText("Connected since 1 Dec 2026");
   await expect(card.getByRole("button", { name: /Disconnect/ })).toBeVisible();
   await shot(page, "gmail-connected");
 });
@@ -147,7 +147,7 @@ test.describe("signature", () => {
     await expect(sig).toContainText("Your logo is kept; other images are removed to keep cold emails out of spam.");
     await expect(sig).toContainText("The link shown as www.vigorlaunchpad.example goes to https://evil.example/x");
     await expect(sig).toContainText("In Draft mode the signature is already included; don\u2019t add it again in Gmail.");
-    await expect(sig).toContainText("Last synced Dec 6, 2026");
+    await expect(sig).toContainText("Last synced Sun 6 Dec 2026, 21:00 IST");
     await expect(sig.getByRole("button", { name: "Refresh signature" })).toBeVisible();
 
     const toggle = sig.getByRole("switch", { name: "Add to my emails" });

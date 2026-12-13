@@ -35,8 +35,9 @@ export const TIMEZONES = [
   "UTC",
 ] as const;
 
-/** "America/New_York" → "New York"; "UTC" stays. */
+/** "America/New_York" → "New York"; "Asia/Kolkata" → "IST"; "UTC" stays. */
 export function tzLabel(tz: string): string {
+  if (tz === "Asia/Kolkata") return "IST";
   const city = tz.split("/").pop() ?? tz;
   return city.replace(/_/g, " ");
 }
@@ -75,11 +76,6 @@ export function queuedNote(c: WindowConfig & { status: string; start_at: Date | 
     open = false;
   }
   return open ? "Sending about 25–35 seconds apart" : "Waiting for the window";
-}
-
-/** "Mon 7 Dec 2026, 09:30" in the campaign's timezone. */
-export function formatWhen(date: Date, tz: string): string {
-  return formatInTimeZone(date, tz, "EEE d MMM yyyy, HH:mm");
 }
 
 /** "2026-12-09" → "Wed 9 Dec". */

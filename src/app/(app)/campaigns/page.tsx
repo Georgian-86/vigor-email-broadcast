@@ -8,7 +8,8 @@ import { Meter } from "@/components/ui/meter";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { Table, TableBody, TableCell, TableEmpty, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { requireUser } from "@/lib/auth/require";
-import { MODE_LABEL, formatWhen } from "@/lib/campaign/format";
+import { MODE_LABEL } from "@/lib/campaign/format";
+import { formatDateTimeIST } from "@/lib/time/ist";
 import { listCampaigns } from "@/lib/campaign/queries";
 
 export const metadata = { title: "Campaigns" };
@@ -85,7 +86,7 @@ export default async function CampaignsPage() {
                     )}
                   </TableCell>
                   <TableCell mono className="text-xs text-muted max-lg:hidden">
-                    {c.start_at ? formatWhen(c.start_at, c.timezone) : c.send_now ? "Send now" : "Not set"}
+                    {c.start_at ? formatDateTimeIST(c.start_at) : c.send_now ? "Send now" : "Not set"}
                   </TableCell>
                 </TableRow>
               );
