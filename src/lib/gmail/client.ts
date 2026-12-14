@@ -1,7 +1,18 @@
 import { Readable } from "node:stream";
 import { google } from "googleapis";
-import { COMPOSE_SCOPE, refreshAccessToken } from "./oauth";
+import { COMPOSE_SCOPE, READONLY_SCOPE, refreshAccessToken } from "./oauth";
 import { TokenDecryptError, decryptToken, tokenAad } from "./token-crypto";
+
+/**
+ * Outcome of a follow-up reply check (users.threads.get). Never thrown: every failure is a value.
+ *  none: only our own sent messages are in the thread.
+ *  reply: a message without the SENT label, or from anyone but the mailbox or its aliases.
+ *  bounce: a message from mailer-daemon or postmaster.
+ *  missing: Gmail answered 404 (thread deleted).
+ *  error: timeout, 5xx, auth or config failure, anything else. Task 19 must fail closed (defer).
+ *  insufficient_scope: an OAuth mailbox that never granted gmail.readonly (no network call made).
+ */
+export type ThreadReplyState = "none" | "reply" | "bounce" | "missing" | "error" | "insufficient_scope";
 
 export interface Sender {
   /** True when nothing reaches Gmail (dry-run). The engine skips dedupe side effects then (R24). */
@@ -20,6 +31,12 @@ export interface Sender {
     rfc822: Buffer,
     threadId?: string,
   ): Promise<{ id: string; messageId: string; threadId: string }>;
+  /**
+   * Has anyone but us written in this thread? One users.threads.get (format=metadata, From header),
+   * 3 s timeout, no retry. `aliases` are the mailbox's other sendAs addresses; the mailbox's own
+   * address is always included. Never throws; dry runs return "none". Logs only the outcome.
+   */
+  threadReplyState(threadId: string, aliases?: readonly string[]): Promise<ThreadReplyState>;
 }
 
 export class NotAllowedMailbox extends Error {
@@ -169,6 +186,10 @@ export const SEND_OPTS = { ...NO_RETRY, timeout: SEND_TIMEOUT_MS } as const;
 export const SEND_ATTACHMENT_TIMEOUT_MS = 30_000;
 export const SEND_MEDIA_OPTS = { ...NO_RETRY, timeout: SEND_ATTACHMENT_TIMEOUT_MS } as const;
 
+/** users.threads.get is bounded at 3 s, one attempt (the check runs outside the DB locks). */
+export const REPLY_CHECK_TIMEOUT_MS = 3_000;
+export const REPLY_CHECK_OPTS = { ...NO_RETRY, timeout: REPLY_CHECK_TIMEOUT_MS } as const;
+
 /**
  * googleapis turns `media` plus a (non-empty-object) requestBody into ONE multipart/related request
  * to /upload/gmail/v1/... with uploadType=multipart (googleapis-common createAPIRequest). The body
@@ -197,6 +218,54 @@ const draftIds = (d: DraftData) => ({
   messageId: d.message?.id as string,
   threadId: d.message?.threadId as string,
 });
+
+type ThreadMessage = { labelIds?: string[] | null; payload?: { headers?: { name?: string | null; value?: string | null }[] | null } | null };
+
+/** Bare lowercase address from a From header ("Name <a@b.c>" or "a@b.c"); "" when none. */
+function fromAddress(msg: ThreadMessage): string {
+  const h = msg.payload?.headers?.find((x) => x.name?.toLowerCase() === "from")?.value ?? "";
+  const m = /<([^<>]*)>/.exec(h);
+  return (m ? m[1] : h).trim().toLowerCase();
+}
+
+const BOUNCE_LOCALPARTS = new Set(["mailer-daemon", "postmaster"]);
+
+/** Pure classification of a threads.get response (exported for tests). Bounce outranks reply. */
+export function classifyThread(
+  messages: readonly ThreadMessage[] | null | undefined,
+  mailbox: string,
+  aliases: readonly string[] = [],
+): "none" | "reply" | "bounce" {
+  const own = new Set([mailbox.toLowerCase(), ...aliases.map((a) => a.trim().toLowerCase())]);
+  let reply = false;
+  for (const msg of messages ?? []) {
+    const from = fromAddress(msg);
+    if (BOUNCE_LOCALPARTS.has(from.split("@")[0])) return "bounce";
+    if (!msg.labelIds?.includes("SENT") || !own.has(from)) reply = true;
+  }
+  return reply ? "reply" : "none";
+}
+
+/** One threads.get, mapped to a ThreadReplyState. Logs the outcome only (no ids, addresses or headers). */
+async function checkThread(
+  api: ReturnType<typeof google.gmail>,
+  threadId: string,
+  mailbox: string,
+  aliases: readonly string[] | undefined,
+): Promise<ThreadReplyState> {
+  let state: ThreadReplyState;
+  try {
+    const res = await api.users.threads.get(
+      { userId: "me", id: threadId, format: "metadata", metadataHeaders: ["From"] },
+      REPLY_CHECK_OPTS,
+    );
+    state = classifyThread(res.data.messages, mailbox, aliases);
+  } catch (err) {
+    state = statusOf(err) === 404 ? "missing" : "error";
+  }
+  console.info({ kind: "reply_check", outcome: state });
+  return state;
+}
 
 function decodeKey(b64: string | undefined): { client_email: string; private_key: string } {
   if (!b64) throw new GmailConfigError("GOOGLE_SA_KEY_B64 is not set");
@@ -297,6 +366,16 @@ export function gmailSenderFor(
         throw wrap(err);
       }
     },
+    async threadReplyState(threadId, aliases) {
+      let api: ReturnType<typeof google.gmail>;
+      try {
+        api = client();
+      } catch {
+        console.info({ kind: "reply_check", outcome: "error" });
+        return "error";
+      }
+      return checkThread(api, threadId, mailbox, aliases);
+    },
   };
 }
 
@@ -395,6 +474,21 @@ export function oauthSenderFor(
         throw sendErrorOf(err);
       }
     },
+    async threadReplyState(threadId, aliases) {
+      const log = (outcome: ThreadReplyState) => {
+        console.info({ kind: "reply_check", outcome });
+        return outcome;
+      };
+      // Connected before gmail.readonly was requested: no decrypt, no network.
+      if (auth.scopes && !auth.scopes.includes(READONLY_SCOPE)) return log("insufficient_scope");
+      let api: ReturnType<typeof google.gmail>;
+      try {
+        api = await gmailFor(READONLY_SCOPE);
+      } catch (err) {
+        return log(err instanceof GmailAuthError && err.oauthError === "insufficient_scope" ? "insufficient_scope" : "error");
+      }
+      return checkThread(api, threadId, mailbox, aliases);
+    },
   };
 }
 
@@ -420,6 +514,9 @@ export function dryRunSender(log: (e: object) => void): Sender {
     async createDraftMime(rfc822, threadId) {
       log({ kind: "draft", bytes: rfc822.length, threadId, attachments: true });
       return { id: next(), messageId: next(), threadId: threadId ?? next() };
+    },
+    async threadReplyState() {
+      return "none";
     },
   };
 }

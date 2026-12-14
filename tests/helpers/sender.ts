@@ -6,4 +6,7 @@ export const NO_MEDIA = {
   createDraftMime: async (): Promise<never> => {
     throw new Error("unused: media draft");
   },
+  threadReplyState: async (): Promise<never> => {
+    throw new Error("unused: reply check");
+  },
 };

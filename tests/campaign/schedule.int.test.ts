@@ -52,6 +52,9 @@ function fakeSender() {
       sent.push(mb);
       return { id: `dr_${sent.length}`, messageId: `gm_${sent.length}`, threadId: `th_${sent.length}` };
     },
+    async threadReplyState() {
+      return "none";
+    },
   });
   return { sent, senderFor };
 }

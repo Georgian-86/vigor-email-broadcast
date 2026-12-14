@@ -69,6 +69,9 @@ function fakeSender(opts: { dryRun?: boolean } = {}) {
       n++;
       return { id: `dr_${n}`, messageId: `gm_${n}`, threadId: `th_${n}` };
     },
+    async threadReplyState() {
+      return "none";
+    },
   });
   return { calls, senderFor, state };
 }
