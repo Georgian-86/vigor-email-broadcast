@@ -18,9 +18,12 @@ import {
   GmailSendError,
   MailboxNotConnected,
   NotAllowedMailbox,
+  REPLY_CHECK_TIMEOUT_MS,
+  SEND_TIMEOUT_MS,
   SendingDisabled,
   type MailboxAuth,
   type Sender,
+  type ThreadReplyState,
 } from "@/lib/gmail/client";
 import { buildMimeMessage, MimeError } from "@/lib/gmail/mime";
 import { AttachmentIntegrityError, createAttachmentCache } from "@/lib/attachments/cache";
@@ -40,6 +43,9 @@ import { makeUnsubToken, unsubscribeSecret } from "@/lib/unsubscribe/token";
  * At-most-once: a message is committed as `sending` (with the gap reserved) before Gmail is
  * called, the Gmail call runs with no open transaction, and nothing that may have reached Gmail
  * is ever retried. Logs and events carry ids only, never addresses, subjects or bodies.
+ *
+ * Task 19 (follow-ups, advice Task C): a step_no > 0 row is sent in step 0's Gmail thread, only
+ * after a reply check on that thread that runs outside T1 (no lock held, nothing claimed).
  */
 
 type Env = Record<string, string | undefined>;
@@ -59,7 +65,11 @@ export type SkipReason =
   /** Task 14: this tick already sent its one message with attachments; this one waits. */
   | "attachments_busy"
   /** Task 14: a file could not be fetched or verified; the mailbox waits a few minutes. */
-  | "attachments_unavailable";
+  | "attachments_unavailable"
+  /** Task 19: this tick already made MAX_REPLY_CHECKS_PER_TICK reply checks; the follow-up waits. */
+  | "reply_check_budget"
+  /** Task 19: after one clear check, the retry claimed another follow-up that needs a check: next tick. */
+  | "reply_check_busy";
 
 export type AbortReason = "config" | "auth" | "gmail_unavailable";
 
@@ -76,6 +86,8 @@ export interface TickResult {
   /** Mailboxes whose turn threw unexpectedly (recorded as mailbox.engine_error; the tick went on). */
   errored: number;
   skipped: Record<SkipReason, number>;
+  /** Task 19: reply checks made this tick, by outcome (counts only). */
+  replyChecks: Record<ThreadReplyState, number>;
   aborted?: AbortReason;
   /** OAuth error code (code only, never a token) behind `aborted: 'auth'`, so unknown codes can be reclassified. */
   authError?: string;
@@ -139,6 +151,15 @@ const RETRY_DELAY_MS = 5 * 60_000;
 const MAX_ATTEMPTS = 3;
 const RATE_LIMIT_REASONS = new Set(["rateLimitExceeded", "userRateLimitExceeded", "dailyLimitExceeded"]);
 const DOMAIN_CAP_LOCK = "domain_cap";
+const DAY_MS = 24 * 60 * 60_000;
+/**
+ * Task 19 reply-check bounds (advice ruling 5): at most 4 checks per tick, each bounded at
+ * REPLY_CHECK_TIMEOUT_MS (3 s) by the Sender, so at most 12 s per tick. A check younger than 60 s is
+ * reused; a failed or impossible check defers the follow-up 15 minutes (fail closed).
+ */
+export const MAX_REPLY_CHECKS_PER_TICK = 4;
+export const REPLY_CHECK_FRESH_MS = 60_000;
+export const REPLY_CHECK_DEFER_MS = 15 * 60_000;
 
 interface Config {
   allowedDomain: string;
@@ -199,7 +220,10 @@ function emptyResult(): TickResult {
       inflight: 0,
       attachments_busy: 0,
       attachments_unavailable: 0,
+      reply_check_budget: 0,
+      reply_check_busy: 0,
     },
+    replyChecks: { none: 0, reply: 0, bounce: 0, missing: 0, error: 0, insufficient_scope: 0 },
   };
 }
 
@@ -224,6 +248,8 @@ interface MailboxRow extends MailboxPacingInput {
 interface ClaimedRow {
   id: string | null;
   created_at: Date;
+  /** Task 19: when the engine last found this follow-up's thread free of replies. */
+  reply_checked_at: Date | null;
   recent_contact_ack_at: Date | null;
   campaign_contact_id: string;
   step_no: number;
@@ -245,9 +271,23 @@ interface MessageContext extends WindowConfig {
   domain: string | null;
   custom: Record<string, unknown> | null;
   contact_status: string;
+  /** Null when the message's campaign_steps row no longer exists (Task 19: step_removed). */
+  step_id: string | null;
+  delay_days: number | null;
   subject_tpl: string | null;
   body_text_tpl: string | null;
   body_html_tpl: string | null;
+}
+
+/** Task 19: an earlier message of a follow-up's chain (same campaign_contacts row, lower step). */
+interface ChainRow {
+  step_no: number;
+  status: string;
+  sent_at: Date | null;
+  mailbox_id: string;
+  gmail_thread_id: string | null;
+  rfc822_message_id: string | null;
+  subject: string | null;
 }
 
 /** Everything the post-commit phase needs; ids only, plus the ready-to-send MIME. */
@@ -265,6 +305,8 @@ interface SendJob {
   /** Task 14: messages with attachments: RFC 822 bytes for the media upload path. */
   rfc822?: Buffer;
   sender: Sender;
+  /** Task 19: follow-ups go into step 0's Gmail thread; undefined for a first touch. */
+  threadId?: string;
   /** oauth_connected_at the sender's grant was loaded under; a newer connect must not be overwritten. */
   oauthConnectedAt: Date | null;
   /** The gap drawn in T1; T2 reserves it again from completion time (review C1). */
@@ -349,6 +391,7 @@ export async function runTick(deps: TickDeps): Promise<TickResult> {
     warmed: new Map(),
     attachmentSent: false,
     reservation: null,
+    replyChecks: 0,
     remainingMs: () => budgetMs - TOKEN_REFRESH_MS - RECORD_MARGIN_MS - (Date.now() - started),
   };
 
@@ -417,18 +460,32 @@ interface Turn {
   attachmentSent: boolean;
   /** next_send_at this turn wrote to reserve the mailbox while downloading (M1); not a gap for it. */
   reservation: Date | null;
+  /** Task 19: reply checks made so far in this tick (all mailboxes). */
+  replyChecks: number;
   /** Time left for a Gmail call after the token refresh and the T2 margin. */
   remainingMs: () => number;
+}
+
+/** Task 19: what the reply check outside T1 needs (ids and the mailbox's sender; no addresses). */
+interface ReplyCheck {
+  kind: "reply_check";
+  messageId: string;
+  threadId: string;
+  sender: Sender;
+  contactId: string;
+  campaignContactId: string;
 }
 
 /**
  * Thrown inside T1 to roll the whole transaction back (the claim included: nothing was committed,
  * no attempt used, no gap reserved). `warm`: fetch these files outside any lock, then try again.
+ * `reply_check` (Task 19): check the follow-up's thread outside any lock, then try again.
  */
 class Rollback extends Error {
   constructor(
     readonly next:
       | { kind: "warm"; files: { sha256: string; size: number }[]; messageId: string }
+      | ReplyCheck
       | { kind: "skip"; reason: SkipReason },
   ) {
     super("rollback");
@@ -483,8 +540,10 @@ async function prepareWithAttachments(
   fetcher: AttachmentFetcher,
 ): Promise<Phase1> {
   turn.reservation = null;
+  let warmTried = false;
+  let replyTried = false;
   try {
-    for (let attempt = 0; ; attempt++) {
+    for (;;) {
       const processed = result.processed;
       try {
         return await withService((c) => prepare(c, mailboxId, deps, cfg, result, turn));
@@ -492,8 +551,17 @@ async function prepareWithAttachments(
         if (!(err instanceof Rollback)) throw err;
         result.processed = processed; // the claim was rolled back
         if (err.next.kind === "skip") return { kind: "skip", reason: err.next.reason };
+        if (err.next.kind === "reply_check") {
+          // One check per mailbox turn: a retry that needs another check waits for the next tick.
+          if (replyTried) return { kind: "skip", reason: "reply_check_busy" };
+          replyTried = true;
+          const after = await checkReplies(err.next, deps, result, turn);
+          if (after) return after;
+          continue; // clear thread: T1 again, which re-runs every check (suppression included)
+        }
         // A second miss means another message (other files) was claimed after the warm-up: next tick.
-        if (attempt > 0) return { kind: "skip", reason: "attachments_busy" };
+        if (warmTried) return { kind: "skip", reason: "attachments_busy" };
+        warmTried = true;
         const budget = Math.min(ATTACHMENT_WARM_TIMEOUT_MS, turn.remainingMs() - ATTACHMENT_MIN_REMAINING_MS);
         if (budget <= 0) return { kind: "skip", reason: "deadline" };
         const { files, messageId } = err.next;
@@ -558,6 +626,94 @@ async function prepareWithAttachments(
       );
     }
   }
+}
+
+/**
+ * Task 19 reply check (advice ruling 5), outside T1: no transaction or lock is open and the follow-up
+ * is still `queued` (its claim was rolled back). Returns the turn's result, or null when the thread is
+ * clear and T1 should run again. Every outcome but "none" stops this send (fail closed):
+ * - reply / bounce: the message is cancelled and the contact and its campaign row are marked, in one
+ *   short transaction, so the chain ends (the materialiser needs an active campaign_contacts row);
+ * - missing (404): cancelled `thread_missing`;
+ * - error / insufficient_scope: deferred 15 minutes. A revoked OAuth grant shows up here as "error"
+ *   (the Sender folds refresh failures in); the send path's own auth errors still flag needs_reconnect.
+ * Updates are guarded on `status = 'queued'`: another tick may have claimed the row meanwhile.
+ */
+async function checkReplies(
+  check: ReplyCheck,
+  deps: TickDeps,
+  result: TickResult,
+  turn: Turn,
+): Promise<Phase1 | null> {
+  if (turn.replyChecks >= MAX_REPLY_CHECKS_PER_TICK) return { kind: "skip", reason: "reply_check_budget" };
+  // The check (3 s) and then the send must both fit in what is left of the tick.
+  if (turn.remainingMs() < REPLY_CHECK_TIMEOUT_MS + SEND_TIMEOUT_MS) return { kind: "skip", reason: "deadline" };
+  turn.replyChecks++;
+  let outcome: ThreadReplyState;
+  try {
+    // No aliases: step 0 went out from the mailbox's own address; an alias reply counts as a reply.
+    outcome = await check.sender.threadReplyState(check.threadId);
+  } catch {
+    outcome = "error"; // the contract says it never throws; fail closed if it does
+  }
+  result.replyChecks[outcome]++;
+  const now = deps.now();
+  const id = check.messageId;
+
+  return withService(async (c) => {
+    if (outcome === "none") {
+      await c.query("update messages set reply_checked_at = $2 where id = $1 and status = 'queued'", [id, now]);
+      return null;
+    }
+    if (outcome === "reply" || outcome === "bounce") {
+      const contactStatus = outcome === "reply" ? "replied" : "bounced";
+      // A reply never overwrites a bounce or an unsubscribe; a bounce never overwrites an unsubscribe.
+      const from = outcome === "reply" ? ["new", "contacted"] : ["new", "contacted", "replied"];
+      const cancelled = await c.query(
+        "update messages set status = 'cancelled', error = $2 where id = $1 and status = 'queued'",
+        [id, contactStatus],
+      );
+      if (cancelled.rowCount) {
+        await auditWith(c, "message.cancelled", "message", id, { error: contactStatus });
+        result.cancelled++;
+      }
+      const marked = await c.query("update contacts set status = $2 where id = $1 and status = any($3::text[])", [
+        check.contactId,
+        contactStatus,
+        from,
+      ]);
+      await c.query("update campaign_contacts set status = $2 where id = $1 and status = 'active'", [
+        check.campaignContactId,
+        contactStatus,
+      ]);
+      await auditWith(c, `contact.${contactStatus}`, "contact", check.contactId, {
+        campaign_contact_id: check.campaignContactId,
+        message_id: id,
+        source: "reply_check",
+        contact_updated: Boolean(marked.rowCount),
+      });
+      return { kind: "done" };
+    }
+    if (outcome === "missing") {
+      const cancelled = await c.query(
+        "update messages set status = 'cancelled', error = 'thread_missing' where id = $1 and status = 'queued'",
+        [id],
+      );
+      if (cancelled.rowCount) {
+        await auditWith(c, "message.cancelled", "message", id, { error: "thread_missing" });
+        result.cancelled++;
+      }
+      return { kind: "done" };
+    }
+    // error / insufficient_scope: never send without a clear check; try again later.
+    const dueAt = new Date(now.getTime() + REPLY_CHECK_DEFER_MS);
+    const deferred = await c.query("update messages set due_at = $2 where id = $1 and status = 'queued'", [id, dueAt]);
+    if (deferred.rowCount) {
+      await auditWith(c, "message.deferred", "message", id, { reason: `reply_check_${outcome}`, due_at: dueAt });
+      result.deferred++;
+    }
+    return { kind: "done" };
+  });
 }
 
 /** Fresh transaction; error name only (messages can embed addresses or row values). */
@@ -677,6 +833,7 @@ async function prepare(
               cc.status as cc_status, cc.vars as cc_vars,
               co.id as contact_id, co.email, co.first_name, co.last_name, co.company, co.domain,
               co.custom, co.status as contact_status,
+              st.id as step_id, st.delay_days,
               t.subject as subject_tpl, t.body_text as body_text_tpl, t.body_html as body_html_tpl
          from campaign_contacts cc
          join campaigns ca on ca.id = cc.campaign_id
@@ -714,14 +871,56 @@ async function prepare(
   };
 
   if (!ctx) return fail("context_missing");
-  // Phase 1 sends first touches only (design C2): follow-ups need Phase 2 reply detection.
-  if (claimed.step_no > 0) return fail("step_unsupported_phase1");
 
   if (ctx.campaign_status === "cancelled" || ctx.campaign_status === "completed") {
     return cancel(`campaign_status:${ctx.campaign_status}`);
   }
   if (ctx.campaign_status !== "scheduled" && ctx.campaign_status !== "running") {
     return defer("campaign_paused", null);
+  }
+
+  // Task 19: a follow-up goes into step 0's thread, only in send mode (ruling 8), only while its
+  // step exists (ruling 7), only when step 0 and every earlier step were sent (ruling 4: an unknown,
+  // failed, cancelled or drafted predecessor ends the chain), and never before it is due.
+  let thread: { threadId: string; subject: string; inReplyTo: string; references: string } | undefined;
+  let firstTouchAt: Date | undefined;
+  if (claimed.step_no > 0) {
+    if (ctx.mode !== "send") return cancel("followup_draft_mode");
+    if (ctx.step_id === null || ctx.delay_days === null) return cancel("step_removed");
+    const chain = (
+      await c.query<ChainRow>(
+        `select step_no, status, sent_at, mailbox_id, gmail_thread_id, rfc822_message_id, subject
+           from messages where campaign_contact_id = $1 and step_no < $2
+          order by step_no`,
+        [claimed.campaign_contact_id, claimed.step_no],
+      )
+    ).rows;
+    const first = chain[0];
+    if (!first || first.step_no !== 0) return cancel("predecessor_missing");
+    const broken = chain.find((m) => m.status !== "sent");
+    if (broken) return cancel(`predecessor_status:${broken.status}`);
+    // Ruling 3: thread id from step 0's message (dry runs never set the campaign_contacts copy).
+    if (!first.gmail_thread_id) return cancel("thread_missing");
+    // A thread id only means something in the mailbox that sent step 0.
+    if (first.mailbox_id !== mb.id) return cancel("thread_mailbox_changed");
+    const prev = chain[chain.length - 1];
+    const firstSubject = first.subject?.trim();
+    if (!firstSubject || !first.sent_at || !prev.sent_at || chain.some((m) => !m.rfc822_message_id)) {
+      return fail("followup_thread_headers_missing");
+    }
+    // The materialiser's formula (ruling 2), with the step's current delay: a step lengthened since
+    // the row was queued must not go early, and never within 24 h of the previous step.
+    const due = new Date(
+      Math.max(first.sent_at.getTime() + ctx.delay_days * DAY_MS, prev.sent_at.getTime() + DAY_MS),
+    );
+    if (now < due) return defer("followup_not_due", due);
+    thread = {
+      threadId: first.gmail_thread_id,
+      subject: /^re:/i.test(firstSubject) ? firstSubject : `Re: ${firstSubject}`,
+      inReplyTo: prev.rfc822_message_id!,
+      references: chain.map((m) => m.rfc822_message_id).join(" "),
+    };
+    firstTouchAt = first.sent_at;
   }
   // Drafts need gmail.compose. A connection made before it was requested cannot draft: park the
   // mailbox for reconnect and release the message (nothing reached Gmail); send mode is unaffected.
@@ -750,6 +949,8 @@ async function prepare(
   // Cancel if another message to this contact, from another campaign_contacts row, was claimed or
   // sent after this message was created: two reps added the same person at about the same time.
   // A deliberate resend was created after the earlier message went out, so it is not caught.
+  // Task 19 (ruling 9): a follow-up compares against step 0's sent_at instead, so any touch from
+  // another row since our first touch (another campaign or a newer round) ends this chain.
   // Serialised with every other prepare by the domain-cap lock.
   const race = await c.query<{ hit: boolean }>(
     `select exists (
@@ -759,24 +960,27 @@ async function prepare(
                  and m.status in ('sending', 'sent', 'drafted', 'unknown')
                  and (m.claimed_at > $4 or m.sent_at > $4)
             ) as hit`,
-    [ctx.contact_id, claimed.campaign_contact_id, messageId, claimed.created_at],
+    [ctx.contact_id, claimed.campaign_contact_id, messageId, firstTouchAt ?? claimed.created_at],
   );
-  if (race.rows[0].hit) return cancel("race_duplicate");
+  if (race.rows[0].hit) return cancel(thread ? "race_newer_touch" : "race_duplicate");
   // Review C1 backstop (at-most-once): the contact's latest attempted message from another row is
   // 'unknown' (may have been delivered), claimed before this message was created, and not covered
   // by this message's acknowledgement (review F1: an ack given before that claim does not count).
-  // Same lock as above.
-  const unk = await c.query<{ hit: boolean }>(
-    `select coalesce((
-              select m.status = 'unknown' and m.claimed_at < $3
-                     and ($4::timestamptz is null or m.claimed_at > $4)
-                from messages m join campaign_contacts cc on cc.id = m.campaign_contact_id
-               where cc.contact_id = $1 and cc.id <> $2
-                 and m.status in ('sending', 'sent', 'drafted', 'unknown')
-               order by coalesce(m.claimed_at, m.created_at) desc, m.id desc limit 1), false) as hit`,
-    [ctx.contact_id, claimed.campaign_contact_id, claimed.created_at, claimed.recent_contact_ack_at],
-  );
-  if (unk.rows[0].hit) return cancel("unknown_unacked");
+  // Same lock as above. First touches only: step 0 already passed this check (its ack is on step 0's
+  // row, not the follow-up's), and anything from another row since step 0 hit the race guard above.
+  if (!thread) {
+    const unk = await c.query<{ hit: boolean }>(
+      `select coalesce((
+                select m.status = 'unknown' and m.claimed_at < $3
+                       and ($4::timestamptz is null or m.claimed_at > $4)
+                  from messages m join campaign_contacts cc on cc.id = m.campaign_contact_id
+                 where cc.contact_id = $1 and cc.id <> $2
+                   and m.status in ('sending', 'sent', 'drafted', 'unknown')
+                 order by coalesce(m.claimed_at, m.created_at) desc, m.id desc limit 1), false) as hit`,
+      [ctx.contact_id, claimed.campaign_contact_id, claimed.created_at, claimed.recent_contact_ack_at],
+    );
+    if (unk.rows[0].hit) return cancel("unknown_unacked");
+  }
 
   let inWindow: boolean;
   let windowStart: Date;
@@ -808,12 +1012,13 @@ async function prepare(
   if (!stored.ok) return fail("template_policy");
   const vars = templateVars(ctx);
   const opts = { seed: messageId };
-  const subject = renderTemplate(ctx.subject_tpl, vars, opts);
+  // Task 19: a follow-up's subject is "Re: " + step 0's; its template subject is not used (or rendered).
+  const subject = thread ? null : renderTemplate(ctx.subject_tpl, vars, opts);
   const text = renderTemplate(ctx.body_text_tpl, vars, opts);
   // I1: contact values must never inject markup (e.g. a remote <img> = tracking pixel) into html.
   const html =
     ctx.body_html_tpl === null ? null : renderTemplate(ctx.body_html_tpl, vars, { ...opts, escape: "html" });
-  const parts = [subject, text, ...(html ? [html] : [])];
+  const parts = [...(subject ? [subject] : []), text, ...(html ? [html] : [])];
   const missing = [...new Set(parts.flatMap((p) => p.missing))].sort();
   if (missing.length) return fail(`render_missing:${missing.join(",")}`);
   if (parts.some((p) => p.invalid.length)) return fail("render_invalid");
@@ -842,6 +1047,8 @@ async function prepare(
       [ctx.campaign_id, claimed.step_no],
     )
   ).rows;
+  // Ruling 1: follow-ups never carry attachments (refused at save time; fail closed here).
+  if (thread && files.length) return fail("followup_attachments");
   if (files.length) {
     if (turn.attachmentSent) throw new Rollback({ kind: "skip", reason: "attachments_busy" });
     if (turn.remainingMs() < ATTACHMENT_MIN_REMAINING_MS) throw new Rollback({ kind: "skip", reason: "deadline" });
@@ -854,8 +1061,25 @@ async function prepare(
     }
   }
 
+  // Task 19 (ruling 5): last, after every check that can cancel, defer or fail it, a follow-up whose
+  // thread was not checked in the last 60 s rolls T1 back (nothing claimed) and is checked outside
+  // the locks; a clear thread runs T1 again, so every check above is repeated right before the send.
+  if (
+    thread &&
+    (!claimed.reply_checked_at || now.getTime() - claimed.reply_checked_at.getTime() > REPLY_CHECK_FRESH_MS)
+  ) {
+    throw new Rollback({
+      kind: "reply_check",
+      messageId,
+      threadId: thread.threadId,
+      sender,
+      contactId: ctx.contact_id,
+      campaignContactId: claimed.campaign_contact_id,
+    });
+  }
+
   const rfc822 = `<${messageId}@${cfg.allowedDomain}>`;
-  const renderedSubject = subject.output.trim();
+  const renderedSubject = thread ? thread.subject : subject!.output.trim();
   let mime: Buffer;
   let bodyText: string;
   try {
@@ -867,6 +1091,7 @@ async function prepare(
       ...(html ? { html: html.output } : {}),
       ...(signature ? { signature } : {}),
       messageId: rfc822,
+      ...(thread ? { inReplyTo: thread.inReplyTo, references: thread.references } : {}),
       ...(files.length
         ? {
             attachments: files.map((f) => ({
@@ -910,6 +1135,7 @@ async function prepare(
       // Plain messages keep the raw path unchanged; messages with files use the media upload.
       ...(files.length ? { rfc822: mime } : { raw: mime.toString("base64url") }),
       sender,
+      ...(thread ? { threadId: thread.threadId } : {}),
       oauthConnectedAt,
       gapS,
     },
@@ -970,10 +1196,14 @@ async function deliver(
   let outcome: Outcome;
   try {
     if (job.mode === "draft") {
-      const d = job.rfc822 ? await job.sender.createDraftMime(job.rfc822) : await job.sender.createDraft(job.raw!);
+      const d = job.rfc822
+        ? await job.sender.createDraftMime(job.rfc822, job.threadId)
+        : await job.sender.createDraft(job.raw!, job.threadId);
       outcome = { kind: "ok", id: d.messageId, threadId: d.threadId, draftId: d.id };
     } else {
-      const s = job.rfc822 ? await job.sender.sendMime(job.rfc822) : await job.sender.send(job.raw!);
+      const s = job.rfc822
+        ? await job.sender.sendMime(job.rfc822, job.threadId)
+        : await job.sender.send(job.raw!, job.threadId);
       outcome = { kind: "ok", id: s.id, threadId: s.threadId };
     }
   } catch (err) {

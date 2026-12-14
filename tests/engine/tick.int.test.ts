@@ -1,7 +1,14 @@
 import type { Pool } from "pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { google } from "googleapis";
-import { GmailAuthError, GmailConfigError, GmailSendError, senderFromEnv, type Sender } from "@/lib/gmail/client";
+import {
+  GmailAuthError,
+  GmailConfigError,
+  GmailSendError,
+  senderFromEnv,
+  type Sender,
+  type ThreadReplyState,
+} from "@/lib/gmail/client";
 import { nextWindowStart } from "@/lib/engine/pacing";
 import { DEFAULT_DEADLINE_MS, assertTickConfig, hasDueWork, runTick, type TickDeps } from "@/lib/engine/tick";
 import { POST } from "@/app/api/engine/tick/route";
@@ -37,11 +44,18 @@ let mailboxEmail: string;
 
 type Call = { kind: "send" | "draft"; mailbox: string; raw: string; threadId?: string; media?: boolean };
 
-/** Records every call; `fail` (if set) is thrown instead of returning ids. */
+/**
+ * Records every call; `fail` (if set) is thrown instead of returning ids. The reply check answers
+ * `state.reply` (default "none") and is recorded in `checks`.
+ */
 function fakeSender(opts: { dryRun?: boolean } = {}) {
   const calls: Call[] = [];
+  const checks: { mailbox: string; threadId: string; aliases?: readonly string[] }[] = [];
   let n = 0;
-  const state: { fail?: () => Error } = {};
+  const state: {
+    fail?: () => Error;
+    reply?: ThreadReplyState | ((threadId: string) => ThreadReplyState | Promise<ThreadReplyState>);
+  } = {};
   const senderFor = (mailbox: string): Sender => ({
     dryRun: opts.dryRun ?? false,
     async send(raw, threadId) {
@@ -69,11 +83,13 @@ function fakeSender(opts: { dryRun?: boolean } = {}) {
       n++;
       return { id: `dr_${n}`, messageId: `gm_${n}`, threadId: `th_${n}` };
     },
-    async threadReplyState() {
-      return "none";
+    async threadReplyState(threadId, aliases) {
+      checks.push({ mailbox, threadId, ...(aliases !== undefined ? { aliases } : {}) });
+      const r = state.reply ?? "none";
+      return typeof r === "function" ? r(threadId) : r;
     },
   });
-  return { calls, senderFor, state };
+  return { calls, checks, senderFor, state };
 }
 
 const deps = (senderFor: TickDeps["senderFor"], over: Partial<TickDeps> = {}): TickDeps => ({
@@ -717,13 +733,14 @@ describe("runTick: message checks after claim", () => {
     expect(decodeMime(f.calls[0].raw)).toContain("Hi Asha, about Apollo.");
   });
 
-  it("step_no > 0 fails closed with step_unsupported_phase1", async () => {
+  it("Task 19: a follow-up row with no follow-up step and no sent first touch is cancelled, never sent", async () => {
     const s = await seed();
     await pool.query("update messages set step_no = 1 where id = $1", [s.messageId]);
     const f = fakeSender();
     await runTick(deps(f.senderFor));
     expect(f.calls).toHaveLength(0);
-    expect(await msg(s.messageId)).toMatchObject({ status: "failed", error: "step_unsupported_phase1" });
+    expect(f.checks).toHaveLength(0);
+    expect(await msg(s.messageId)).toMatchObject({ status: "cancelled", error: "step_removed" });
   });
 
   it("blank owner full_name: released, mailbox.config_error, nothing sent", async () => {
@@ -2171,5 +2188,526 @@ describe("Task 14: messages with attachments", () => {
     expect(f.calls).toHaveLength(0);
     expect(r.failed).toBe(1);
     expect(await msg(s.messageId)).toMatchObject({ status: "failed", error: "mime_invalid:message exceeds 25 MB once encoded" });
+  });
+});
+
+describe("Task 19: follow-ups (advice Task C)", () => {
+  const DAY = 86_400_000;
+
+  /**
+   * A live campaign whose first touch went out `s0DaysAgo` days ago in thread th_s0, follow-up steps
+   * with `delays`, every step before `step` already sent on its due day, and `step` queued and due.
+   */
+  async function seedFollowup(
+    opts: { step?: number; delays?: number[]; s0DaysAgo?: number; s0Subject?: string; mailbox?: string } = {},
+  ) {
+    const step = opts.step ?? 1;
+    const delays = opts.delays ?? [1, 3, 7, 9];
+    const mb = opts.mailbox ?? mailboxId;
+    const s = await seed({ mailbox: mb });
+    const s0Sent = new Date(Date.now() - (opts.s0DaysAgo ?? 10) * DAY);
+    const s0Rfc = `<${s.messageId}@vigor.test>`;
+    await pool.query(
+      `update messages set status = 'sent', claimed_at = $2, sent_at = $2, gmail_message_id = 'gm_s0',
+              gmail_thread_id = 'th_s0', rfc822_message_id = $3, subject = $4 where id = $1`,
+      [s.messageId, s0Sent, s0Rfc, opts.s0Subject ?? "Hello Asha"],
+    );
+    await pool.query("update campaign_contacts set gmail_thread_id = 'th_s0' where id = $1", [s.campaignContactId]);
+    await pool.query("update contacts set status = 'contacted' where id = $1", [s.contactId]);
+    const [tpl] = await q<{ id: string }>(
+      "insert into templates (owner_id, name, subject, body_text) values ($1, 'fu', 'Ignored {{first_name}}', $2) returning id",
+      [ownerId, "Just following up, {{first_name}}."],
+    );
+    for (const [i, d] of delays.entries()) {
+      await pool.query(
+        "insert into campaign_steps (campaign_id, step_no, template_id, delay_days) values ($1, $2, $3, $4)",
+        [s.campaignId, i + 1, tpl.id, d],
+      );
+    }
+    const prior: { id: string; rfc822: string; sentAt: Date }[] = [];
+    for (let k = 1; k < step; k++) {
+      const sentAt = new Date(s0Sent.getTime() + delays[k - 1] * DAY);
+      const rfc822 = `<fu${k}-${s.messageId}@vigor.test>`;
+      const [row] = await q<{ id: string }>(
+        `insert into messages (campaign_contact_id, step_no, mailbox_id, due_at, status, claimed_at, sent_at,
+                               gmail_message_id, gmail_thread_id, rfc822_message_id, subject)
+         values ($1, $2, $3, $4, 'sent', $4, $4, $5, 'th_s0', $6, 'Re: Hello Asha') returning id`,
+        [s.campaignContactId, k, mb, sentAt, `gm_fu${k}`, rfc822],
+      );
+      prior.push({ id: row.id, rfc822, sentAt });
+    }
+    const [fu] = await q<{ id: string }>(
+      "insert into messages (campaign_contact_id, step_no, mailbox_id, due_at) values ($1, $2, $3, now() - interval '1 minute') returning id",
+      [s.campaignContactId, step, mb],
+    );
+    return { ...s, s0: s.messageId, s0Rfc, s0Sent, prior, templateId: tpl.id, messageId: fu.id };
+  }
+
+  const status = async (table: "contacts" | "campaign_contacts", id: string) =>
+    (await q<{ status: string }>(`select status from ${table} where id = $1`, [id]))[0].status;
+
+  describe("threading", () => {
+    it("a clear thread: sends in step 0's thread with Re: subject, In-Reply-To and References", async () => {
+      const s = await seedFollowup({ step: 3 });
+      const f = fakeSender();
+      const r = await runTick(deps(f.senderFor));
+
+      // One check, on step 0's thread, from the campaign mailbox, with no aliases.
+      expect(f.checks).toEqual([{ mailbox: mailboxEmail, threadId: "th_s0" }]);
+      expect(f.calls).toHaveLength(1);
+      expect(f.calls[0]).toMatchObject({ kind: "send", mailbox: mailboxEmail, threadId: "th_s0" });
+      const mime = decodeMime(f.calls[0].raw);
+      expect(mime).toContain("Subject: Re: Hello Asha");
+      expect(mime).toContain(`In-Reply-To: ${s.prior[1].rfc822}`);
+      expect(mime).toContain(`References: ${s.s0Rfc} ${s.prior[0].rfc822} ${s.prior[1].rfc822}`);
+      expect(mime).toContain(`Message-ID: <${s.messageId}@vigor.test>`);
+      // The follow-up template's body, rendered; its subject is ignored. No quoting, footer or headers.
+      expect(mime).toContain("Just following up, Asha.");
+      expect(mime).not.toContain("Ignored");
+      expect(mime).not.toContain("Hi Asha, a quick note");
+      expect(mime).toContain("Content-Type: text/plain");
+      expect(mime).not.toMatch(/List-Unsubscribe|unsubscribe/i);
+
+      expect(r).toMatchObject({ processed: 1, sent: 1, failed: 0, cancelled: 0, deferred: 0 });
+      expect(r.replyChecks).toMatchObject({ none: 1, reply: 0, error: 0 });
+      expect(JSON.stringify(r)).not.toContain("@");
+      const m = await msg(s.messageId);
+      expect(m).toMatchObject({ status: "sent", subject: "Re: Hello Asha", rfc822_message_id: `<${s.messageId}@vigor.test>` });
+      expect(m.reply_checked_at).toBeInstanceOf(Date);
+    });
+
+    it("step 1 replies to step 0; a subject that already starts with Re: gets no second one", async () => {
+      const s = await seedFollowup({ s0Subject: "RE: pricing for Acme" });
+      const f = fakeSender();
+      await runTick(deps(f.senderFor));
+      const mime = decodeMime(f.calls[0].raw);
+      expect(mime).toContain("Subject: RE: pricing for Acme");
+      expect(mime).not.toMatch(/Subject: Re: RE:/i);
+      expect(mime).toContain(`In-Reply-To: ${s.s0Rfc}`);
+      expect(mime).toContain(`References: ${s.s0Rfc}`);
+    });
+
+    it("a check under 60 s old is reused (no second Gmail call); an older one is repeated", async () => {
+      const fresh = await seedFollowup();
+      await pool.query("update messages set reply_checked_at = now() - interval '30 seconds' where id = $1", [fresh.messageId]);
+      const f = fakeSender();
+      const r1 = await runTick(deps(f.senderFor));
+      expect(r1.sent).toBe(1);
+      expect(f.checks).toHaveLength(0);
+
+      await pool.query("update mailboxes set next_send_at = null where id = $1", [mailboxId]);
+      const stale = await seedFollowup();
+      await pool.query("update messages set reply_checked_at = now() - interval '61 seconds' where id = $1", [stale.messageId]);
+      const r2 = await runTick(deps(f.senderFor));
+      expect(r2.sent).toBe(1);
+      expect(f.checks).toHaveLength(1);
+    });
+
+    it("the reply check runs with no transaction lock held and nothing claimed", async () => {
+      const s = await seedFollowup();
+      const f = fakeSender();
+      const seen: { advisory: number; sending: number; rowLocked: boolean }[] = [];
+      f.state.reply = async (): Promise<ThreadReplyState> => {
+        const [{ n }] = await q<{ n: number }>("select count(*)::int as n from pg_locks where locktype = 'advisory'");
+        const [{ m }] = await q<{ m: number }>("select count(*)::int as m from messages where status = 'sending'");
+        // The mailbox row is free: another session can lock it at once.
+        const c = await pool.connect();
+        let rowLocked = false;
+        try {
+          await c.query("begin");
+          const got = await c.query("select 1 from mailboxes where id = $1 for update nowait", [mailboxId]).catch(() => null);
+          rowLocked = got === null;
+          await c.query("rollback");
+        } finally {
+          c.release();
+        }
+        seen.push({ advisory: n, sending: m, rowLocked });
+        return "none";
+      };
+      const r = await runTick(deps(f.senderFor));
+      expect(seen).toEqual([{ advisory: 0, sending: 0, rowLocked: false }]);
+      expect(r.sent).toBe(1);
+      expect((await msg(s.messageId)).status).toBe("sent");
+    });
+  });
+
+  describe("reply check outcomes", () => {
+    it("reply: contact and campaign contact replied, message cancelled, nothing sent or claimed; the chain ends", async () => {
+      const s = await seedFollowup();
+      const f = fakeSender();
+      f.state.reply = "reply";
+      const r = await runTick(deps(f.senderFor));
+      expect(f.checks).toHaveLength(1);
+      expect(f.calls).toHaveLength(0);
+      expect(r).toMatchObject({ processed: 0, sent: 0, cancelled: 1 });
+      expect(r.replyChecks.reply).toBe(1);
+      expect(await msg(s.messageId)).toMatchObject({ status: "cancelled", error: "replied", claimed_at: null, attempt: 0 });
+      expect(await status("contacts", s.contactId)).toBe("replied");
+      expect(await status("campaign_contacts", s.campaignContactId)).toBe("replied");
+      expect(await events("message.claimed")).toHaveLength(0);
+      const cancelled = await events("message.cancelled");
+      expect(cancelled).toHaveLength(1);
+      expect(cancelled[0].payload).toEqual({ error: "replied" });
+      const replied = await events("contact.replied");
+      expect(replied).toHaveLength(1);
+      expect(JSON.stringify(replied[0].payload)).not.toContain("@");
+      const mb = (await q("select next_send_at from mailboxes where id = $1", [mailboxId]))[0];
+      expect(mb.next_send_at).toBeNull();
+      // The materialiser does not queue the next step for a contact who replied.
+      expect((await q<{ n: number }>("select enqueue_due_followups() as n"))[0].n).toBe(0);
+    });
+
+    it("bounce: contact and campaign contact bounced, message cancelled, nothing sent", async () => {
+      const s = await seedFollowup();
+      const f = fakeSender();
+      f.state.reply = "bounce";
+      const r = await runTick(deps(f.senderFor));
+      expect(f.calls).toHaveLength(0);
+      expect(r.cancelled).toBe(1);
+      expect(await msg(s.messageId)).toMatchObject({ status: "cancelled", error: "bounced", claimed_at: null });
+      expect(await status("contacts", s.contactId)).toBe("bounced");
+      expect(await status("campaign_contacts", s.campaignContactId)).toBe("bounced");
+    });
+
+    it("missing thread (404): cancelled thread_missing, the contact is not marked", async () => {
+      const s = await seedFollowup();
+      const f = fakeSender();
+      f.state.reply = "missing";
+      const r = await runTick(deps(f.senderFor));
+      expect(f.calls).toHaveLength(0);
+      expect(r.cancelled).toBe(1);
+      expect(await msg(s.messageId)).toMatchObject({ status: "cancelled", error: "thread_missing" });
+      expect(await status("contacts", s.contactId)).toBe("contacted");
+      expect(await status("campaign_contacts", s.campaignContactId)).toBe("active");
+    });
+
+    it.each(["error", "insufficient_scope"] as const)(
+      "%s: deferred 15 min, never claimed, no gap reserved, nothing sent",
+      async (outcome) => {
+        const s = await seedFollowup();
+        const f = fakeSender();
+        f.state.reply = outcome;
+        const t0 = new Date();
+        const r = await runTick(deps(f.senderFor, { now: () => t0 }));
+        expect(f.calls).toHaveLength(0);
+        expect(r).toMatchObject({ processed: 0, deferred: 1, sent: 0, cancelled: 0 });
+        expect(r.replyChecks[outcome]).toBe(1);
+        const m = await msg(s.messageId);
+        expect(m).toMatchObject({ status: "queued", claimed_at: null, attempt: 0, reply_checked_at: null, error: null });
+        expect((m.due_at as Date).getTime()).toBe(t0.getTime() + 15 * 60_000);
+        expect(await events("message.claimed")).toHaveLength(0);
+        const deferred = await events("message.deferred");
+        expect(deferred).toHaveLength(1);
+        expect(deferred[0].payload).toMatchObject({ reason: `reply_check_${outcome}` });
+        expect(await status("contacts", s.contactId)).toBe("contacted");
+        const mb = (await q("select next_send_at from mailboxes where id = $1", [mailboxId]))[0];
+        expect(mb.next_send_at).toBeNull();
+      },
+    );
+
+    it("a clear check retries prepare once; a second unchecked follow-up then waits for the next tick", async () => {
+      const a = await seedFollowup();
+      const b = await seedFollowup();
+      await pool.query("update messages set due_at = now() - interval '2 minutes' where id = $1", [a.messageId]);
+      const f = fakeSender();
+      // While A is being checked it stops being due, so the retry claims B (never checked).
+      f.state.reply = async (): Promise<ThreadReplyState> => {
+        await pool.query("update messages set due_at = now() + interval '1 hour' where id = $1", [a.messageId]);
+        return "none";
+      };
+      const r = await runTick(deps(f.senderFor));
+      expect(f.checks).toHaveLength(1);
+      expect(f.calls).toHaveLength(0);
+      expect(r.skipped.reply_check_busy).toBe(1);
+      expect(r.processed).toBe(0);
+      expect(await msg(a.messageId)).toMatchObject({ status: "queued", claimed_at: null });
+      expect((await msg(a.messageId)).reply_checked_at).toBeInstanceOf(Date);
+      expect(await msg(b.messageId)).toMatchObject({ status: "queued", claimed_at: null, reply_checked_at: null });
+      expect(await events("message.claimed")).toHaveLength(0);
+    });
+  });
+
+  describe("send-time re-checks still apply (no Gmail call)", () => {
+    it("suppressed contact: cancelled, not checked", async () => {
+      const s = await seedFollowup();
+      await pool.query("insert into suppressions (kind, value, reason) values ('email', $1, 'unsubscribe')", [s.email]);
+      const f = fakeSender();
+      await runTick(deps(f.senderFor));
+      expect(f.checks).toHaveLength(0);
+      expect(f.calls).toHaveLength(0);
+      expect(await msg(s.messageId)).toMatchObject({ status: "cancelled", error: "suppressed:email" });
+    });
+
+    it("unsubscribed contact: cancelled, not checked", async () => {
+      const s = await seedFollowup();
+      await pool.query("update contacts set status = 'unsubscribed' where id = $1", [s.contactId]);
+      const f = fakeSender();
+      await runTick(deps(f.senderFor));
+      expect(f.checks).toHaveLength(0);
+      expect(await msg(s.messageId)).toMatchObject({ status: "cancelled", error: "contact_status:unsubscribed" });
+    });
+
+    it("paused campaign: not claimed, not checked, stays queued", async () => {
+      const s = await seedFollowup();
+      await pool.query("update campaigns set status = 'paused' where id = $1", [s.campaignId]);
+      const f = fakeSender();
+      const r = await runTick(deps(f.senderFor));
+      expect(f.checks).toHaveLength(0);
+      expect(r.skipped.empty).toBe(1);
+      expect((await msg(s.messageId)).status).toBe("queued");
+    });
+
+    it("outside the send window: deferred to the window, not checked", async () => {
+      const now = new Date();
+      const s = await seedFollowup();
+      const today = now.getUTCDay() === 0 ? 7 : now.getUTCDay();
+      await pool.query("update campaigns set send_days = $2 where id = $1", [s.campaignId, ALL_DAYS.filter((d) => d !== today)]);
+      const f = fakeSender();
+      const r = await runTick(deps(f.senderFor, { now: () => now }));
+      expect(f.checks).toHaveLength(0);
+      expect(r.deferred).toBe(1);
+      expect((await events("message.deferred"))[0].payload).toMatchObject({ reason: "window" });
+    });
+
+    it("race_newer_touch: another row touched the contact after our first touch: cancelled, not checked", async () => {
+      const s = await seedFollowup();
+      const other = await seed();
+      await pool.query("update campaign_contacts set contact_id = $2 where id = $1", [other.campaignContactId, s.contactId]);
+      await pool.query(
+        "update messages set status = 'sent', claimed_at = now() - interval '1 day', sent_at = now() - interval '1 day' where id = $1",
+        [other.messageId],
+      );
+      const f = fakeSender();
+      const r = await runTick(deps(f.senderFor));
+      expect(f.checks).toHaveLength(0);
+      expect(f.calls).toHaveLength(0);
+      expect(r.cancelled).toBe(1);
+      expect(await msg(s.messageId)).toMatchObject({ status: "cancelled", error: "race_newer_touch" });
+    });
+
+    it("a touch from another row before our first touch does not stop the chain", async () => {
+      const s = await seedFollowup();
+      const other = await seed();
+      await pool.query("update campaign_contacts set contact_id = $2 where id = $1", [other.campaignContactId, s.contactId]);
+      await pool.query(
+        "update messages set status = 'sent', claimed_at = now() - interval '20 days', sent_at = now() - interval '20 days' where id = $1",
+        [other.messageId],
+      );
+      const f = fakeSender();
+      const r = await runTick(deps(f.senderFor));
+      expect(r.sent).toBe(1);
+      expect((await msg(s.messageId)).status).toBe("sent");
+    });
+
+    it.each(["unknown", "failed", "cancelled", "drafted"])(
+      "a %s predecessor ends the chain: cancelled, not checked, never sent",
+      async (prev) => {
+        const s = await seedFollowup({ step: 2 });
+        await pool.query("update messages set status = $2 where id = $1", [s.prior[0].id, prev]);
+        const f = fakeSender();
+        const r = await runTick(deps(f.senderFor));
+        expect(f.checks).toHaveLength(0);
+        expect(f.calls).toHaveLength(0);
+        expect(r.cancelled).toBe(1);
+        expect(await msg(s.messageId)).toMatchObject({ status: "cancelled", error: `predecessor_status:${prev}` });
+      },
+    );
+
+    it("an unknown first touch ends the chain", async () => {
+      const s = await seedFollowup();
+      await pool.query("update messages set status = 'unknown' where id = $1", [s.s0]);
+      const f = fakeSender();
+      await runTick(deps(f.senderFor));
+      expect(f.checks).toHaveLength(0);
+      expect(f.calls).toHaveLength(0);
+      expect(await msg(s.messageId)).toMatchObject({ status: "cancelled", error: "predecessor_status:unknown" });
+    });
+
+    it("step_removed: the follow-up's step no longer exists (engine backstop)", async () => {
+      const s = await seedFollowup({ delays: [1] });
+      // The 0013 triggers would cancel the row themselves; bypass them to reach the engine's check.
+      await pool.query("alter table campaign_steps disable trigger campaign_steps_guard");
+      await pool.query("alter table campaign_steps disable trigger campaign_steps_shape");
+      try {
+        await pool.query("delete from campaign_steps where campaign_id = $1 and step_no = 1", [s.campaignId]);
+      } finally {
+        await pool.query("alter table campaign_steps enable trigger campaign_steps_guard");
+        await pool.query("alter table campaign_steps enable trigger campaign_steps_shape");
+      }
+      expect((await msg(s.messageId)).status).toBe("queued");
+      const f = fakeSender();
+      const r = await runTick(deps(f.senderFor));
+      expect(f.checks).toHaveLength(0);
+      expect(r.cancelled).toBe(1);
+      expect(await msg(s.messageId)).toMatchObject({ status: "cancelled", error: "step_removed" });
+    });
+
+    it("a longer step delay than the row was queued with: deferred to the recomputed due time", async () => {
+      const s = await seedFollowup({ delays: [1] });
+      await pool.query("update campaign_steps set delay_days = 12 where campaign_id = $1 and step_no = 1", [s.campaignId]);
+      const f = fakeSender();
+      const r = await runTick(deps(f.senderFor));
+      expect(f.checks).toHaveLength(0);
+      expect(f.calls).toHaveLength(0);
+      expect(r.deferred).toBe(1);
+      const m = await msg(s.messageId);
+      expect(m).toMatchObject({ status: "queued", claimed_at: null });
+      expect((m.due_at as Date).getTime()).toBe(s.s0Sent.getTime() + 12 * DAY);
+      expect((await events("message.deferred"))[0].payload).toMatchObject({ reason: "followup_not_due" });
+    });
+
+    it("the 24 h floor after the previous follow-up: deferred, never sent back to back", async () => {
+      const s = await seedFollowup({ step: 2, delays: [1, 2] });
+      const prevSent = new Date(Date.now() - 60 * 60_000);
+      await pool.query("update messages set sent_at = $2 where id = $1", [s.prior[0].id, prevSent]);
+      const f = fakeSender();
+      const r = await runTick(deps(f.senderFor));
+      expect(f.calls).toHaveLength(0);
+      expect(r.deferred).toBe(1);
+      expect(((await msg(s.messageId)).due_at as Date).getTime()).toBe(prevSent.getTime() + DAY);
+    });
+
+    it("a follow-up template with attachments fails closed (followup_attachments), nothing fetched or checked", async () => {
+      const s = await seedFollowup();
+      const bytes = Buffer.concat([Buffer.from("%PDF-1.7\n"), Buffer.alloc(100, 0x41)]);
+      const hash = createHash("sha256").update(bytes).digest("hex");
+      await pool.query("delete from template_attachments; delete from attachment_blobs");
+      await pool.query("alter table template_attachments disable trigger template_attachments_guard");
+      try {
+        await q("insert into attachment_blobs (sha256, size_bytes, mime) values ($1, $2, 'application/pdf')", [hash, bytes.length]);
+        await q("insert into template_attachments (template_id, blob_sha256, filename) values ($1, $2, 'deck.pdf')", [
+          s.templateId,
+          hash,
+        ]);
+      } finally {
+        await pool.query("alter table template_attachments enable trigger template_attachments_guard");
+      }
+      const get = vi.fn(async () => bytes);
+      const f = fakeSender();
+      const r = await runTick(deps(f.senderFor, { attachments: { get } }));
+      expect(get).not.toHaveBeenCalled();
+      expect(f.checks).toHaveLength(0);
+      expect(f.calls).toHaveLength(0);
+      expect(r.failed).toBe(1);
+      expect(await msg(s.messageId)).toMatchObject({ status: "failed", error: "followup_attachments" });
+    });
+
+    it("step 0 went out from another mailbox: its thread id means nothing here, cancelled", async () => {
+      const s = await seedFollowup();
+      const other = await createMailbox(ownerId, { email: "old@vigor.test" });
+      await pool.query("update messages set mailbox_id = $2 where id = $1", [s.s0, other]);
+      const f = fakeSender();
+      await runTick(deps(f.senderFor));
+      expect(f.checks).toHaveLength(0);
+      expect(f.calls).toHaveLength(0);
+      expect(await msg(s.messageId)).toMatchObject({ status: "cancelled", error: "thread_mailbox_changed" });
+    });
+
+    it("a campaign switched to draft mode: the follow-up is cancelled, never drafted", async () => {
+      const s = await seedFollowup();
+      await pool.query("update campaigns set mode = 'draft' where id = $1", [s.campaignId]);
+      const f = fakeSender();
+      await runTick(deps(f.senderFor));
+      expect(f.checks).toHaveLength(0);
+      expect(f.calls).toHaveLength(0);
+      expect(await msg(s.messageId)).toMatchObject({ status: "cancelled", error: "followup_draft_mode" });
+    });
+  });
+
+  describe("caps, warm-up, domain cap and gap", () => {
+    it("a follow-up counts toward the mailbox cap and reserves the 25-30 s gap", async () => {
+      const a = await seedFollowup();
+      const b = await seedFollowup();
+      const f = fakeSender();
+      const t0 = new Date();
+      const r1 = await runTick(deps(f.senderFor, { now: () => t0, rng: () => 0 }));
+      expect(r1.sent).toBe(1);
+      expect((await q<{ n: number }>("select sent_today($1, 'UTC') as n", [mailboxId]))[0].n).toBe(1);
+      const next = (await q<{ next_send_at: Date }>("select next_send_at from mailboxes where id = $1", [mailboxId]))[0];
+      expect(next.next_send_at.getTime()).toBe(t0.getTime() + 25_000);
+
+      const r2 = await runTick(deps(f.senderFor, { now: () => new Date(t0.getTime() + 10_000) }));
+      expect(r2.skipped.gap).toBe(1);
+      // After the gap, a cap of 1 is already used by the follow-up.
+      await pool.query("update mailboxes set max_daily = 1 where id = $1", [mailboxId]);
+      const r3 = await runTick(deps(f.senderFor, { now: () => new Date(t0.getTime() + 31_000) }));
+      expect(r3.skipped.cap).toBe(1);
+      expect(f.checks).toHaveLength(1);
+      expect(f.calls).toHaveLength(1);
+      const statuses = [(await msg(a.messageId)).status, (await msg(b.messageId)).status].sort();
+      expect(statuses).toEqual(["queued", "sent"]);
+    });
+
+    it("the warm-up ramp caps follow-ups (day 1 = 20)", async () => {
+      await pool.query("update mailboxes set status = 'warming', warmup_started_on = current_date where id = $1", [mailboxId]);
+      for (let i = 0; i < 20; i++) {
+        const done = await seed();
+        await pool.query("update messages set status = 'sent', sent_at = now() where id = $1", [done.messageId]);
+      }
+      const s = await seedFollowup();
+      const f = fakeSender();
+      const r = await runTick(deps(f.senderFor));
+      expect(r.skipped.cap).toBe(1);
+      expect(f.checks).toHaveLength(0);
+      expect((await msg(s.messageId)).status).toBe("queued");
+    });
+
+    it("the domain cap stops follow-ups", async () => {
+      const other = await createMailbox(ownerId, { email: "other@vigor.test" });
+      const done = await seed({ mailbox: other });
+      await pool.query("update messages set status = 'sent', sent_at = now() where id = $1", [done.messageId]);
+      const s = await seedFollowup();
+      const f = fakeSender();
+      const r = await runTick(deps(f.senderFor, { env: { ...ENV, DOMAIN_DAILY_CAP: "1" } }));
+      expect(r.skipped.domain_cap).toBeGreaterThanOrEqual(1);
+      expect(f.checks).toHaveLength(0);
+      expect((await msg(s.messageId)).status).toBe("queued");
+    });
+  });
+
+  describe("reply check budget", () => {
+    it("near the deadline (under 3 s + the send budget left) the check is skipped: deadline, nothing touched", async () => {
+      const s = await seedFollowup();
+      const f = fakeSender();
+      const r = await runTick(deps(f.senderFor, { budgetMs: 40_000 }));
+      expect(f.checks).toHaveLength(0);
+      expect(f.calls).toHaveLength(0);
+      expect(r.skipped.deadline).toBe(1);
+      expect(await msg(s.messageId)).toMatchObject({ status: "queued", claimed_at: null, attempt: 0, reply_checked_at: null });
+      expect(await events("message.claimed")).toHaveLength(0);
+    });
+
+    it("at most 4 reply checks per tick; the 5th mailbox waits (reply_check_budget)", async () => {
+      const ids = [mailboxId];
+      for (let i = 2; i <= 5; i++) ids.push(await createMailbox(ownerId, { email: `rep${i}@vigor.test` }));
+      const seeded = [];
+      for (const mb of ids) seeded.push(await seedFollowup({ mailbox: mb }));
+      const f = fakeSender();
+      const r = await runTick(deps(f.senderFor));
+      expect(f.checks).toHaveLength(4);
+      expect(r.sent).toBe(4);
+      expect(r.skipped.reply_check_budget).toBe(1);
+      const statuses = await Promise.all(seeded.map(async (s) => (await msg(s.messageId)).status));
+      expect(statuses.filter((x) => x === "sent")).toHaveLength(4);
+      expect(statuses.filter((x) => x === "queued")).toHaveLength(1);
+    });
+  });
+
+  it("SENDING_ENABLED=false: dry run only, no Gmail call, still in step 0's thread", async () => {
+    const s = await seedFollowup();
+    const gmailSpy = vi.spyOn(google, "gmail");
+    const info = vi.spyOn(console, "info").mockImplementation(() => undefined);
+    const env = { ...ENV, SENDING_ENABLED: "false" };
+    try {
+      const r = await runTick(deps((mb) => senderFromEnv(mb, new Set([mb]), env), { env }));
+      expect(r.sent).toBe(1);
+      expect(r.replyChecks.none).toBe(1);
+      expect(gmailSpy).not.toHaveBeenCalled();
+    } finally {
+      gmailSpy.mockRestore();
+      info.mockRestore();
+    }
+    expect(await msg(s.messageId)).toMatchObject({ status: "sent", gmail_thread_id: "th_s0" });
+    expect((await events("message.sent"))[0].payload).toMatchObject({ dry_run: true });
   });
 });

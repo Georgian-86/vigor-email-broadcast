@@ -42,9 +42,9 @@
     "semantic_hash": ""
   },
   "docs/02-architecture.md": {
-    "mtime": 1797181146.6897228,
-    "seen": 1797181148.8457549,
-    "ast_hash": "ce095cbd03243a83f78995b4d2684c5e",
+    "mtime": 1797211968.4975493,
+    "seen": 1797212067.9570987,
+    "ast_hash": "8d29fd69a194791b53e978d361120b3d",
     "semantic_hash": ""
   },
   "docs/superpowers/plans/2026-12-05-phase1-mvp-send.md": {
@@ -1008,15 +1008,15 @@
     "semantic_hash": ""
   },
   "src/lib/engine/tick.ts": {
-    "mtime": 1797179595.800035,
-    "seen": 1797179860.4430883,
-    "ast_hash": "ab8a002be988ef170bfb66bf7e79f249",
+    "mtime": 1797211879.5344913,
+    "seen": 1797212067.9550889,
+    "ast_hash": "bc1dbdf15019b1917da3afb3180ded36",
     "semantic_hash": ""
   },
   "tests/engine/tick.int.test.ts": {
-    "mtime": 1797211063.7593415,
-    "seen": 1797211214.802371,
-    "ast_hash": "d2909c6b88d6bbdad8d26bb1f2be6ad8",
+    "mtime": 1797211938.1066167,
+    "seen": 1797212067.9563832,
+    "ast_hash": "2abae4e0c4da88d005e18ccb1d0301e2",
     "semantic_hash": ""
   },
   "e2e/campaign.spec.ts": {
@@ -2124,9 +2124,9 @@
     "semantic_hash": ""
   },
   "tests/helpers/sender.ts": {
-    "mtime": 1797211049.7030466,
-    "seen": 1797211214.8026233,
-    "ast_hash": "4737aaba7c297117aae1650bf27b8854",
+    "mtime": 1797211649.9124997,
+    "seen": 1797212067.9566393,
+    "ast_hash": "584cdff4c1ebb40051133cabf0860f81",
     "semantic_hash": ""
   },
   "e2e/__screenshots__/template-attachments-dark.png": {
