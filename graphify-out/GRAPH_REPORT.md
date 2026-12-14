@@ -1,7 +1,7 @@
 # Graph Report - vigor-email-broadcast  (2026-12-14)
 
 ## Corpus Check
-- 294 files · ~201,991 words
+- 294 files · ~202,276 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 9 file(s) not represented in the graph (top: .csv 4, (none) 2, .example 1)
 
@@ -11,7 +11,7 @@
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `07bde279`
+- Built from commit: `0794dd12`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -128,10 +128,10 @@
   docs/superpowers/plans/2026-12-05-phase1-mvp-send.md → src/lib/gmail/client.ts
 - `6. Security` --references--> `GmailSendError`  [INFERRED]
   docs/02-architecture.md → src/lib/gmail/client.ts
-- `1. Stack` --references--> `withUser()`  [INFERRED]
-  docs/02-architecture.md → src/lib/db/server.ts
 - `Task 1: Migration 0008 — auth mode, OAuth status, private token table` --references--> `MailboxAuthMode`  [INFERRED]
   docs/superpowers/plans/2026-12-06-gmail-oauth-connect.md → src/lib/db/types.ts
+- `Global Constraints` --references--> `audit()`  [INFERRED]
+  docs/superpowers/plans/2026-12-05-phase1-mvp-send.md → src/lib/audit.ts
 - `Task 6: UI` --references--> `setCampaignMode()`  [INFERRED]
   docs/superpowers/plans/2026-12-06-gmail-oauth-connect.md → src/lib/campaign/draft.ts
 
@@ -494,7 +494,7 @@ Nodes (4): clsx@^2.1.1, @radix-ui/react-tabs@^1.2.2, clsx, @radix-ui/react-tabs
 _Questions this graph is uniquely positioned to answer:_
 
 - **Why does `vitest` connect `db.ts` to `pacing.ts`, `campaigns/actions.ts`, `devDependencies`, `withService`, `resolveUser`, `client.ts`, `render.ts`, `contrast.test.ts`, `tick.int.test.ts`, `oauth.ts`, `highlight.ts`, `oauth-store.ts`, `upload.ts`, `route.int.test.ts`, `parse.ts`, `draft.ts`, `client.test.ts`, `sniff.test.ts`, `import.test.ts`, `schedule.ts`, `actions.int.test.ts`, `campaigns/[id]/page.tsx`, `copy.ts`, `oauth-callback.int.test.ts`, `templates/actions.ts`, `template/queries.ts`, `followups.ts`, `mx.ts`, `mailboxes.ts`, `mime.ts`, `add-contacts.int.test.ts`, `signature.ts`, `template-form.tsx`, `ref_node_path`, `auth/callback/route.ts`, `gc.int.test.ts`, `preview.ts`, `htmlPolicyViolations`, `attachments.int.test.ts`, `db/followups.int.test.ts`, `new/page.tsx`, `cache.ts`, `routes.test.ts`, `supabase-store.test.ts`, `Button`, `preview.int.test.ts`, `result-copy.ts`, `ui/page.tsx`?**
-  _High betweenness centrality (0.117) - this node is a cross-community bridge._
+  _High betweenness centrality (0.148) - this node is a cross-community bridge._
 - **Are the 3 inferred relationships involving `withService()` (e.g. with `3. Data model (Postgres)` and `Global Constraints`) actually correct?**
   _`withService()` has 3 INFERRED edges - model-reasoned connections that need verification._
 - **What connects `RFC-822`, `RFC-822`, `RFC-822` to the rest of the system?**
@@ -502,8 +502,8 @@ _Questions this graph is uniquely positioned to answer:_
 - **Should `pacing.ts` be split into smaller, more focused modules?**
   _Cohesion score 0.07346938775510205 - nodes in this community are weakly interconnected._
 - **Why does `pg` connect `db.ts` to `package.json`, `devDependencies`, `withService`, `tick.int.test.ts`, `tick.ts`, `oauth-store.ts`, `upload.ts`, `route.int.test.ts`, `draft.ts`, `campaign.spec.ts`, `schedule.ts`, `schedule.ts`, `actions.int.test.ts`, `admin.spec.ts`, `oauth-callback.int.test.ts`, `add-contacts.int.test.ts`, `signature.ts`, `template-form.tsx`, `gc.int.test.ts`, `attachments.int.test.ts`, `db/followups.int.test.ts`, `attachments.spec.ts`, `import.spec.ts`, `auditWith`?**
-  _High betweenness centrality (0.083) - this node is a cross-community bridge._
+  _High betweenness centrality (0.080) - this node is a cross-community bridge._
 - **Should `inventory.tsx` be split into smaller, more focused modules?**
   _Cohesion score 0.09855072463768116 - nodes in this community are weakly interconnected._
 - **Why does `next` connect `Button` to `inventory.tsx`, `campaigns/actions.ts`, `package.json`, `devDependencies`, `app/layout.tsx`, `suppressions/page.tsx`, `resolveUser`, `route.int.test.ts`, `import/actions.ts`, `actions.int.test.ts`, `campaigns/[id]/page.tsx`, `copy.ts`, `templates/actions.ts`, `toast.tsx`, `mailboxes.ts`, `signature.ts`, `template-form.tsx`, `auth/callback/route.ts`, `connect.ts`, `new/page.tsx`, `routes.test.ts`, `connect/route.ts`, `disconnect/route.ts`, `template/queries.ts`, `ui/page.tsx`, `u/layout.tsx`?**
-  _High betweenness centrality (0.062) - this node is a cross-community bridge._
+  _High betweenness centrality (0.071) - this node is a cross-community bridge._

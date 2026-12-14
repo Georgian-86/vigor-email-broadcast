@@ -237,6 +237,9 @@ function fromAddress(msg: ThreadMessage): string {
   return last.trim().toLowerCase();
 }
 
+/** Internal GmailAuthError code: Google's refresh answer lacks gmail.readonly (reply check only). */
+const READONLY_MISSING = "readonly_missing";
+
 const BOUNCE_LOCALPARTS = new Set(["mailer-daemon", "postmaster"]);
 
 /** Pure classification of a threads.get response (exported for tests). Bounce outranks reply; DRAFT messages are ignored; no messages -> "error". */
@@ -432,7 +435,12 @@ export function oauthSenderFor(
   const enc = auth.refreshTokenEnc;
 
   /** Refresh phase: every failure here is GmailAuthError/GmailConfigError, pre-Gmail (never ambiguous). */
-  async function gmailFor(needScope?: string, signal?: AbortSignal) {
+  /**
+   * `missingCode` names the GmailAuthError when Google's answer lacks `needScope`. The reply check
+   * passes its own code so that a missing readonly scope is not confused with the refresh's own
+   * `insufficient_scope` (gmail.send not granted, which must park the mailbox).
+   */
+  async function gmailFor(needScope?: string, signal?: AbortSignal, missingCode = "insufficient_scope") {
     let refreshToken: string;
     try {
       refreshToken = decryptToken(enc, tokenAad(auth.mailboxId, mailbox), env);
@@ -442,7 +450,7 @@ export function oauthSenderFor(
     }
     const { accessToken, scopes } = await refreshAccessToken(refreshToken, env, fetchImpl, signal);
     // Google's answer is authoritative even when the stored scopes said otherwise.
-    if (needScope && !scopes.includes(needScope)) throw new GmailAuthError("insufficient_scope", true);
+    if (needScope && !scopes.includes(needScope)) throw new GmailAuthError(missingCode, true);
 
     const oauth = new google.auth.OAuth2();
     oauth.setCredentials({ access_token: accessToken });
@@ -514,10 +522,12 @@ export function oauthSenderFor(
       return boundedReplyCheck(async (signal) => {
         let api: ReturnType<typeof google.gmail>;
         try {
-          api = await gmailFor(READONLY_SCOPE, signal);
+          api = await gmailFor(READONLY_SCOPE, signal, READONLY_MISSING);
         } catch (err) {
           if (!(err instanceof GmailAuthError)) return "error";
-          if (err.oauthError === "insufficient_scope") return "insufficient_scope";
+          // Only the check's own readonly miss; a refresh lacking gmail.send ("insufficient_scope")
+          // is a broken grant like invalid_grant and falls through to "auth" (park for reconnect).
+          if (err.oauthError === READONLY_MISSING) return "insufficient_scope";
           // This mailbox's grant is broken: let the engine park it for reconnect (fix round 1).
           return err.mailboxScoped ? { outcome: "auth", oauthError: err.oauthError } : "error";
         }

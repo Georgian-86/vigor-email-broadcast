@@ -2547,6 +2547,26 @@ describe("Task 19: follow-ups (advice Task C)", () => {
       expect((await q<{ n: number }>("select enqueue_due_followups() as n"))[0].n).toBe(1);
     });
 
+    it("auth insufficient_scope (refresh lacks gmail.send): parked for reconnect, stored readonly kept", async () => {
+      await connectOauth(mailboxId, ["openid", "email", SEND, READONLY]);
+      const s = await seedFollowup();
+      const f = fakeSender();
+      f.state.reply = { outcome: "auth", oauthError: "insufficient_scope" };
+      const r = await runTick(deps(f.senderFor));
+      expect(r.replyChecks.auth).toBe(1);
+      expect(await msg(s.messageId)).toMatchObject({ status: "queued", claimed_at: null });
+      const [mb] = await q<{ oauth_status: string; oauth_error: string }>(
+        "select oauth_status, oauth_error from mailboxes where id = $1",
+        [mailboxId],
+      );
+      expect(mb).toEqual({ oauth_status: "needs_reconnect", oauth_error: "insufficient_scope" });
+      const [tok] = await q<{ scopes: string[] }>("select scopes from private.mailbox_oauth_tokens where mailbox_id = $1", [
+        mailboxId,
+      ]);
+      expect(tok.scopes).toContain(READONLY);
+      expect(await events("mailbox.scope_revoked")).toHaveLength(0);
+    });
+
     it("the scope fix does not touch a grant from a newer connect", async () => {
       await connectOauth(mailboxId, ["openid", "email", SEND, READONLY]);
       await seedFollowup();

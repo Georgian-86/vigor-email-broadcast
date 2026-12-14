@@ -191,6 +191,14 @@ describe("oauthSenderFor threadReplyState", () => {
     const s = oauthSenderFor("a@vigor.com", allowed, auth({ scopes: [SEND_SCOPE, READONLY] }), env, f);
     await expect(s.threadReplyState("T")).resolves.toBe("insufficient_scope");
     expect(threadsGet).not.toHaveBeenCalled();
+    expect(info.mock.calls).toEqual([[{ kind: "reply_check", outcome: "insufficient_scope" }]]);
+  });
+
+  it("a refresh lacking gmail.send -> auth insufficient_scope (park for reconnect), not insufficient_scope", async () => {
+    const f = fetchWith(READONLY);
+    const s = oauthSenderFor("a@vigor.com", allowed, auth({ scopes: [SEND_SCOPE, READONLY] }), env, f);
+    await expect(s.threadReplyState("T")).resolves.toEqual({ outcome: "auth", oauthError: "insufficient_scope" });
+    expect(threadsGet).not.toHaveBeenCalled();
   });
 
   it("with readonly: refreshes, then one threads.get with the 3 s no-retry options", async () => {

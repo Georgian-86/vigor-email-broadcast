@@ -168,14 +168,21 @@ export async function dropStoredScope(
   scope: string,
   connectedAt: Date | null,
 ): Promise<boolean> {
+  // Lock order mailbox -> tokens (as saveConnection and the tick): the mailbox row is locked first,
+  // so this stays safe wherever it is called, and a concurrent connect waits or is seen.
+  const mb = await c.query(
+    `select 1 from mailboxes
+      where id = $1 and auth_mode = 'oauth'
+        and date_trunc('milliseconds', oauth_connected_at) is not distinct from $2
+        for update`,
+    [mailboxId, connectedAt],
+  );
+  if (!mb.rowCount) return false;
   const res = await c.query(
-    `update private.mailbox_oauth_tokens t
-        set scopes = array_remove(t.scopes, $2), updated_at = now()
-       from mailboxes m
-      where t.mailbox_id = $1 and m.id = t.mailbox_id and m.auth_mode = 'oauth'
-        and $2 = any (t.scopes)
-        and date_trunc('milliseconds', m.oauth_connected_at) is not distinct from $3`,
-    [mailboxId, scope, connectedAt],
+    `update private.mailbox_oauth_tokens
+        set scopes = array_remove(scopes, $2), updated_at = now()
+      where mailbox_id = $1 and $2 = any (scopes)`,
+    [mailboxId, scope],
   );
   if (!res.rowCount) return false;
   await auditWith(c, "mailbox.scope_revoked", "mailbox", mailboxId, { scope });
