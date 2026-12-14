@@ -42,7 +42,7 @@ export function FollowupAccessNotice({
   const copy = {
     no_readonly: {
       title: "Reconnect Gmail to enable follow-ups",
-      body: `Follow-ups go out only after a check for replies, which needs read access to ${email}.`,
+      body: `Follow-ups are paused until ${email} is reconnected with read access: each one goes out only after a check for replies. First emails continue.`,
       label: "Reconnect Gmail",
     },
     needs_reconnect: {

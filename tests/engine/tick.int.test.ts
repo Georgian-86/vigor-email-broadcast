@@ -2401,7 +2401,9 @@ describe("Task 19: follow-ups (advice Task C)", () => {
         expect(r.replyChecks[outcome]).toBe(1);
         const m = await msg(s.messageId);
         expect(m).toMatchObject({ status: "queued", claimed_at: null, attempt: 0, reply_checked_at: null, error: null });
-        expect((m.due_at as Date).getTime()).toBe(t0.getTime() + 15 * 60_000);
+        // error: 15 min; insufficient_scope (no read access): 6 h. Mailbox-wide, see the final fix.
+        const wait = outcome === "error" ? 15 * 60_000 : 6 * 60 * 60_000;
+        expect((m.due_at as Date).getTime()).toBe(t0.getTime() + wait);
         expect(await events("message.claimed")).toHaveLength(0);
         const deferred = await events("message.deferred");
         expect(deferred).toHaveLength(1);
@@ -2565,6 +2567,67 @@ describe("Task 19: follow-ups (advice Task C)", () => {
       ]);
       expect(tok.scopes).toContain(READONLY);
       expect(await events("mailbox.scope_revoked")).toHaveLength(0);
+    });
+
+    it("final fix: no readonly and 20 queued follow-ups: first emails still go out, follow-ups wait 6 h", async () => {
+      await connectOauth(mailboxId, ["openid", "email", SEND]);
+      const fus = [];
+      for (let i = 0; i < 20; i++) fus.push(await seedFollowup());
+      const first1 = await seed();
+      const first2 = await seed();
+      const f = fakeSender();
+      const t0 = new Date();
+      const r1 = await runTick(deps(f.senderFor, { now: () => t0, rng: () => 0 }));
+      expect(r1.sent).toBe(1);
+      expect(r1.deferred).toBe(20);
+      expect(f.checks).toHaveLength(0);
+      const r2 = await runTick(deps(f.senderFor, { now: () => new Date(t0.getTime() + 31_000), rng: () => 0 }));
+      expect(r2.sent).toBe(1);
+      expect(f.checks).toHaveLength(0);
+      expect(f.calls).toHaveLength(2);
+      expect([(await msg(first1.messageId)).status, (await msg(first2.messageId)).status]).toEqual(["sent", "sent"]);
+      for (const fu of fus) {
+        const m = await msg(fu.messageId);
+        expect(m).toMatchObject({ status: "queued", claimed_at: null, attempt: 0 });
+        expect((m.due_at as Date).getTime()).toBe(t0.getTime() + 6 * 60 * 60_000);
+      }
+      const paused = await events("mailbox.followups_paused");
+      expect(paused).toHaveLength(1);
+      expect(paused[0].payload).toMatchObject({ reason: "insufficient_scope", deferred: 20 });
+      // No back-off for this (no Gmail call was made): the gap is the ordinary send gap.
+      expect((await nextSendAt(mailboxId))!.getTime()).toBe(t0.getTime() + 31_000 + 25_000);
+
+      // Reconnect with read access: the follow-ups are due again within 6 h and then checked.
+      await pool.query("update private.mailbox_oauth_tokens set scopes = scopes || $2::text where mailbox_id = $1", [
+        mailboxId,
+        READONLY,
+      ]);
+      await pool.query("update mailboxes set next_send_at = null where id = $1", [mailboxId]);
+      const later = new Date(t0.getTime() + 6 * 60 * 60_000 + 1_000);
+      await pool.query("update messages set due_at = now() - interval '1 minute' where id = $1", [fus[0].messageId]);
+      const r3 = await runTick(deps(f.senderFor, { now: () => later }));
+      expect(f.checks).toHaveLength(1);
+      expect(r3.sent).toBe(1);
+    });
+
+    it("final fix: a reply-check error defers every queued follow-up of the mailbox 15 min, so a first email goes next", async () => {
+      const a = await seedFollowup();
+      const b = await seedFollowup();
+      const first = await seed();
+      const f = fakeSender();
+      f.state.reply = "error";
+      const t0 = new Date();
+      const r1 = await runTick(deps(f.senderFor, { now: () => t0 }));
+      expect(r1.deferred).toBe(2);
+      expect(f.checks).toHaveLength(1);
+      for (const id of [a.messageId, b.messageId]) {
+        expect(((await msg(id)).due_at as Date).getTime()).toBe(t0.getTime() + 15 * 60_000);
+      }
+      // After the 60 s back-off the first email is claimed, not another follow-up.
+      const r2 = await runTick(deps(f.senderFor, { now: () => new Date(t0.getTime() + 61_000) }));
+      expect(r2.sent).toBe(1);
+      expect(f.checks).toHaveLength(1);
+      expect((await msg(first.messageId)).status).toBe("sent");
     });
 
     it("the scope fix does not touch a grant from a newer connect", async () => {

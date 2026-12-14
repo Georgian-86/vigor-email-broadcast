@@ -42,9 +42,9 @@
     "semantic_hash": ""
   },
   "docs/02-architecture.md": {
-    "mtime": 1797213486.560443,
-    "seen": 1797213899.0191169,
-    "ast_hash": "048ce4771ce77c8d7ccadf74f5040f16",
+    "mtime": 1797215196.287282,
+    "seen": 1797215198.6925366,
+    "ast_hash": "166332ab0106addbcf70b4a372ebd4eb",
     "semantic_hash": ""
   },
   "docs/superpowers/plans/2026-12-05-phase1-mvp-send.md": {
@@ -1008,15 +1008,15 @@
     "semantic_hash": ""
   },
   "src/lib/engine/tick.ts": {
-    "mtime": 1797212348.6524212,
-    "seen": 1797212503.6229064,
-    "ast_hash": "2f485c5ed73ba99ce98915d3a2d358b3",
+    "mtime": 1797215038.192332,
+    "seen": 1797215198.6903648,
+    "ast_hash": "f9e8acadca72b2f3a90d96d43cb3645b",
     "semantic_hash": ""
   },
   "tests/engine/tick.int.test.ts": {
-    "mtime": 1797212658.5060065,
-    "seen": 1797212716.258184,
-    "ast_hash": "9e82f0322b7450f104b882f52af80040",
+    "mtime": 1797215078.7071,
+    "seen": 1797215198.6917136,
+    "ast_hash": "f7be4e25a26daeb695365fdd5eb4721f",
     "semantic_hash": ""
   },
   "e2e/campaign.spec.ts": {
@@ -2226,9 +2226,9 @@
     "semantic_hash": ""
   },
   "src/components/campaigns/followups-section.tsx": {
-    "mtime": 1797214298.6373928,
-    "seen": 1797214588.830436,
-    "ast_hash": "0e28b15eba8420534f340e62c97dcffb",
+    "mtime": 1797215067.476989,
+    "seen": 1797215198.6890736,
+    "ast_hash": "8097e72197a9dc205bf2a530cc84b2f8",
     "semantic_hash": ""
   },
   "src/components/gmail/connect-gmail-form.tsx": {
@@ -2274,9 +2274,9 @@
     "semantic_hash": ""
   },
   "tests/ui/followups.test.tsx": {
-    "mtime": 1797214325.5456183,
-    "seen": 1797214588.8336418,
-    "ast_hash": "4e376d8ca6365352fe1fda8fcbae887f",
+    "mtime": 1797215083.000641,
+    "seen": 1797215198.6923501,
+    "ast_hash": "76c2a527a2bd409a3c3d0603a71d6667",
     "semantic_hash": ""
   },
   "e2e/__screenshots__/campaign-followups-dark.png": {

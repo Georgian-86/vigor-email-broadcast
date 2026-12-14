@@ -164,6 +164,25 @@ export const MAX_REPLY_CHECKS_PER_TICK = 4;
 export const REPLY_CHECK_FRESH_MS = 60_000;
 export const REPLY_CHECK_DEFER_MS = 15 * 60_000;
 /**
+ * Final fix: an OAuth mailbox without gmail.readonly cannot check replies, so all of its queued
+ * follow-ups wait this long (re-checked then; a reconnect with read access lets them go within
+ * 6 h). First emails from the mailbox are unaffected.
+ */
+export const FOLLOWUP_NO_READONLY_DEFER_MS = 6 * 60 * 60_000;
+
+/**
+ * Defers every queued follow-up of a mailbox to at least `until` (never earlier). Used when the
+ * mailbox cannot check replies, so follow-ups (claimed first) do not crowd out its first emails.
+ */
+async function deferMailboxFollowups(c: PoolClient, mailboxId: string, until: Date): Promise<number> {
+  const res = await c.query(
+    `update messages set due_at = greatest(due_at, $2)
+      where mailbox_id = $1 and status = 'queued' and step_no > 0`,
+    [mailboxId, until],
+  );
+  return res.rowCount ?? 0;
+}
+/**
  * Fix round 1: a failed or impossible check also backs the mailbox off this long (never earlier
  * than its own gap), so a broken mailbox cannot take one of the tick's 4 check slots every tick.
  */
@@ -728,7 +747,9 @@ async function checkReplies(
       }
       return { kind: "done" };
     }
-    // error / insufficient_scope: never send without a clear check; try again later.
+    // error / insufficient_scope: never send without a clear check; try again later. Every queued
+    // follow-up of the mailbox waits (15 min on error, 6 h without read access), so the next claims
+    // reach its first emails instead of re-failing the same check; the mailbox backs off once.
     await c.query("update mailboxes set next_send_at = greatest(coalesce(next_send_at, $2), $2) where id = $1", [
       check.mailboxId,
       new Date(now.getTime() + REPLY_CHECK_BACKOFF_MS),
@@ -736,11 +757,17 @@ async function checkReplies(
     if (outcome === "insufficient_scope" && check.authMode === "oauth") {
       await dropStoredScope(c, check.mailboxId, READONLY_SCOPE, check.oauthConnectedAt);
     }
-    const dueAt = new Date(now.getTime() + REPLY_CHECK_DEFER_MS);
-    const deferred = await c.query("update messages set due_at = $2 where id = $1 and status = 'queued'", [id, dueAt]);
-    if (deferred.rowCount) {
-      await auditWith(c, "message.deferred", "message", id, { reason: `reply_check_${outcome}`, due_at: dueAt });
-      result.deferred++;
+    const dueAt = new Date(
+      now.getTime() + (outcome === "insufficient_scope" ? FOLLOWUP_NO_READONLY_DEFER_MS : REPLY_CHECK_DEFER_MS),
+    );
+    const n = await deferMailboxFollowups(c, check.mailboxId, dueAt);
+    if (n) {
+      await auditWith(c, "message.deferred", "message", id, {
+        reason: `reply_check_${outcome}`,
+        due_at: dueAt,
+        mailbox_followups_deferred: n,
+      });
+      result.deferred += n;
     }
     return { kind: "done" };
   });
@@ -850,7 +877,31 @@ async function prepare(
     return { kind: "skip", reason: gate.reason };
   }
 
-  const claimed = (await c.query<ClaimedRow>("select * from claim_next_message($1)", [mb.id])).rows[0];
+  let claimed = (await c.query<ClaimedRow>("select * from claim_next_message($1)", [mb.id])).rows[0];
+  // Final fix: an OAuth mailbox whose stored grant lacks gmail.readonly cannot check replies. Its
+  // follow-ups (claimed first) would each fail locally and crowd out its first emails, so before any
+  // check, back-off or send: release this one, defer every queued follow-up of the mailbox 6 h
+  // (never earlier), and claim again in this transaction. That claim can only be a first email.
+  if (
+    claimed?.id &&
+    claimed.step_no > 0 &&
+    mb.auth_mode === "oauth" &&
+    mb.oauth_scopes &&
+    !mb.oauth_scopes.includes(READONLY_SCOPE)
+  ) {
+    await c.query("update messages set status = 'queued', claimed_at = null where id = $1 and status = 'sending'", [
+      claimed.id,
+    ]);
+    const until = new Date(now.getTime() + FOLLOWUP_NO_READONLY_DEFER_MS);
+    const n = await deferMailboxFollowups(c, mb.id, until);
+    await auditWith(c, "mailbox.followups_paused", "mailbox", mb.id, {
+      reason: "insufficient_scope",
+      deferred: n,
+      due_at: until,
+    });
+    result.deferred += n;
+    claimed = (await c.query<ClaimedRow>("select * from claim_next_message($1)", [mb.id])).rows[0];
+  }
   if (!claimed?.id) return { kind: "skip", reason: "empty" };
   const messageId = claimed.id;
   result.processed++;

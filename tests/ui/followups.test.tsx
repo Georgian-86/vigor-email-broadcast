@@ -122,7 +122,9 @@ describe("reconnect banner", () => {
   it("asks to reconnect Gmail to enable follow-ups when readonly is missing", () => {
     const html = section({ access: "no_readonly", value: { ...initialFollowupDraft([], TEMPLATES), enabled: true } });
     expect(html).toContain("Reconnect Gmail to enable follow-ups");
-    expect(html).toContain("needs read access to rita@vigor.test");
+    expect(html).toContain("Follow-ups are paused until");
+    expect(html).toContain("First emails continue.");
+    expect(html).toContain("until rita@vigor.test is reconnected with read access");
     expect(html).toContain('action="/api/gmail/connect"');
   });
 
