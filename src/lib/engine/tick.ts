@@ -21,14 +21,17 @@ import {
   REPLY_CHECK_TIMEOUT_MS,
   SEND_TIMEOUT_MS,
   SendingDisabled,
+  replyOutcome,
   type MailboxAuth,
+  type ReplyCheckOutcome,
   type Sender,
   type ThreadReplyState,
 } from "@/lib/gmail/client";
 import { buildMimeMessage, MimeError } from "@/lib/gmail/mime";
 import { AttachmentIntegrityError, createAttachmentCache } from "@/lib/attachments/cache";
 import { blobPath, StoreNotFoundError, storeFromEnv } from "@/lib/attachments/store";
-import { COMPOSE_SCOPE } from "@/lib/gmail/oauth";
+import { COMPOSE_SCOPE, READONLY_SCOPE } from "@/lib/gmail/oauth";
+import { dropStoredScope } from "@/lib/gmail/oauth-store";
 import { cleanSignature, mailboxDomain } from "@/lib/gmail/signature-policy";
 import { suppressionCandidates } from "@/lib/suppression/match";
 import { renderTemplate } from "@/lib/template/render";
@@ -87,7 +90,7 @@ export interface TickResult {
   errored: number;
   skipped: Record<SkipReason, number>;
   /** Task 19: reply checks made this tick, by outcome (counts only). */
-  replyChecks: Record<ThreadReplyState, number>;
+  replyChecks: Record<ReplyCheckOutcome, number>;
   aborted?: AbortReason;
   /** OAuth error code (code only, never a token) behind `aborted: 'auth'`, so unknown codes can be reclassified. */
   authError?: string;
@@ -160,6 +163,11 @@ const DAY_MS = 24 * 60 * 60_000;
 export const MAX_REPLY_CHECKS_PER_TICK = 4;
 export const REPLY_CHECK_FRESH_MS = 60_000;
 export const REPLY_CHECK_DEFER_MS = 15 * 60_000;
+/**
+ * Fix round 1: a failed or impossible check also backs the mailbox off this long (never earlier
+ * than its own gap), so a broken mailbox cannot take one of the tick's 4 check slots every tick.
+ */
+export const REPLY_CHECK_BACKOFF_MS = 60_000;
 
 interface Config {
   allowedDomain: string;
@@ -223,7 +231,7 @@ function emptyResult(): TickResult {
       reply_check_budget: 0,
       reply_check_busy: 0,
     },
-    replyChecks: { none: 0, reply: 0, bounce: 0, missing: 0, error: 0, insufficient_scope: 0 },
+    replyChecks: { none: 0, reply: 0, bounce: 0, missing: 0, error: 0, insufficient_scope: 0, auth: 0 },
   };
 }
 
@@ -469,6 +477,10 @@ interface Turn {
 /** Task 19: what the reply check outside T1 needs (ids and the mailbox's sender; no addresses). */
 interface ReplyCheck {
   kind: "reply_check";
+  mailboxId: string;
+  authMode: "dwd" | "oauth";
+  /** oauth_connected_at the sender's grant was loaded under (guards parkForReconnect and the scope fix). */
+  oauthConnectedAt: Date | null;
   messageId: string;
   threadId: string;
   sender: Sender;
@@ -635,8 +647,13 @@ async function prepareWithAttachments(
  * - reply / bounce: the message is cancelled and the contact and its campaign row are marked, in one
  *   short transaction, so the chain ends (the materialiser needs an active campaign_contacts row);
  * - missing (404): cancelled `thread_missing`;
- * - error / insufficient_scope: deferred 15 minutes. A revoked OAuth grant shows up here as "error"
- *   (the Sender folds refresh failures in); the send path's own auth errors still flag needs_reconnect.
+ * - auth (an OAuth mailbox whose own grant is broken): the mailbox is parked for reconnect
+ *   (needs_reconnect + the OAuth code, guarded on the connect time) and the message stays queued,
+ *   so it runs again after the rep reconnects;
+ * - error / insufficient_scope: deferred 15 minutes, and the mailbox backs off 60 s (never moving
+ *   its gap earlier) so it cannot take a check slot every tick. An OAuth insufficient_scope also
+ *   drops gmail.readonly from the stored scopes when Google no longer grants it, so the
+ *   materialiser stops queueing follow-ups for that mailbox.
  * Updates are guarded on `status = 'queued'`: another tick may have claimed the row meanwhile.
  */
 async function checkReplies(
@@ -649,18 +666,24 @@ async function checkReplies(
   // The check (3 s) and then the send must both fit in what is left of the tick.
   if (turn.remainingMs() < REPLY_CHECK_TIMEOUT_MS + SEND_TIMEOUT_MS) return { kind: "skip", reason: "deadline" };
   turn.replyChecks++;
-  let outcome: ThreadReplyState;
+  let state: ThreadReplyState;
   try {
     // No aliases: step 0 went out from the mailbox's own address; an alias reply counts as a reply.
-    outcome = await check.sender.threadReplyState(check.threadId);
+    state = await check.sender.threadReplyState(check.threadId);
   } catch {
-    outcome = "error"; // the contract says it never throws; fail closed if it does
+    state = "error"; // the contract says it never throws; fail closed if it does
   }
+  const outcome = replyOutcome(state);
   result.replyChecks[outcome]++;
   const now = deps.now();
   const id = check.messageId;
 
   return withService(async (c) => {
+    if (typeof state !== "string") {
+      // Nothing was sent and the message is untouched (still queued): it goes after a reconnect.
+      await parkForReconnect(c, check.mailboxId, state.oauthError, check.oauthConnectedAt);
+      return { kind: "done" };
+    }
     if (outcome === "none") {
       await c.query("update messages set reply_checked_at = $2 where id = $1 and status = 'queued'", [id, now]);
       return null;
@@ -706,6 +729,13 @@ async function checkReplies(
       return { kind: "done" };
     }
     // error / insufficient_scope: never send without a clear check; try again later.
+    await c.query("update mailboxes set next_send_at = greatest(coalesce(next_send_at, $2), $2) where id = $1", [
+      check.mailboxId,
+      new Date(now.getTime() + REPLY_CHECK_BACKOFF_MS),
+    ]);
+    if (outcome === "insufficient_scope" && check.authMode === "oauth") {
+      await dropStoredScope(c, check.mailboxId, READONLY_SCOPE, check.oauthConnectedAt);
+    }
     const dueAt = new Date(now.getTime() + REPLY_CHECK_DEFER_MS);
     const deferred = await c.query("update messages set due_at = $2 where id = $1 and status = 'queued'", [id, dueAt]);
     if (deferred.rowCount) {
@@ -916,7 +946,8 @@ async function prepare(
     if (now < due) return defer("followup_not_due", due);
     thread = {
       threadId: first.gmail_thread_id,
-      subject: /^re:/i.test(firstSubject) ? firstSubject : `Re: ${firstSubject}`,
+      // "Re:", "RE :", "Re[2]:" all count as already a reply subject.
+      subject: /^re\s*(\[\d+\])?:/i.test(firstSubject) ? firstSubject : `Re: ${firstSubject}`,
       inReplyTo: prev.rfc822_message_id!,
       references: chain.map((m) => m.rfc822_message_id).join(" "),
     };
@@ -1070,6 +1101,9 @@ async function prepare(
   ) {
     throw new Rollback({
       kind: "reply_check",
+      mailboxId: mb.id,
+      authMode: mb.auth_mode,
+      oauthConnectedAt,
       messageId,
       threadId: thread.threadId,
       sender,

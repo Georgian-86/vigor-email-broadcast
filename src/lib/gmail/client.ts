@@ -11,8 +11,16 @@ import { TokenDecryptError, decryptToken, tokenAad } from "./token-crypto";
  *  missing: Gmail answered 404 (thread deleted).
  *  error: timeout, 5xx, auth or config failure, anything else. Task 19 must fail closed (defer).
  *  insufficient_scope: an OAuth mailbox that never granted gmail.readonly (no network call made).
+ *  auth (Task 19 fix 1): an OAuth mailbox whose own grant is broken (the refresh returned
+ *    invalid_grant, admin_policy_enforced, ..., or the stored token failed to decrypt): a
+ *    mailbox-scoped GmailAuthError other than insufficient_scope. Carries the OAuth code only, so
+ *    the engine can park the mailbox for reconnect. App-wide auth failures stay "error".
  */
-export type ThreadReplyState = "none" | "reply" | "bounce" | "missing" | "error" | "insufficient_scope";
+export type ReplyCheckOutcome = "none" | "reply" | "bounce" | "missing" | "error" | "insufficient_scope" | "auth";
+export type ThreadReplyState = Exclude<ReplyCheckOutcome, "auth"> | { outcome: "auth"; oauthError: string };
+
+/** The outcome name of a ThreadReplyState (for counters and logs). */
+export const replyOutcome = (s: ThreadReplyState): ReplyCheckOutcome => (typeof s === "string" ? s : s.outcome);
 
 export interface Sender {
   /** True when nothing reaches Gmail (dry-run). The engine skips dedupe side effects then (R24). */
@@ -286,10 +294,15 @@ async function boundedReplyCheck(run: (signal: AbortSignal) => Promise<ThreadRep
     }, REPLY_CHECK_TIMEOUT_MS);
   });
   const work = run(ctl.signal).catch((): ThreadReplyState => "error");
-  const outcome = await Promise.race([work, deadline]);
+  const state = await Promise.race([work, deadline]);
   clearTimeout(timer);
-  console.info({ kind: "reply_check", outcome });
-  return outcome;
+  // The OAuth error code is a fixed Google code, never a token or an address.
+  console.info({
+    kind: "reply_check",
+    outcome: replyOutcome(state),
+    ...(typeof state === "string" ? {} : { oauth_error: state.oauthError }),
+  });
+  return state;
 }
 
 function decodeKey(b64: string | undefined): { client_email: string; private_key: string } {
@@ -503,7 +516,10 @@ export function oauthSenderFor(
         try {
           api = await gmailFor(READONLY_SCOPE, signal);
         } catch (err) {
-          return err instanceof GmailAuthError && err.oauthError === "insufficient_scope" ? "insufficient_scope" : "error";
+          if (!(err instanceof GmailAuthError)) return "error";
+          if (err.oauthError === "insufficient_scope") return "insufficient_scope";
+          // This mailbox's grant is broken: let the engine park it for reconnect (fix round 1).
+          return err.mailboxScoped ? { outcome: "auth", oauthError: err.oauthError } : "error";
         }
         return checkThread(api, threadId, mailbox, aliases, signal);
       });

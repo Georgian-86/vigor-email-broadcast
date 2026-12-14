@@ -154,3 +154,30 @@ export async function disconnectMailbox(
     return "disconnected";
   });
 }
+
+/**
+ * Task 19 fix round 1: Google's refresh answer showed `scope` is no longer granted although the
+ * stored grant lists it (e.g. the user removed read access in their Google account). Drop it from
+ * the stored scopes so the follow-up materialiser stops queueing for this mailbox. Guarded on the
+ * connect time the grant was loaded under: a newer connect has its own, correct scopes.
+ * Returns true when the stored scopes changed.
+ */
+export async function dropStoredScope(
+  c: PoolClient,
+  mailboxId: string,
+  scope: string,
+  connectedAt: Date | null,
+): Promise<boolean> {
+  const res = await c.query(
+    `update private.mailbox_oauth_tokens t
+        set scopes = array_remove(t.scopes, $2), updated_at = now()
+       from mailboxes m
+      where t.mailbox_id = $1 and m.id = t.mailbox_id and m.auth_mode = 'oauth'
+        and $2 = any (t.scopes)
+        and date_trunc('milliseconds', m.oauth_connected_at) is not distinct from $3`,
+    [mailboxId, scope, connectedAt],
+  );
+  if (!res.rowCount) return false;
+  await auditWith(c, "mailbox.scope_revoked", "mailbox", mailboxId, { scope });
+  return true;
+}

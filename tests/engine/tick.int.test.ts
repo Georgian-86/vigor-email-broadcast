@@ -54,7 +54,7 @@ function fakeSender(opts: { dryRun?: boolean } = {}) {
   let n = 0;
   const state: {
     fail?: () => Error;
-    reply?: ThreadReplyState | ((threadId: string) => ThreadReplyState | Promise<ThreadReplyState>);
+    reply?: ThreadReplyState | ((threadId: string, mailbox: string) => ThreadReplyState | Promise<ThreadReplyState>);
   } = {};
   const senderFor = (mailbox: string): Sender => ({
     dryRun: opts.dryRun ?? false,
@@ -86,7 +86,7 @@ function fakeSender(opts: { dryRun?: boolean } = {}) {
     async threadReplyState(threadId, aliases) {
       checks.push({ mailbox, threadId, ...(aliases !== undefined ? { aliases } : {}) });
       const r = state.reply ?? "none";
-      return typeof r === "function" ? r(threadId) : r;
+      return typeof r === "function" ? r(threadId, mailbox) : r;
     },
   });
   return { calls, checks, senderFor, state };
@@ -2287,6 +2287,13 @@ describe("Task 19: follow-ups (advice Task C)", () => {
       expect(mime).toContain(`References: ${s.s0Rfc}`);
     });
 
+    it.each(["Re[2]: pricing", "RE : pricing", "re:pricing"])("%s already reads as a reply: no second Re:", async (subj) => {
+      await seedFollowup({ s0Subject: subj });
+      const f = fakeSender();
+      await runTick(deps(f.senderFor));
+      expect(decodeMime(f.calls[0].raw)).toContain(`Subject: ${subj}`);
+    });
+
     it("a check under 60 s old is reused (no second Gmail call); an older one is repeated", async () => {
       const fresh = await seedFollowup();
       await pool.query("update messages set reply_checked_at = now() - interval '30 seconds' where id = $1", [fresh.messageId]);
@@ -2382,7 +2389,7 @@ describe("Task 19: follow-ups (advice Task C)", () => {
     });
 
     it.each(["error", "insufficient_scope"] as const)(
-      "%s: deferred 15 min, never claimed, no gap reserved, nothing sent",
+      "%s: deferred 15 min, never claimed, mailbox backs off 60 s, nothing sent",
       async (outcome) => {
         const s = await seedFollowup();
         const f = fakeSender();
@@ -2400,8 +2407,8 @@ describe("Task 19: follow-ups (advice Task C)", () => {
         expect(deferred).toHaveLength(1);
         expect(deferred[0].payload).toMatchObject({ reason: `reply_check_${outcome}` });
         expect(await status("contacts", s.contactId)).toBe("contacted");
-        const mb = (await q("select next_send_at from mailboxes where id = $1", [mailboxId]))[0];
-        expect(mb.next_send_at).toBeNull();
+        const mb = (await q<{ next_send_at: Date }>("select next_send_at from mailboxes where id = $1", [mailboxId]))[0];
+        expect(mb.next_send_at.getTime()).toBe(t0.getTime() + 60_000);
       },
     );
 
@@ -2424,6 +2431,136 @@ describe("Task 19: follow-ups (advice Task C)", () => {
       expect((await msg(a.messageId)).reply_checked_at).toBeInstanceOf(Date);
       expect(await msg(b.messageId)).toMatchObject({ status: "queued", claimed_at: null, reply_checked_at: null });
       expect(await events("message.claimed")).toHaveLength(0);
+    });
+  });
+
+  describe("fix round 1: failing mailboxes", () => {
+    const READONLY = "https://www.googleapis.com/auth/gmail.readonly";
+    const SEND = "https://www.googleapis.com/auth/gmail.send";
+    const connectOauth = async (id: string, scopes: string[]) => {
+      await pool.query(
+        "update mailboxes set auth_mode = 'oauth', oauth_status = 'connected', oauth_connected_at = now() where id = $1",
+        [id],
+      );
+      await pool.query(
+        `insert into private.mailbox_oauth_tokens (mailbox_id, google_sub, refresh_token_enc, scopes, connected_by)
+         values ($1, 'sub-1', 'v1.x.y.z', $3, $2)`,
+        [id, ownerId, scopes],
+      );
+    };
+    const nextSendAt = async (id: string) =>
+      (await q<{ next_send_at: Date | null }>("select next_send_at from mailboxes where id = $1", [id]))[0].next_send_at;
+
+    it("4 mailboxes whose checks error cannot starve a healthy one: it is checked and sent within 2 ticks", async () => {
+      const bad: string[] = [];
+      for (let i = 1; i <= 4; i++) bad.push(await createMailbox(ownerId, { email: `bad${i}@vigor.test` }));
+      // The healthy mailbox sorts last (non-null next_send_at), so tick 1's 4 check slots go to the bad ones.
+      await pool.query("update mailboxes set next_send_at = now() - interval '1 minute' where id = $1", [mailboxId]);
+      const healthy = await seedFollowup();
+      for (const mb of bad) await seedFollowup({ mailbox: mb });
+      const f = fakeSender();
+      f.state.reply = (_t, mailbox) => (mailbox === mailboxEmail ? "none" : "error");
+
+      const t1 = new Date();
+      const r1 = await runTick(deps(f.senderFor, { now: () => t1 }));
+      expect(r1.replyChecks.error).toBe(4);
+      expect(r1.skipped.reply_check_budget).toBe(1);
+      expect((await msg(healthy.messageId)).status).toBe("queued");
+      // Each failing mailbox backs off 60 s.
+      for (const mb of bad) expect((await nextSendAt(mb))!.getTime()).toBe(t1.getTime() + 60_000);
+
+      const r2 = await runTick(deps(f.senderFor, { now: () => new Date(t1.getTime() + 5_000) }));
+      expect(r2.skipped.gap).toBe(4);
+      expect(r2.sent).toBe(1);
+      expect((await msg(healthy.messageId)).status).toBe("sent");
+      expect(f.checks.filter((c) => c.mailbox === mailboxEmail)).toHaveLength(1);
+      expect(f.calls.map((c) => c.mailbox)).toEqual([mailboxEmail]);
+    });
+
+    it("the back-off never moves a mailbox's later next_send_at earlier", async () => {
+      await seedFollowup();
+      const later = new Date(Date.now() + 10 * 60_000);
+      const f = fakeSender();
+      f.state.reply = async (): Promise<ThreadReplyState> => {
+        // Another tick reserved a later time while the check ran.
+        await pool.query("update mailboxes set next_send_at = $2 where id = $1", [mailboxId, later]);
+        return "error";
+      };
+      await runTick(deps(f.senderFor));
+      expect((await nextSendAt(mailboxId))!.getTime()).toBe(later.getTime());
+    });
+
+    it("auth: the mailbox is parked for reconnect with the code; the follow-up stays queued and untouched", async () => {
+      await connectOauth(mailboxId, ["openid", "email", SEND, READONLY]);
+      const s = await seedFollowup();
+      const before = await msg(s.messageId);
+      const f = fakeSender();
+      f.state.reply = { outcome: "auth", oauthError: "invalid_grant" };
+      const r = await runTick(deps(f.senderFor));
+      expect(r.replyChecks.auth).toBe(1);
+      expect(r).toMatchObject({ sent: 0, cancelled: 0, deferred: 0, processed: 0 });
+      expect(f.calls).toHaveLength(0);
+      const m = await msg(s.messageId);
+      expect(m).toMatchObject({ status: "queued", claimed_at: null, attempt: 0, error: null, reply_checked_at: null });
+      expect((m.due_at as Date).getTime()).toBe((before.due_at as Date).getTime());
+      const [mb] = await q<{ oauth_status: string; oauth_error: string }>(
+        "select oauth_status, oauth_error from mailboxes where id = $1",
+        [mailboxId],
+      );
+      expect(mb).toEqual({ oauth_status: "needs_reconnect", oauth_error: "invalid_grant" });
+      const ev = await events("mailbox.needs_reconnect");
+      expect(ev).toHaveLength(1);
+      expect(ev[0].payload).toEqual({ oauth_error: "invalid_grant" });
+      // Parked: the next tick does not touch the mailbox; after a reconnect the follow-up goes.
+      const r2 = await runTick(deps(f.senderFor));
+      expect(r2.skipped.not_connected).toBe(1);
+      await pool.query("update mailboxes set oauth_status = 'connected', oauth_error = null where id = $1", [mailboxId]);
+      f.state.reply = "none";
+      const r3 = await runTick(deps(f.senderFor));
+      expect(r3.sent).toBe(1);
+      expect((await msg(s.messageId)).status).toBe("sent");
+    });
+
+    it("insufficient_scope while the stored grant lists readonly: the stored scopes drop it, so no more follow-ups are queued", async () => {
+      await connectOauth(mailboxId, ["openid", "email", SEND, READONLY]);
+      await seedFollowup();
+      const f = fakeSender();
+      f.state.reply = "insufficient_scope";
+      const r = await runTick(deps(f.senderFor));
+      expect(r.deferred).toBe(1);
+      const [tok] = await q<{ scopes: string[] }>("select scopes from private.mailbox_oauth_tokens where mailbox_id = $1", [
+        mailboxId,
+      ]);
+      expect(tok.scopes).toEqual(["openid", "email", SEND]);
+      const ev = await events("mailbox.scope_revoked");
+      expect(ev).toHaveLength(1);
+      expect(ev[0].payload).toEqual({ scope: READONLY });
+
+      // A second chain due for its next step: not queued without readonly, queued once it is back.
+      const b = await seedFollowup();
+      await pool.query("delete from messages where id = $1", [b.messageId]);
+      expect((await q<{ n: number }>("select enqueue_due_followups() as n"))[0].n).toBe(0);
+      await pool.query("update private.mailbox_oauth_tokens set scopes = scopes || $2::text where mailbox_id = $1", [
+        mailboxId,
+        READONLY,
+      ]);
+      expect((await q<{ n: number }>("select enqueue_due_followups() as n"))[0].n).toBe(1);
+    });
+
+    it("the scope fix does not touch a grant from a newer connect", async () => {
+      await connectOauth(mailboxId, ["openid", "email", SEND, READONLY]);
+      await seedFollowup();
+      const f = fakeSender();
+      f.state.reply = async (): Promise<ThreadReplyState> => {
+        // The rep reconnects while the check runs.
+        await pool.query("update mailboxes set oauth_connected_at = now() + interval '1 second' where id = $1", [mailboxId]);
+        return "insufficient_scope";
+      };
+      await runTick(deps(f.senderFor));
+      const [tok] = await q<{ scopes: string[] }>("select scopes from private.mailbox_oauth_tokens where mailbox_id = $1", [
+        mailboxId,
+      ]);
+      expect(tok.scopes).toContain(READONLY);
     });
   });
 

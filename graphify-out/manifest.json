@@ -42,9 +42,9 @@
     "semantic_hash": ""
   },
   "docs/02-architecture.md": {
-    "mtime": 1797211968.4975493,
-    "seen": 1797212067.9570987,
-    "ast_hash": "8d29fd69a194791b53e978d361120b3d",
+    "mtime": 1797212447.7600183,
+    "seen": 1797212503.6249378,
+    "ast_hash": "2c88137078008992d2774da040219d55",
     "semantic_hash": ""
   },
   "docs/superpowers/plans/2026-12-05-phase1-mvp-send.md": {
@@ -834,9 +834,9 @@
     "semantic_hash": ""
   },
   "src/lib/gmail/client.ts": {
-    "mtime": 1797211363.6809654,
-    "seen": 1797211423.5627396,
-    "ast_hash": "1aeedd89a6c531a64c676f8497557e5b",
+    "mtime": 1797212315.1875432,
+    "seen": 1797212503.622908,
+    "ast_hash": "e00c5559a83f2d536f8944981a2173c8",
     "semantic_hash": ""
   },
   "src/lib/gmail/mime.ts": {
@@ -1008,15 +1008,15 @@
     "semantic_hash": ""
   },
   "src/lib/engine/tick.ts": {
-    "mtime": 1797211879.5344913,
-    "seen": 1797212067.9550889,
-    "ast_hash": "bc1dbdf15019b1917da3afb3180ded36",
+    "mtime": 1797212348.6524212,
+    "seen": 1797212503.6229064,
+    "ast_hash": "2f485c5ed73ba99ce98915d3a2d358b3",
     "semantic_hash": ""
   },
   "tests/engine/tick.int.test.ts": {
-    "mtime": 1797211938.1066167,
-    "seen": 1797212067.9563832,
-    "ast_hash": "2abae4e0c4da88d005e18ccb1d0301e2",
+    "mtime": 1797212430.5306435,
+    "seen": 1797212503.6241996,
+    "ast_hash": "429a4e56f08a915ed52fb7f63d857d55",
     "semantic_hash": ""
   },
   "e2e/campaign.spec.ts": {
@@ -1692,9 +1692,9 @@
     "semantic_hash": ""
   },
   "src/lib/gmail/oauth-store.ts": {
-    "mtime": 1796597538.482146,
-    "seen": 1796597791.3165452,
-    "ast_hash": "b43c3dc46c88fd35746bfc7d0ac4dba9",
+    "mtime": 1797212348.6513884,
+    "seen": 1797212503.62298,
+    "ast_hash": "53d92dc6d4753d3dd1aa15afac1e8c27",
     "semantic_hash": ""
   },
   "src/app/api/gmail/callback/route.ts": {
@@ -2202,9 +2202,9 @@
     "semantic_hash": ""
   },
   "tests/gmail/reply-check.test.ts": {
-    "mtime": 1797211363.6924894,
-    "seen": 1797211423.5646234,
-    "ast_hash": "0c18b1870e9a8bac3a784e07221607a0",
+    "mtime": 1797212367.0221314,
+    "seen": 1797212503.6243124,
+    "ast_hash": "c89f63589bd9cc465ac05270b55fb8b7",
     "semantic_hash": ""
   },
   "package-lock.json": {

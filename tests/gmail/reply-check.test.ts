@@ -21,6 +21,7 @@ import {
   dryRunSender,
   classifyThread,
   type MailboxAuth,
+  type ThreadReplyState,
 } from "@/lib/gmail/client";
 import { encryptToken } from "@/lib/gmail/token-crypto";
 
@@ -219,10 +220,31 @@ describe("oauthSenderFor threadReplyState", () => {
     await expect(mk().threadReplyState("T")).resolves.toBe("error");
   });
 
-  it("a failed token refresh -> error (never thrown), no threads.get", async () => {
-    const f = vi.fn(async () => jsonRes(400, { error: "invalid_grant" })) as unknown as typeof fetch;
-    const s = oauthSenderFor("a@vigor.com", allowed, auth({ scopes: [READONLY, SEND_SCOPE] }), env, f);
-    await expect(s.threadReplyState("T")).resolves.toBe("error");
+  it.each(["invalid_grant", "admin_policy_enforced"])(
+    "a mailbox-scoped refresh failure (%s) -> auth with the code (never thrown), no threads.get",
+    async (code) => {
+      const f = vi.fn(async () => jsonRes(400, { error: code })) as unknown as typeof fetch;
+      const s = oauthSenderFor("a@vigor.com", allowed, auth({ scopes: [READONLY, SEND_SCOPE] }), env, f);
+      await expect(s.threadReplyState("T")).resolves.toEqual({ outcome: "auth", oauthError: code });
+      expect(threadsGet).not.toHaveBeenCalled();
+      // The code is logged; no address, thread id or token.
+      expect(info.mock.calls).toEqual([[{ kind: "reply_check", outcome: "auth", oauth_error: code }]]);
+    },
+  );
+
+  it("an undecryptable stored token -> auth token_undecryptable, no fetch", async () => {
+    const f = fetchWith(`${SEND_SCOPE} ${READONLY}`);
+    const s = oauthSenderFor("a@vigor.com", allowed, auth({ refreshTokenEnc: "v1.bad.bad.bad", scopes: [READONLY] }), env, f);
+    await expect(s.threadReplyState("T")).resolves.toEqual({ outcome: "auth", oauthError: "token_undecryptable" });
+    expect(f).not.toHaveBeenCalled();
+  });
+
+  it("an app-wide refresh failure (token endpoint 5xx, invalid_client) stays error", async () => {
+    for (const res of [() => jsonRes(503, {}), () => jsonRes(401, { error: "invalid_client" })]) {
+      const f = vi.fn(async () => res()) as unknown as typeof fetch;
+      const s = oauthSenderFor("a@vigor.com", allowed, auth({ scopes: [READONLY, SEND_SCOPE] }), env, f);
+      await expect(s.threadReplyState("T")).resolves.toBe("error");
+    }
     expect(threadsGet).not.toHaveBeenCalled();
   });
 
@@ -253,7 +275,7 @@ describe("overall 3 s deadline", () => {
       env,
       hang,
     );
-    let out: string | undefined;
+    let out: ThreadReplyState | undefined;
     void s.threadReplyState("T").then((v) => (out = v));
     await vi.advanceTimersByTimeAsync(2_999);
     expect(out).toBeUndefined();
@@ -268,7 +290,7 @@ describe("overall 3 s deadline", () => {
     vi.useFakeTimers();
     threadsGet.mockImplementation(() => new Promise(() => {}));
     const s = gmailSenderFor("a@vigor.com", allowed);
-    let out: string | undefined;
+    let out: ThreadReplyState | undefined;
     void s.threadReplyState("THREAD-SECRET-ID").then((v) => (out = v));
     await vi.advanceTimersByTimeAsync(3_001);
     expect(out).toBe("error");
