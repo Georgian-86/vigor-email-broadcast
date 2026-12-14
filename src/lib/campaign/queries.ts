@@ -4,7 +4,17 @@ import { READONLY_SCOPE } from "@/lib/gmail/oauth";
 import type { FollowupAccess } from "./followup-editor";
 import type { ProgressMessage } from "./followup-progress";
 import type { TemplateVarSource } from "@/lib/template/vars";
-import { CampaignError, UNRESOLVED_EXAMPLES, assertSendableTemplate, checkRender, type UnresolvedRow } from "./schedule";
+import {
+  CampaignError,
+  UNRESOLVED_EXAMPLES,
+  assertSendableFollowup,
+  assertSendableTemplate,
+  checkRender,
+  followupBody,
+  stepLabel,
+  type FollowupStepTemplate,
+  type UnresolvedRow,
+} from "./schedule";
 
 const UUID = /^[\da-f]{8}(?:\x2d[\da-f]{4}){3}\x2d[\da-f]{12}$/i;
 
@@ -263,7 +273,7 @@ export function myTemplateOptions(userId: string, ownerId: string = userId): Pro
 
 export type ReviewCheck =
   | { ok: true }
-  | { ok: false; kind: "unresolved"; rows: UnresolvedRow[]; total: number }
+  | { ok: false; kind: "unresolved"; rows: UnresolvedRow[]; total: number; /** 0 = first email, 1..4 = follow-up. */ step: number }
   | { ok: false; kind: "template"; message: string }
   | { ok: false; kind: "setup"; message: string };
 
@@ -280,8 +290,15 @@ export function reviewCheck(userId: string, campaignId: string): Promise<ReviewC
     );
     const tpl = step.rows[0];
     if (!tpl) return { ok: false, kind: "setup", message: new CampaignError("no_template").message };
+    // Task 20 fix 1: follow-up templates pass the same checks (body only; their subject is not sent).
+    const followups = await c.query<FollowupStepTemplate>(
+      `select s.step_no, t.name, t.subject, t.body_text, t.body_html from campaign_steps s join templates t on t.id = s.template_id
+        where s.campaign_id = $1 and s.step_no > 0 order by s.step_no`,
+      [campaignId],
+    );
     try {
       assertSendableTemplate(tpl);
+      followups.rows.forEach(assertSendableFollowup);
     } catch (e) {
       return { ok: false, kind: "template", message: e instanceof Error ? e.message : String(e) };
     }
@@ -293,17 +310,22 @@ export function reviewCheck(userId: string, campaignId: string): Promise<ReviewC
       [campaignId],
     );
     if (rows.length === 0) return { ok: false, kind: "setup", message: new CampaignError("no_contacts").message };
-    const check = checkRender(tpl, rows);
-    if (check.unresolved.length) {
-      return {
-        ok: false,
-        kind: "unresolved",
-        rows: check.unresolved.slice(0, UNRESOLVED_EXAMPLES),
-        total: check.unresolved.length,
-      };
-    }
-    if (check.invalid || check.unsafeHtml) {
-      return { ok: false, kind: "template", message: new CampaignError("template_invalid").message };
+    const steps = [{ step: 0, tpl }, ...followups.rows.map((f) => ({ step: f.step_no, tpl: followupBody(f) }))];
+    for (const { step: n, tpl: t } of steps) {
+      const check = checkRender(t, rows);
+      if (check.unresolved.length) {
+        return {
+          ok: false,
+          kind: "unresolved",
+          rows: check.unresolved.slice(0, UNRESOLVED_EXAMPLES),
+          total: check.unresolved.length,
+          step: n,
+        };
+      }
+      if (check.invalid || check.unsafeHtml) {
+        const at = n > 0 ? `${stepLabel(n)}: ` : "";
+        return { ok: false, kind: "template", message: `${at}${new CampaignError("template_invalid").message}` };
+      }
     }
     return { ok: true };
   });

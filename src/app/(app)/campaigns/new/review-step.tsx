@@ -106,6 +106,12 @@ export function ReviewStep({
         />
       </StatGroup>
 
+      {camp.mode === "send" && camp.followups.length > 0 && (
+        <p className="-mt-3 text-sm text-muted">
+          Follow-ups add sends up to {camp.followups[camp.followups.length - 1].delayDays} days after each first email.
+        </p>
+      )}
+
       <dl className="flex max-w-3xl flex-col divide-y divide-border rounded-md bg-surface-1 px-6 py-2 shadow-raised">
         <Row label="Contacts" href={stepHref(id, "contacts")}>
           {camp.contacts} {camp.contacts === 1 ? "prospect" : "prospects"}
@@ -182,7 +188,7 @@ export function ReviewStep({
             Nothing goes out from {camp.mailbox.email} until an admin resumes it. You can still schedule now.
           </Callout>
         )}
-        {!check.ok && check.kind === "unresolved" && <Unresolved rows={check.rows} total={check.total} />}
+        {!check.ok && check.kind === "unresolved" && <Unresolved rows={check.rows} total={check.total} step={check.step} />}
         {!check.ok && check.kind !== "unresolved" && (
           <Callout tone="danger" title="Not ready to schedule">
             {check.message}

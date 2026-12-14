@@ -7,7 +7,6 @@ import {
   setCampaignContacts,
   setCampaignMode,
   setCampaignSchedule,
-  setCampaignTemplate,
   type ScheduleInput,
 } from "@/lib/campaign/draft";
 import {
@@ -20,7 +19,7 @@ import {
   type UnresolvedRow,
 } from "@/lib/campaign/schedule";
 import type { CampaignMode } from "@/lib/db/types";
-import { setFollowupSteps, type FollowupStepInput } from "@/lib/campaign/followups";
+import { saveTemplateStep, setFollowupSteps, type FollowupStepInput } from "@/lib/campaign/followups";
 import { addContactsToCampaign, type AddContactsResult } from "@/lib/campaign/add-contacts";
 import type { Refusal } from "@/lib/campaign/candidates";
 import { recentContacts } from "@/lib/campaign/recent";
@@ -84,21 +83,32 @@ export async function saveTemplateStepAction(
   followups: FollowupStepInput[] | null = null,
 ): Promise<Done> {
   const user = await requireUser();
+  // One transaction (Task 20 fix 1): refused follow-ups leave the template choice unsaved too.
   return run("save template step", async () => {
-    await setCampaignTemplate(user.id, id, templateId);
-    if (followups !== null) await setFollowupSteps(user.id, id, followups);
+    await saveTemplateStep(user.id, id, templateId, followups);
     return {};
   });
 }
 
 /** Task 20: add, change or remove follow-ups, on a draft or a live campaign. */
-export async function saveFollowupsAction(id: string, followups: FollowupStepInput[]): Promise<Done<{ cancelled: number }>> {
+export type SaveFollowupsResult =
+  | { ok: true; cancelled: number }
+  | Failure
+  | { ok: false; error: string; unresolved: { rows: UnresolvedRow[]; total: number; step: number } };
+
+export async function saveFollowupsAction(id: string, followups: FollowupStepInput[]): Promise<SaveFollowupsResult> {
   const user = await requireUser();
-  return run("save follow-ups", async () => {
+  try {
     const res = await setFollowupSteps(user.id, id, followups);
     refresh(id);
-    return { cancelled: res.cancelled };
-  });
+    return { ok: true, cancelled: res.cancelled };
+  } catch (e) {
+    // A live campaign's contacts must render with every follow-up (R5): show which ones do not.
+    if (e instanceof UnresolvedPlaceholders) {
+      return { ok: false, error: e.message, unresolved: { rows: e.rows, total: e.total, step: e.step } };
+    }
+    return (await run("save follow-ups", () => Promise.reject(e))) as Failure;
+  }
 }
 
 export async function saveModeAction(id: string, mode: CampaignMode): Promise<Done> {
@@ -120,7 +130,7 @@ export async function saveScheduleAction(id: string, input: ScheduleInput): Prom
 export type ScheduleResult =
   | { ok: true; queued: number; skipped: number }
   | Failure
-  | { ok: false; error: string; unresolved: { rows: UnresolvedRow[]; total: number } };
+  | { ok: false; error: string; unresolved: { rows: UnresolvedRow[]; total: number; step: number } };
 
 export async function scheduleAction(id: string): Promise<ScheduleResult> {
   const user = await requireUser();
@@ -130,7 +140,7 @@ export async function scheduleAction(id: string): Promise<ScheduleResult> {
     return { ok: true, queued: res.queued, skipped: res.refused.length };
   } catch (e) {
     if (e instanceof UnresolvedPlaceholders) {
-      return { ok: false, error: e.message, unresolved: { rows: e.rows, total: e.total } };
+      return { ok: false, error: e.message, unresolved: { rows: e.rows, total: e.total, step: e.step } };
     }
     const r = await run("schedule", () => Promise.reject(e));
     return r as Failure;
@@ -176,7 +186,7 @@ export async function recentContactsAction(contactIds: string[]): Promise<Done<{
 export type AddContactsActionResult =
   | ({ ok: true } & AddContactsResult)
   | Failure
-  | { ok: false; error: string; unresolved: { rows: UnresolvedRow[]; total: number } };
+  | { ok: false; error: string; unresolved: { rows: UnresolvedRow[]; total: number; step: number } };
 
 /** Task 13: add contacts to an existing campaign (see addContactsToCampaign). */
 export async function addContactsAction(
@@ -191,7 +201,7 @@ export async function addContactsAction(
     return { ok: true, ...res };
   } catch (e) {
     if (e instanceof UnresolvedPlaceholders) {
-      return { ok: false, error: e.message, unresolved: { rows: e.rows, total: e.total } };
+      return { ok: false, error: e.message, unresolved: { rows: e.rows, total: e.total, step: e.step } };
     }
     const r = await run("add contacts", () => Promise.reject(e));
     return r as Failure;

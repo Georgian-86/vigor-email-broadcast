@@ -113,21 +113,24 @@ export async function setCampaignContacts(
 
 /** Phase 1 is single-step: the template becomes step 0. */
 export async function setCampaignTemplate(userId: string, campaignId: string, templateId: string): Promise<void> {
-  await withUser(userId, async (c) => {
-    const camp = await lockDraft(c, campaignId);
-    // templates RLS limits this to templates the actor can see (their own; admins any).
-    const t = isId(templateId)
-      ? await c.query<{ owner_id: string }>("select owner_id from templates where id = $1", [templateId])
-      : { rows: [] };
-    if (!t.rows[0]) throw new CampaignError("no_template");
-    // R28: an admin editing a rep's draft cannot attach the admin's (or another rep's) template.
-    if (t.rows[0].owner_id !== camp.owner_id) throw new CampaignError("template_not_owned");
-    await c.query(
-      `insert into campaign_steps (campaign_id, step_no, template_id) values ($1, 0, $2)
-       on conflict (campaign_id, step_no) do update set template_id = excluded.template_id`,
-      [camp.id, templateId],
-    );
-  });
+  await withUser(userId, (c) => setCampaignTemplateWith(c, campaignId, templateId));
+}
+
+/** setCampaignTemplate inside the caller's transaction (as the actor; RLS applies). */
+export async function setCampaignTemplateWith(c: PoolClient, campaignId: string, templateId: string): Promise<void> {
+  const camp = await lockDraft(c, campaignId);
+  // templates RLS limits this to templates the actor can see (their own; admins any).
+  const t = isId(templateId)
+    ? await c.query<{ owner_id: string }>("select owner_id from templates where id = $1", [templateId])
+    : { rows: [] };
+  if (!t.rows[0]) throw new CampaignError("no_template");
+  // R28: an admin editing a rep's draft cannot attach the admin's (or another rep's) template.
+  if (t.rows[0].owner_id !== camp.owner_id) throw new CampaignError("template_not_owned");
+  await c.query(
+    `insert into campaign_steps (campaign_id, step_no, template_id) values ($1, 0, $2)
+     on conflict (campaign_id, step_no) do update set template_id = excluded.template_id`,
+    [camp.id, templateId],
+  );
 }
 
 export async function setCampaignMode(userId: string, campaignId: string, mode: CampaignMode): Promise<void> {

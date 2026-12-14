@@ -2,6 +2,7 @@ import { Users } from "lucide-react";
 import { EmptyState } from "@/components/ui/empty-state";
 import { ICON } from "@/components/ui/icon";
 import { Table, TableBody, TableCell, TableEmpty, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import type { FollowupAccess } from "@/lib/campaign/followup-editor";
 import { followupProgress } from "@/lib/campaign/followup-progress";
 import type { ContactProgressRow } from "@/lib/campaign/queries";
 import type { CampaignMode } from "@/lib/db/types";
@@ -15,12 +16,14 @@ export function FollowupProgressTable({
   delays,
   mode,
   total,
+  access = "ok",
 }: {
   rows: ContactProgressRow[];
   delays: readonly number[];
   mode: CampaignMode;
   /** All contact rows in the campaign, to say when the table shows only the latest. */
   total: number;
+  access?: FollowupAccess;
 }) {
   return (
     <section aria-labelledby="contact-progress" className="flex min-w-0 flex-col gap-3">
@@ -48,7 +51,7 @@ export function FollowupProgressTable({
             </TableEmpty>
           ) : (
             rows.map((r) => {
-              const p = followupProgress({ ccStatus: r.status, messages: r.messages, delays, mode });
+              const p = followupProgress({ ccStatus: r.status, messages: r.messages, delays, mode, access });
               return (
                 <TableRow key={r.id}>
                   <TableCell mono className="max-w-64 truncate">

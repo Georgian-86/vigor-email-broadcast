@@ -31,7 +31,7 @@ export function ScheduleButton({
   const toast = useToast();
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
-  const [unresolved, setUnresolved] = React.useState<{ rows: UnresolvedRow[]; total: number } | null>(null);
+  const [unresolved, setUnresolved] = React.useState<{ rows: UnresolvedRow[]; total: number; step: number } | null>(null);
 
   async function schedule() {
     setBusy(true);
@@ -63,7 +63,7 @@ export function ScheduleButton({
 
   return (
     <>
-      {unresolved && <Unresolved rows={unresolved.rows} total={unresolved.total} />}
+      {unresolved && <Unresolved rows={unresolved.rows} total={unresolved.total} step={unresolved.step} />}
       {error && (
         <Callout tone="danger" title="Not scheduled">
           {error}

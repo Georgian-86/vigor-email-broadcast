@@ -4,7 +4,7 @@ import { leaveUserRole, withUser } from "@/lib/db/server";
 import type { CampaignStatus } from "@/lib/db/types";
 import { nextWindowStart } from "@/lib/engine/pacing";
 import { ackCovers, classifyCandidates, type Candidate, type Refusal, type RefusalReason } from "./candidates";
-import { CampaignError, assertRenders, loadSendSetup, lockCampaign } from "./schedule";
+import { CampaignError, assertFollowupsRender, assertRenders, loadFollowupSetup, loadSendSetup, lockCampaign } from "./schedule";
 
 /** One call adds at most this many contacts (the wizard's list limit). */
 export const ADD_CONTACTS_MAX = 2000;
@@ -56,6 +56,7 @@ export async function addContactsToCampaign(
     const isDraft = from === "draft";
 
     const tpl = isDraft ? null : await loadSendSetup(c, camp);
+    const followups = isDraft ? [] : await loadFollowupSetup(c, camp.id);
     let dueAt: Date | null = null;
     if (!isDraft) {
       const startFrom = camp.start_at && camp.start_at > now ? camp.start_at : now;
@@ -109,6 +110,7 @@ export async function addContactsToCampaign(
         // Message ids are the spintax seed, so the render check uses the seed the tick will.
         const pending = accepted.map((a, i) => ({ ...a, seed: randomUUID(), ccId: ccIds[i] }));
         assertRenders(tpl, pending);
+        assertFollowupsRender(followups, pending);
         const res = await c.query(
           `insert into messages (id, campaign_contact_id, step_no, mailbox_id, due_at, recent_contact_ack_at)
            select unnest($1::uuid[]), unnest($2::uuid[]), 0, $3, $4, unnest($5::timestamptz[])`,

@@ -63,14 +63,21 @@ export class CampaignError extends Error {
 
 export type UnresolvedRow = { email: string; missing: string[] };
 
+/** "Follow-up 2" for step 2; "" for the first email. */
+export const stepLabel = (step: number) => (step > 0 ? `Follow-up ${step}` : "");
+
 /** Some selected contacts would render with an empty placeholder (no value, no fallback). */
 export class UnresolvedPlaceholders extends Error {
   constructor(
     /** Up to 10 example rows. */
     readonly rows: UnresolvedRow[],
     readonly total: number,
+    /** Which step's template: 0 = the first email, 1..4 = a follow-up (Task 20 fix 1). */
+    readonly step: number = 0,
   ) {
-    super(`${total} ${total === 1 ? "contact is" : "contacts are"} missing a value the template needs.`);
+    super(
+      `${step > 0 ? `${stepLabel(step)}: ` : ""}${total} ${total === 1 ? "contact is" : "contacts are"} missing a value ${step > 0 ? "its" : "the"} template needs.`,
+    );
     this.name = "UnresolvedPlaceholders";
   }
 }
@@ -159,13 +166,57 @@ export async function loadSendSetup(c: PoolClient, camp: CampaignRow): Promise<S
 }
 
 /** Fails the whole call when any row would render with a gap, malformed spintax or unsafe html. */
-export function assertRenders(tpl: StepTemplate, rows: RenderRow[]): void {
+export function assertRenders(tpl: StepTemplate, rows: RenderRow[], step = 0): void {
   const check = checkRender(tpl, rows);
+  const at = step > 0 ? `${stepLabel(step)}: ` : "";
   if (check.unresolved.length) {
-    throw new UnresolvedPlaceholders(check.unresolved.slice(0, UNRESOLVED_EXAMPLES), check.unresolved.length);
+    throw new UnresolvedPlaceholders(check.unresolved.slice(0, UNRESOLVED_EXAMPLES), check.unresolved.length, step);
   }
-  if (check.invalid) throw new CampaignError("template_invalid", "Some placeholders or spintax groups are malformed.");
-  if (check.unsafeHtml) throw new CampaignError("template_invalid", "A spintax choice or placeholder builds HTML outside the simple formatting allowed (no images, styles or generated tags).");
+  if (check.invalid) throw new CampaignError("template_invalid", `${at}Some placeholders or spintax groups are malformed.`);
+  if (check.unsafeHtml) throw new CampaignError("template_invalid", `${at}A spintax choice or placeholder builds HTML outside the simple formatting allowed (no images, styles or generated tags).`);
+}
+
+/** A follow-up step's template (Task 20 fix 1). Its subject is never sent ("Re: " + step 0's). */
+export type FollowupStepTemplate = StepTemplate & { step_no: number; name: string };
+
+/** The body only: the engine never renders a follow-up template's subject. */
+export const followupBody = (t: StepTemplate): StepTemplate => ({ subject: "", body_text: t.body_text, body_html: t.body_html });
+
+/**
+ * R25/R26 for a follow-up template, as at save time; the error names the follow-up. The subject is
+ * not checked: the engine replaces it with "Re: " + the first email's subject.
+ */
+export function assertSendableFollowup(t: FollowupStepTemplate): void {
+  try {
+    assertSendableTemplate({ name: t.name, subject: "Re", body_text: t.body_text, body_html: t.body_html });
+  } catch (e) {
+    if (e instanceof CampaignError) {
+      throw new CampaignError("template_invalid", `${stepLabel(t.step_no)} (${t.name}): ${e.detail ?? ""}`.trim());
+    }
+    throw e;
+  }
+}
+
+/**
+ * The campaign's follow-up templates (steps 1..n), read `for share` like step 0, each passing
+ * R25/R26. Every path that queues first emails also checks these, since the chain follows.
+ */
+export async function loadFollowupSetup(c: PoolClient, campaignId: string): Promise<FollowupStepTemplate[]> {
+  const { rows } = await c.query<FollowupStepTemplate>(
+    `select s.step_no, t.name, t.subject, t.body_text, t.body_html
+       from campaign_steps s join templates t on t.id = s.template_id
+      where s.campaign_id = $1 and s.step_no > 0
+      order by s.step_no
+        for share of t`,
+    [campaignId],
+  );
+  rows.forEach(assertSendableFollowup);
+  return rows;
+}
+
+/** assertRenders for every follow-up body, in step order; the first problem names its follow-up. */
+export function assertFollowupsRender(steps: readonly FollowupStepTemplate[], rows: RenderRow[]): void {
+  for (const t of steps) assertRenders(followupBody(t), rows, t.step_no);
 }
 
 const UUID = /^[\da-f]{8}(?:\x2d[\da-f]{4}){3}\x2d[\da-f]{12}$/i;
@@ -200,6 +251,7 @@ export async function scheduleCampaign(
     ]);
 
     const tpl = await loadSendSetup(c, camp);
+    const followups = await loadFollowupSetup(c, camp.id);
 
     const startFrom = camp.start_at && camp.start_at > now ? camp.start_at : now;
     let dueAt: Date;
@@ -254,6 +306,7 @@ export async function scheduleCampaign(
 
     const pending = unqueued.filter((r) => ok.has(r.contact_id)).map((r) => ({ ...r, seed: randomUUID() }));
     assertRenders(tpl, pending);
+    assertFollowupsRender(followups, pending);
 
     let queued = 0;
     if (pending.length) {

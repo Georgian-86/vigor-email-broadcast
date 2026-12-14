@@ -1,4 +1,5 @@
 import type { CampaignContactStatus, CampaignMode, MessageStatus } from "@/lib/db/types";
+import type { FollowupAccess } from "./followup-editor";
 import { formatDateIST, formatDateTimeIST } from "@/lib/time/ist";
 import { followupStopReason, messageNote } from "./format";
 
@@ -21,6 +22,8 @@ export type ProgressInput = {
   /** The campaign's current follow-up delays in days; index i is step i + 1. */
   delays: readonly number[];
   mode: CampaignMode;
+  /** The mailbox's follow-up access (fix round 1, M2): when not ok, nothing is "next". */
+  access?: FollowupAccess;
 };
 export type Progress = { text: string; tone: "neutral" | "success" | "warning" | "danger" };
 
@@ -30,7 +33,13 @@ const stopped = (reason: string): Progress => ({
   tone: reason === "replied" ? "success" : "warning",
 });
 
-export function followupProgress({ ccStatus, messages, delays, mode }: ProgressInput): Progress {
+const WAITING: Record<Exclude<FollowupAccess, "ok">, string> = {
+  no_readonly: "waiting for Gmail read access",
+  needs_reconnect: "waiting for Gmail to be reconnected",
+  not_connected: "waiting for Gmail to be connected",
+};
+
+export function followupProgress({ ccStatus, messages, delays, mode, access = "ok" }: ProgressInput): Progress {
   if (ccStatus === "skipped") return { text: "Skipped", tone: "neutral" };
   // The reply check and the unsubscribe page set the contact row; that ends the chain.
   if (ccStatus === "replied") return stopped("replied");
@@ -68,14 +77,17 @@ export function followupProgress({ ccStatus, messages, delays, mode }: ProgressI
   }
 
   const head = k === 0 ? `First email sent ${formatDateTimeIST(last.sent_at!)}` : `Follow-up ${k} of ${n} sent ${formatDateTimeIST(last.sent_at!)}`;
-  if (latest.step_no > k && (latest.status === "queued" || latest.status === "sending")) {
-    return { text: `${head}, next ${formatDateIST(latest.due_at)}`, tone: "neutral" };
-  }
-  if (k < delays.length && ccStatus === "active" && mode === "send") {
-    // The materialiser's rule: step 0 + delay, but at least 24 h after the previous send.
-    const s0 = first.sent_at!.getTime();
-    const due = Math.max(s0 + delays[k] * DAY_MS, last.sent_at!.getTime() + DAY_MS);
-    return { text: `${head}, next ${formatDateIST(new Date(due))}`, tone: "neutral" };
+  if (latest.step_no > k && latest.status === "sending") return { text: `${head}, sending the next`, tone: "neutral" };
+  const pending = latest.step_no > k && latest.status === "queued";
+  if (pending || (k < delays.length && ccStatus === "active" && mode === "send")) {
+    // The reply check needs read access: without it the next follow-up waits, whatever its date.
+    if (access !== "ok") return { text: `${head}, ${WAITING[access]}`, tone: "warning" };
+    // The queued row's time, or the materialiser's rule (step 0 + delay, at least 24 h after the
+    // previous send). Either way the sending window can push it later, so "not before".
+    const due = pending
+      ? latest.due_at
+      : new Date(Math.max(first.sent_at!.getTime() + delays[k] * DAY_MS, last.sent_at!.getTime() + DAY_MS));
+    return { text: `${head}, next not before ${formatDateIST(due)}`, tone: "neutral" };
   }
   if (k > 0 && k >= delays.length) return { text: `${head}. All follow-ups sent`, tone: "success" };
   return { text: head, tone: "neutral" };

@@ -3,15 +3,27 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import type { UnresolvedRow } from "@/lib/campaign/schedule";
 
 /** Which contacts lack which placeholder values (up to 10 examples), and what to do about it. */
-export function Unresolved({ rows, total }: { rows: UnresolvedRow[]; total: number }) {
+export function Unresolved({
+  rows,
+  total,
+  step = 0,
+  verb = "Nothing was scheduled.",
+}: {
+  rows: UnresolvedRow[];
+  total: number;
+  /** Task 20 fix 1: 0 = the first email's template, 1..4 = that follow-up's. */
+  step?: number;
+  verb?: string;
+}) {
   const field = rows[0]?.missing[0] ?? "company";
+  const which = step > 0 ? `Follow-up ${step}: ` : "";
   return (
     <div className="flex flex-col gap-3">
       <Callout
         tone="danger"
-        title={`${total} ${total === 1 ? "contact is" : "contacts are"} missing a value the template needs`}
+        title={`${which}${total} ${total === 1 ? "contact is" : "contacts are"} missing a value ${step > 0 ? "its" : "the"} template needs`}
       >
-        Nothing was scheduled. Add a fallback in the template, for example{" "}
+        {verb} Add a fallback in {step > 0 ? `follow-up ${step}'s template` : "the template"}, for example{" "}
         <span className="font-mono text-text">{`{{${field}|your team}}`}</span>, or go back and leave these contacts out.
         {total > rows.length && ` The first ${rows.length} are listed.`}
       </Callout>

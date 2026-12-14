@@ -28,7 +28,7 @@ describe("followupProgress", () => {
 
   it("shows the next follow-up day before it is queued (step 0 + delay)", () => {
     expect(followupProgress({ ...base, messages: [sent(0, S0)] })).toEqual({
-      text: "First email sent Mon 14 Dec 2026, 14:05 IST, next 15 Dec 2026",
+      text: "First email sent Mon 14 Dec 2026, 14:05 IST, next not before 15 Dec 2026",
       tone: "neutral",
     });
   });
@@ -37,16 +37,16 @@ describe("followupProgress", () => {
     const f1 = new Date(S0.getTime() + 24 * H);
     const f2 = new Date(S0.getTime() + 72 * H);
     expect(followupProgress({ ...base, messages: [sent(0, S0), sent(1, f1), sent(2, f2)] }).text).toBe(
-      "Follow-up 2 of 4 sent Thu 17 Dec 2026, 14:05 IST, next 21 Dec 2026",
+      "Follow-up 2 of 4 sent Thu 17 Dec 2026, 14:05 IST, next not before 21 Dec 2026",
     );
     // Late steps: the previous follow-up + 24 h wins over step 0 + delay.
     const lateF1 = new Date(S0.getTime() + 100 * H);
-    expect(followupProgress({ ...base, messages: [sent(0, S0), sent(1, lateF1)] }).text).toMatch(/, next 19 Dec 2026$/);
+    expect(followupProgress({ ...base, messages: [sent(0, S0), sent(1, lateF1)] }).text).toMatch(/, next not before 19 Dec 2026$/);
     // A queued row: its due time.
     const due = new Date("2026-12-22T04:00:00Z");
     expect(
       followupProgress({ ...base, messages: [sent(0, S0), sent(1, f1), sent(2, f2), msg(3, "queued", null, due)] }).text,
-    ).toMatch(/, next 22 Dec 2026$/);
+    ).toMatch(/, next not before 22 Dec 2026$/);
   });
 
   it("all follow-ups sent", () => {
@@ -80,6 +80,10 @@ describe("followupProgress", () => {
     ["race_newer_touch", "Stopped: contacted again since"],
     ["predecessor_status:unknown", "Stopped: an earlier email was not confirmed"],
     ["campaign_cancelled", "Stopped: campaign cancelled"],
+    ["campaign_status:cancelled", "Stopped: campaign cancelled"],
+    ["campaign_status:completed", "Stopped: campaign completed"],
+    ["campaign_contact_status:replied", "Stopped: contact replied"],
+    ["campaign_contact_status:skipped", "Stopped: contact skipped"],
   ])("names the engine's stop reason %s in plain words", (code, text) => {
     const status = code === "followup_attachments" ? "failed" : "cancelled";
     expect(followupProgress({ ...base, messages: [sent(0, S0), msg(1, status, code)] }).text).toBe(text);
@@ -106,5 +110,20 @@ describe("followupProgress", () => {
       followupProgress({ ...base, mode: "draft", delays: [], messages: [{ ...sent(0, S0), status: "drafted" }] }).text,
     ).toBe("Drafted in Gmail Mon 14 Dec 2026, 14:05 IST");
     expect(followupProgress({ ...base, ccStatus: "skipped", messages: [] }).text).toBe("Skipped");
+  });
+
+  it("waits for Gmail access instead of showing a next date (fix round 1, M2)", () => {
+    expect(followupProgress({ ...base, access: "no_readonly", messages: [sent(0, S0)] })).toEqual({
+      text: "First email sent Mon 14 Dec 2026, 14:05 IST, waiting for Gmail read access",
+      tone: "warning",
+    });
+    const due = new Date("2026-12-22T04:00:00Z");
+    expect(
+      followupProgress({ ...base, access: "needs_reconnect", messages: [sent(0, S0), msg(1, "queued", null, due)] }).text,
+    ).toBe("First email sent Mon 14 Dec 2026, 14:05 IST, waiting for Gmail to be reconnected");
+    // A stop still reads as a stop.
+    expect(followupProgress({ ...base, access: "no_readonly", ccStatus: "replied", messages: [sent(0, S0)] }).text).toBe(
+      "Stopped: replied",
+    );
   });
 });

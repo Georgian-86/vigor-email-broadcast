@@ -182,7 +182,7 @@ test("wizard → review: follow-ups are optional, default to days 1, 3, 7 and 9,
 
   // Template: a delegated mailbox starts in Gmail drafts mode, so follow-ups are hidden with a reason.
   await expect(page.locator('[aria-current="step"]')).toContainText("Template");
-  await expect(page.getByText("Follow-ups need Send automatically. Gmail drafts have none.")).toBeVisible();
+  await expect(page.getByText("Choose Send automatically on the next step, then come back here to add follow-ups.")).toBeVisible();
   await expect(page.getByRole("switch", { name: "Set follow-ups" })).toHaveCount(0);
   await page.getByRole("combobox", { name: "Template" }).click();
   await page.getByRole("option", { name: "Opener" }).click();
@@ -233,6 +233,7 @@ test("wizard → review: follow-ups are optional, default to days 1, 3, 7 and 9,
 
   await expect(page.locator('[aria-current="step"]')).toContainText("Review");
   await expect(row).toContainText("Days 1, 3, 7 and 9, using Quick nudge");
+  await expect(review.getByText("Follow-ups add sends up to 9 days after each first email.")).toBeVisible();
   const id = new URL(page.url()).searchParams.get("id")!;
   expect(await steps(id)).toEqual([
     [1, 1, seeded.nudge],
@@ -277,7 +278,7 @@ test("a live campaign without follow-ups can add them after launch", async ({ pa
   await expect.poll(() => steps(seeded.bare)).toHaveLength(4);
   // The first email went 5 hours ago: follow-up 1 is due a day after it.
   const progress = page.getByRole("region", { name: "Contact progress" });
-  await expect(progress.getByRole("row", { name: /leah\.park/ })).toContainText(/First email sent .* IST, next \d{1,2} \w{3} \d{4}/);
+  await expect(progress.getByRole("row", { name: /leah\.park/ })).toContainText(/First email sent .* IST, next not before \d{1,2} \w{3} \d{4}/);
 });
 
 test("per-contact progress reads 'Stopped: replied' and the next follow-up, in IST", async ({ page }) => {
@@ -285,7 +286,7 @@ test("per-contact progress reads 'Stopped: replied' and the next follow-up, in I
   await page.goto(`/campaigns/${seeded.withFollowups}`);
   const progress = page.getByRole("region", { name: "Contact progress" });
   await expect(progress.getByRole("row", { name: /omar\.haddad/ })).toContainText("Stopped: replied");
-  await expect(progress.getByRole("row", { name: /ines\.roth/ })).toContainText(/Follow-up 1 of 2 sent .* IST, next \d{1,2} \w{3} \d{4}/);
+  await expect(progress.getByRole("row", { name: /ines\.roth/ })).toContainText(/Follow-up 1 of 2 sent .* IST, next not before \d{1,2} \w{3} \d{4}/);
   await expect(page.getByText("Days 1 and 3, using Quick nudge")).toBeVisible();
   await expect(page.getByRole("row", { name: /omar\.haddad.*Follow-up 1: Contact replied/ })).toBeVisible();
   await settle(page);

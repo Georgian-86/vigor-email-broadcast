@@ -169,6 +169,7 @@ export function TemplateStep({
           mailboxEmail={followups.mailboxEmail}
           canReconnect={followups.canReconnect}
           error={followupError}
+          draftReason="Choose Send automatically on the next step, then come back here to add follow-ups."
         />
       </div>
       <WizardFooter back={back}>

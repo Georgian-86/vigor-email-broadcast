@@ -83,6 +83,8 @@ export interface FollowupsSectionProps {
   locked?: string | null;
   /** Shown under the editor, e.g. the live page's Save button. */
   footer?: React.ReactNode;
+  /** The one line shown instead of the editor in draft mode. */
+  draftReason?: string;
 }
 
 /**
@@ -91,7 +93,7 @@ export interface FollowupsSectionProps {
  * live campaign page. Hidden, with a one-line reason, for draft-mode campaigns.
  */
 export function FollowupsSection(props: FollowupsSectionProps) {
-  const { templates, value, onChange, firstSubject, mode, access, mailboxEmail, canReconnect, error, locked, footer } =
+  const { templates, value, onChange, firstSubject, mode, access, mailboxEmail, canReconnect, error, locked, footer, draftReason } =
     props;
   const headingId = React.useId();
   const options = followupTemplateOptions(templates);
@@ -114,7 +116,7 @@ export function FollowupsSection(props: FollowupsSectionProps) {
     return shell(
       <>
         {heading}
-        <p className="text-sm text-muted">Follow-ups need Send automatically. Gmail drafts have none.</p>
+        <p className="text-sm text-muted">{draftReason ?? "Follow-ups need Send automatically. Gmail drafts have none."}</p>
       </>,
     );
   }
@@ -143,7 +145,7 @@ export function FollowupsSection(props: FollowupsSectionProps) {
             Subject:{" "}
             <span className="font-mono text-text">
               {firstSubject ? reSubject(firstSubject) : "Re: the first email's subject"}
-            </span>
+            </span> <span className="text-xs text-faint">(personalised per contact)</span>
           </p>
 
           <div className="flex flex-col gap-3">

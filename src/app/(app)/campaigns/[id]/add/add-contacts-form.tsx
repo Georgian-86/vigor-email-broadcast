@@ -41,7 +41,7 @@ export function AddContactsForm({
   const [ack, setAck] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
-  const [unresolved, setUnresolved] = React.useState<{ rows: UnresolvedRow[]; total: number } | null>(null);
+  const [unresolved, setUnresolved] = React.useState<{ rows: UnresolvedRow[]; total: number; step: number } | null>(null);
   const [refused, setRefused] = React.useState<AddRefusal[]>([]);
   const back = `/campaigns/${campaignId}`;
 
@@ -89,7 +89,7 @@ export function AddContactsForm({
           {error}
         </Callout>
       )}
-      {unresolved && <Unresolved rows={unresolved.rows} total={unresolved.total} />}
+      {unresolved && <Unresolved rows={unresolved.rows} total={unresolved.total} step={unresolved.step} />}
       {refused.length > 0 && (
         <Callout tone="warning" title={`${refused.length} not added`}>
           <ul className="flex flex-col gap-1" aria-label="Not added">

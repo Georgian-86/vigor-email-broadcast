@@ -104,7 +104,15 @@ export function followupStopReason(error: string | null): string | null {
   if (error === "race_newer_touch") return "contacted again since";
   if (error === "predecessor_status:unknown") return "an earlier email was not confirmed";
   if (error.startsWith("predecessor_")) return "an earlier email was not sent";
-  if (error === "campaign_cancelled") return "campaign cancelled";
+  if (error === "campaign_cancelled" || error === "campaign_status:cancelled") return "campaign cancelled";
+  if (error.startsWith("campaign_status:")) return `campaign ${error.slice("campaign_status:".length)}`;
+  if (error.startsWith("campaign_contact_status:")) {
+    const st = error.slice("campaign_contact_status:".length);
+    if (st === "replied") return "contact replied";
+    if (st === "bounced") return "bounced";
+    if (st === "unsubscribed") return "unsubscribed or suppressed";
+    return `contact ${st === "skipped" ? "skipped" : "no longer active"}`;
+  }
   return null;
 }
 

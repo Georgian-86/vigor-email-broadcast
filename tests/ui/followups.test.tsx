@@ -71,6 +71,7 @@ describe("wizard follow-ups section", () => {
   it("shows the fixed Re: subject instead of a subject field, and the stop-on-reply copy", () => {
     const html = section({ value: { ...initialFollowupDraft([], TEMPLATES), enabled: true } });
     expect(html).toContain("Re: Launch idea for {{company|you}}");
+    expect(html).toContain("(personalised per contact)");
     expect(html).not.toMatch(/aria-label="[^"]*[Ss]ubject/);
     expect(html).toContain("Follow-ups stop when the contact replies. Adding a step locks its template.");
     expect(html).toContain("a mailbox at 100 a day reaches about 20 new contacts a day");
@@ -98,6 +99,14 @@ describe("wizard follow-ups section", () => {
     expect(html).toContain("Follow-ups need Send automatically. Gmail drafts have none.");
     expect(html).not.toContain('role="switch"');
     expect(html).not.toContain("Follow-up 1 day");
+  });
+
+  it("the wizard's draft-mode line points to the Mode step", () => {
+    const html = section({
+      mode: "draft",
+      draftReason: "Choose Send automatically on the next step, then come back here to add follow-ups.",
+    });
+    expect(html).toContain("Choose Send automatically on the next step, then come back here to add follow-ups.");
   });
 
   it("shows a validation error", () => {
@@ -210,8 +219,22 @@ describe("per-contact progress", () => {
     );
     expect(html).toContain("Contact progress");
     expect(html).toContain("Stopped: replied");
-    expect(html).toContain("Follow-up 1 of 2 sent Tue 15 Dec 2026, 14:05 IST, next 17 Dec 2026");
+    expect(html).toContain("Follow-up 1 of 2 sent Tue 15 Dec 2026, 14:05 IST, next not before 17 Dec 2026");
     expect(html).toContain("round 2");
+  });
+
+  it("says the next follow-up waits when the mailbox lacks read access", () => {
+    const html = render(
+      <FollowupProgressTable
+        mode="send"
+        delays={[1]}
+        total={1}
+        access="no_readonly"
+        rows={[{ id: "b", email: "ben@example.org", round: 1, status: "active", messages: [{ step_no: 0, status: "sent", sent_at: s0, due_at: s0, error: null }] }]}
+      />,
+    );
+    expect(html).toContain("waiting for Gmail read access");
+    expect(html).not.toContain("not before");
   });
 });
 
@@ -253,10 +276,12 @@ describe("review step", () => {
     expect(html).toContain("Follow-ups");
     expect(html).toContain("Days 1, 3, 7 and 9, using Nudge");
     expect(html).toContain("/campaigns/new?id=c1&amp;step=template");
+    expect(html).toContain("Follow-ups add sends up to 9 days after each first email.");
   });
 
   it("says None when there are none, and nothing in draft mode", () => {
     expect(review(camp({ followups: [] }))).toMatch(/Follow-ups<\/dt>.*None/);
+    expect(review(camp({ followups: [] }))).not.toContain("Follow-ups add sends");
     expect(review(camp({ mode: "draft", followups: [] }))).not.toContain("Follow-ups</dt>");
   });
 

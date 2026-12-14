@@ -98,5 +98,7 @@ describe("Task 13 copy", () => {
     expect(messageNote("race_newer_touch")).toBe("Contacted again since");
     expect(messageNote("predecessor_status:failed")).toBe("An earlier email was not sent");
     expect(messageNote("predecessor_status:unknown")).toBe("An earlier email was not confirmed");
+    expect(messageNote("campaign_status:completed")).toBe("Campaign completed");
+    expect(messageNote("campaign_contact_status:replied")).toBe("Contact replied");
   });
 });

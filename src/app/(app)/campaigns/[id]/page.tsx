@@ -213,7 +213,9 @@ export default async function CampaignPage({ params }: { params: Promise<{ id: s
         </section>
       </div>
 
-      {showProgress && <FollowupProgressTable rows={progress} delays={delays} mode={camp.mode} total={camp.contacts} />}
+      {showProgress && (
+        <FollowupProgressTable rows={progress} delays={delays} mode={camp.mode} total={camp.contacts} access={access} />
+      )}
     </>
   );
 }
