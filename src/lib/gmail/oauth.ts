@@ -25,6 +25,8 @@ export async function refreshAccessToken(
   refreshToken: string,
   env: Env = process.env,
   fetchImpl: typeof fetch = fetch,
+  /** Optional caller deadline, combined with the 10 s timeout (the reply check bounds the whole call at 3 s). */
+  signal?: AbortSignal,
 ): Promise<{ accessToken: string; scopes: string[] }> {
   const clientId = env.GOOGLE_OAUTH_CLIENT_ID;
   const clientSecret = env.GOOGLE_OAUTH_CLIENT_SECRET;
@@ -43,7 +45,7 @@ export async function refreshAccessToken(
         client_id: clientId,
         client_secret: clientSecret,
       }).toString(),
-      signal: AbortSignal.timeout(TIMEOUT_MS),
+      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(TIMEOUT_MS)]) : AbortSignal.timeout(TIMEOUT_MS),
     });
   } catch {
     // Network error or timeout: the raw error may echo the request URL/body, so drop it.

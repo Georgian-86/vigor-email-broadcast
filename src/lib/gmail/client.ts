@@ -224,25 +224,31 @@ type ThreadMessage = { labelIds?: string[] | null; payload?: { headers?: { name?
 /** Bare lowercase address from a From header ("Name <a@b.c>" or "a@b.c"); "" when none. */
 function fromAddress(msg: ThreadMessage): string {
   const h = msg.payload?.headers?.find((x) => x.name?.toLowerCase() === "from")?.value ?? "";
-  const m = /<([^<>]*)>/.exec(h);
-  return (m ? m[1] : h).trim().toLowerCase();
+  const all = [...h.matchAll(/<([^<>]*)>/g)];
+  const last = all.length ? all[all.length - 1][1] : h; // the address is the LAST <...>; a display name may contain one
+  return last.trim().toLowerCase();
 }
 
 const BOUNCE_LOCALPARTS = new Set(["mailer-daemon", "postmaster"]);
 
-/** Pure classification of a threads.get response (exported for tests). Bounce outranks reply. */
+/** Pure classification of a threads.get response (exported for tests). Bounce outranks reply; DRAFT messages are ignored; no messages -> "error". */
 export function classifyThread(
   messages: readonly ThreadMessage[] | null | undefined,
   mailbox: string,
   aliases: readonly string[] = [],
-): "none" | "reply" | "bounce" {
+): "none" | "reply" | "bounce" | "error" {
   const own = new Set([mailbox.toLowerCase(), ...aliases.map((a) => a.trim().toLowerCase())]);
   let reply = false;
+  let seen = 0;
   for (const msg of messages ?? []) {
+    if (msg.labelIds?.includes("DRAFT")) continue; // drafts are never delivered
+    seen++;
     const from = fromAddress(msg);
     if (BOUNCE_LOCALPARTS.has(from.split("@")[0])) return "bounce";
     if (!msg.labelIds?.includes("SENT") || !own.has(from)) reply = true;
   }
+  // A 200 with no (non-draft) messages is anomalous: only "none" lets a follow-up proceed, so fail closed.
+  if (seen === 0) return "error";
   return reply ? "reply" : "none";
 }
 
@@ -252,19 +258,38 @@ async function checkThread(
   threadId: string,
   mailbox: string,
   aliases: readonly string[] | undefined,
+  signal: AbortSignal,
 ): Promise<ThreadReplyState> {
-  let state: ThreadReplyState;
   try {
     const res = await api.users.threads.get(
       { userId: "me", id: threadId, format: "metadata", metadataHeaders: ["From"] },
-      REPLY_CHECK_OPTS,
+      { ...REPLY_CHECK_OPTS, signal },
     );
-    state = classifyThread(res.data.messages, mailbox, aliases);
+    return classifyThread(res.data.messages, mailbox, aliases);
   } catch (err) {
-    state = statusOf(err) === 404 ? "missing" : "error";
+    return statusOf(err) === 404 ? "missing" : "error";
   }
-  console.info({ kind: "reply_check", outcome: state });
-  return state;
+}
+
+/**
+ * One overall deadline (REPLY_CHECK_TIMEOUT_MS) around the whole check: token fetch, refresh and
+ * threads.get. The signal aborts what can be aborted; the race covers what cannot (the DWD JWT
+ * token fetch). Never throws; logs only the outcome.
+ */
+async function boundedReplyCheck(run: (signal: AbortSignal) => Promise<ThreadReplyState>): Promise<ThreadReplyState> {
+  const ctl = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<ThreadReplyState>((resolve) => {
+    timer = setTimeout(() => {
+      ctl.abort();
+      resolve("error");
+    }, REPLY_CHECK_TIMEOUT_MS);
+  });
+  const work = run(ctl.signal).catch((): ThreadReplyState => "error");
+  const outcome = await Promise.race([work, deadline]);
+  clearTimeout(timer);
+  console.info({ kind: "reply_check", outcome });
+  return outcome;
 }
 
 function decodeKey(b64: string | undefined): { client_email: string; private_key: string } {
@@ -366,15 +391,8 @@ export function gmailSenderFor(
         throw wrap(err);
       }
     },
-    async threadReplyState(threadId, aliases) {
-      let api: ReturnType<typeof google.gmail>;
-      try {
-        api = client();
-      } catch {
-        console.info({ kind: "reply_check", outcome: "error" });
-        return "error";
-      }
-      return checkThread(api, threadId, mailbox, aliases);
+    threadReplyState(threadId, aliases) {
+      return boundedReplyCheck(async (signal) => checkThread(client(), threadId, mailbox, aliases, signal));
     },
   };
 }
@@ -401,7 +419,7 @@ export function oauthSenderFor(
   const enc = auth.refreshTokenEnc;
 
   /** Refresh phase: every failure here is GmailAuthError/GmailConfigError, pre-Gmail (never ambiguous). */
-  async function gmailFor(needScope?: string) {
+  async function gmailFor(needScope?: string, signal?: AbortSignal) {
     let refreshToken: string;
     try {
       refreshToken = decryptToken(enc, tokenAad(auth.mailboxId, mailbox), env);
@@ -409,7 +427,7 @@ export function oauthSenderFor(
       if (err instanceof TokenDecryptError) throw new GmailAuthError("token_undecryptable", true);
       throw err;
     }
-    const { accessToken, scopes } = await refreshAccessToken(refreshToken, env, fetchImpl);
+    const { accessToken, scopes } = await refreshAccessToken(refreshToken, env, fetchImpl, signal);
     // Google's answer is authoritative even when the stored scopes said otherwise.
     if (needScope && !scopes.includes(needScope)) throw new GmailAuthError("insufficient_scope", true);
 
@@ -475,19 +493,20 @@ export function oauthSenderFor(
       }
     },
     async threadReplyState(threadId, aliases) {
-      const log = (outcome: ThreadReplyState) => {
-        console.info({ kind: "reply_check", outcome });
-        return outcome;
-      };
       // Connected before gmail.readonly was requested: no decrypt, no network.
-      if (auth.scopes && !auth.scopes.includes(READONLY_SCOPE)) return log("insufficient_scope");
-      let api: ReturnType<typeof google.gmail>;
-      try {
-        api = await gmailFor(READONLY_SCOPE);
-      } catch (err) {
-        return log(err instanceof GmailAuthError && err.oauthError === "insufficient_scope" ? "insufficient_scope" : "error");
+      if (auth.scopes && !auth.scopes.includes(READONLY_SCOPE)) {
+        console.info({ kind: "reply_check", outcome: "insufficient_scope" });
+        return "insufficient_scope";
       }
-      return checkThread(api, threadId, mailbox, aliases);
+      return boundedReplyCheck(async (signal) => {
+        let api: ReturnType<typeof google.gmail>;
+        try {
+          api = await gmailFor(READONLY_SCOPE, signal);
+        } catch (err) {
+          return err instanceof GmailAuthError && err.oauthError === "insufficient_scope" ? "insufficient_scope" : "error";
+        }
+        return checkThread(api, threadId, mailbox, aliases, signal);
+      });
     },
   };
 }

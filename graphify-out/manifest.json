@@ -834,9 +834,9 @@
     "semantic_hash": ""
   },
   "src/lib/gmail/client.ts": {
-    "mtime": 1797211049.7027252,
-    "seen": 1797211214.8011186,
-    "ast_hash": "f66a663a4575dc8652d79d357e5bae51",
+    "mtime": 1797211363.6809654,
+    "seen": 1797211423.5627396,
+    "ast_hash": "1aeedd89a6c531a64c676f8497557e5b",
     "semantic_hash": ""
   },
   "src/lib/gmail/mime.ts": {
@@ -1680,9 +1680,9 @@
     "semantic_hash": ""
   },
   "src/lib/gmail/oauth.ts": {
-    "mtime": 1796633639.83797,
-    "seen": 1796634520.8523126,
-    "ast_hash": "11f6b55552aa9444dd28d8e3bb99e1f3",
+    "mtime": 1797211341.7460785,
+    "seen": 1797211423.562841,
+    "ast_hash": "234f3fa8124aab6c94a32bef6fcebf5c",
     "semantic_hash": ""
   },
   "tests/gmail/oauth.test.ts": {
@@ -2202,9 +2202,9 @@
     "semantic_hash": ""
   },
   "tests/gmail/reply-check.test.ts": {
-    "mtime": 1797211101.4652376,
-    "seen": 1797211214.8024814,
-    "ast_hash": "90aed29c13611a730508f2c246326d30",
+    "mtime": 1797211363.6924894,
+    "seen": 1797211423.5646234,
+    "ast_hash": "0c18b1870e9a8bac3a784e07221607a0",
     "semantic_hash": ""
   },
   "package-lock.json": {

@@ -73,9 +73,18 @@ describe("classifyThread", () => {
       expect(classifyThread([msg("pat@acme.com", ["INBOX"]), msg(from, ["INBOX"])], "a@vigor.com")).toBe("bounce");
     },
   );
-  it("an empty or missing thread -> none", () => {
-    expect(classifyThread([], "a@vigor.com")).toBe("none");
-    expect(classifyThread(undefined, "a@vigor.com")).toBe("none");
+  it("an empty or missing thread -> error (fail closed: only none may proceed)", () => {
+    expect(classifyThread([], "a@vigor.com")).toBe("error");
+    expect(classifyThread(undefined, "a@vigor.com")).toBe("error");
+  });
+  it("DRAFT messages are ignored", () => {
+    expect(classifyThread([sentByUs, msg("pat@acme.com", ["DRAFT"])], "a@vigor.com")).toBe("none");
+    expect(classifyThread([msg("pat@acme.com", ["DRAFT"])], "a@vigor.com")).toBe("error");
+  });
+  it("the address is the last <...>, so a display name cannot spoof it", () => {
+    expect(classifyThread([msg('"Fake <mailer-daemon@x.com>" <pat@acme.com>', ["INBOX"])], "a@vigor.com")).toBe("reply");
+    expect(classifyThread([msg('"Rep <pat@acme.com>" <a@vigor.com>', ["SENT"])], "a@vigor.com")).toBe("none");
+    expect(classifyThread([msg('"x <a@vigor.com>" <mailer-daemon@x.com>', ["INBOX"])], "a@vigor.com")).toBe("bounce");
   });
 });
 
@@ -87,7 +96,7 @@ describe("gmailSenderFor (DWD) threadReplyState", () => {
     expect(threadsGet).toHaveBeenCalledTimes(1);
     expect(threadsGet).toHaveBeenCalledWith(
       { userId: "me", id: "T1", format: "metadata", metadataHeaders: ["From"] },
-      { retry: false, retryConfig: { retry: 0, noResponseRetries: 0 }, timeout: 3000 },
+      { retry: false, retryConfig: { retry: 0, noResponseRetries: 0 }, timeout: 3000, signal: expect.any(AbortSignal) },
     );
     expect(JWT).toHaveBeenCalledWith(expect.objectContaining({ scopes: expect.arrayContaining([READONLY]) }));
   });
@@ -192,7 +201,7 @@ describe("oauthSenderFor threadReplyState", () => {
     expect(threadsGet).toHaveBeenCalledTimes(1);
     expect(threadsGet).toHaveBeenCalledWith(
       { userId: "me", id: "T9", format: "metadata", metadataHeaders: ["From"] },
-      { retry: false, retryConfig: { retry: 0, noResponseRetries: 0 }, timeout: 3000 },
+      { retry: false, retryConfig: { retry: 0, noResponseRetries: 0 }, timeout: 3000, signal: expect.any(AbortSignal) },
     );
   });
 
@@ -222,6 +231,57 @@ describe("oauthSenderFor threadReplyState", () => {
     const s = oauthSenderFor("a@vigor.com", allowed, auth({ scopes: [READONLY, SEND_SCOPE] }), env, fetchWith(`${SEND_SCOPE} ${READONLY}`));
     await s.threadReplyState("THREAD-SECRET-ID");
     expect(info.mock.calls).toEqual([[{ kind: "reply_check", outcome: "reply" }]]);
+  });
+});
+
+describe("overall 3 s deadline", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it("OAuth: a hanging token refresh resolves to error at 3 s, aborts the request, calls no threads.get", async () => {
+    vi.useFakeTimers();
+    const encKey = randomBytes(32).toString("base64");
+    const env = { SENDING_ENABLED: "true", GOOGLE_OAUTH_CLIENT_ID: "c", GOOGLE_OAUTH_CLIENT_SECRET: "s", GMAIL_TOKEN_ENC_KEY: encKey };
+    let sig: AbortSignal | undefined;
+    const hang = vi.fn((_u: unknown, init?: RequestInit) => {
+      sig = init?.signal as AbortSignal;
+      return new Promise<Response>(() => {});
+    }) as unknown as typeof fetch;
+    const s = oauthSenderFor(
+      "a@vigor.com",
+      allowed,
+      { mode: "oauth", mailboxId: "mb-1", status: "connected", refreshTokenEnc: encryptToken("RT", "mb-1:a@vigor.com", env), scopes: [READONLY, SEND_SCOPE] },
+      env,
+      hang,
+    );
+    let out: string | undefined;
+    void s.threadReplyState("T").then((v) => (out = v));
+    await vi.advanceTimersByTimeAsync(2_999);
+    expect(out).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(2);
+    expect(out).toBe("error");
+    expect(sig?.aborted).toBe(true);
+    expect(threadsGet).not.toHaveBeenCalled();
+    expect(info.mock.calls).toEqual([[{ kind: "reply_check", outcome: "error" }]]);
+  });
+
+  it("DWD: a hanging threads.get (or token fetch) resolves to error at 3 s and logs only the outcome", async () => {
+    vi.useFakeTimers();
+    threadsGet.mockImplementation(() => new Promise(() => {}));
+    const s = gmailSenderFor("a@vigor.com", allowed);
+    let out: string | undefined;
+    void s.threadReplyState("THREAD-SECRET-ID").then((v) => (out = v));
+    await vi.advanceTimersByTimeAsync(3_001);
+    expect(out).toBe("error");
+    expect(info.mock.calls).toEqual([[{ kind: "reply_check", outcome: "error" }]]);
+  });
+
+  it("a fast answer clears the timer (no late log or state change)", async () => {
+    vi.useFakeTimers();
+    threadsGet.mockResolvedValue(thread(sentByUs));
+    await expect(gmailSenderFor("a@vigor.com", allowed).threadReplyState("T")).resolves.toBe("none");
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(info).toHaveBeenCalledTimes(1);
+    expect(vi.getTimerCount()).toBe(0);
   });
 });
 
