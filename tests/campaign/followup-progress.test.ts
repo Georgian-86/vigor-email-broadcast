@@ -176,6 +176,49 @@ describe("followupProgress", () => {
   });
 });
 
+describe("Task 21 fix 2: a cancelled or completed campaign ends what was waiting", () => {
+  const f1 = new Date(S0.getTime() + 24 * H);
+  it("turns every waiting label into '…, campaign cancelled' / '…, campaign completed' (stopped, other)", () => {
+    const cases: [ProgressMessage[], string][] = [
+      [[], "First email not sent, campaign cancelled"],
+      [[msg(0, "queued")], "First email not sent, campaign cancelled"],
+      [[msg(0, "sending")], "Sending the first email, campaign cancelled"],
+      [[sent(0, S0)], "First email sent Mon 14 Dec 2026, 14:05 IST, campaign cancelled"],
+      [[sent(0, S0), msg(1, "queued", null, f1)], "First email sent Mon 14 Dec 2026, 14:05 IST, campaign cancelled"],
+      [[sent(0, S0), sent(1, f1), msg(2, "sending")], "Follow-up 1 of 4 sent Tue 15 Dec 2026, 14:05 IST, campaign cancelled"],
+    ];
+    for (const [messages, text] of cases) {
+      const input = { ...base, campaignStatus: "cancelled" as const, messages };
+      expect(followupProgress(input)).toEqual({ text, tone: "warning" });
+      expect(followupChain(input)).toEqual({ kind: "stopped", why: "other" });
+    }
+    const done = { ...base, campaignStatus: "completed" as const, messages: [sent(0, S0)] };
+    expect(followupProgress(done)).toEqual({ text: "First email sent Mon 14 Dec 2026, 14:05 IST, campaign completed", tone: "neutral" });
+    expect(followupChain(done)).toEqual({ kind: "stopped", why: "other" });
+    // Access waits end too.
+    expect(followupProgress({ ...done, access: "no_readonly" }).text).toBe("First email sent Mon 14 Dec 2026, 14:05 IST, campaign completed");
+  });
+
+  it("leaves stops, finished chains, replaced rows and live statuses alone", () => {
+    const c = { ...base, campaignStatus: "cancelled" as const };
+    expect(followupProgress({ ...c, ccStatus: "replied", messages: [sent(0, S0)] }).text).toBe("Stopped: replied");
+    expect(followupProgress({ ...c, messages: [sent(0, S0), msg(1, "cancelled", "campaign_cancelled")] }).text).toBe(
+      "Stopped: campaign cancelled",
+    );
+    expect(followupChain({ ...c, delays: [], messages: [sent(0, S0)] })).toEqual({ kind: "done" });
+    expect(followupProgress({ ...c, replacedBy: 2, messages: [sent(0, S0)] }).text).toBe("Replaced by round 2");
+    for (const st of ["running", "paused", "scheduled"] as const) {
+      expect(followupChain({ ...base, campaignStatus: st, messages: [sent(0, S0)] })).toEqual({ kind: "waiting" });
+    }
+  });
+
+  it("followupCounts takes the campaign status, so counts match the labels", () => {
+    const rows = [{ status: "active" as const, messages: [sent(0, S0)] }];
+    expect(followupCounts(rows, [1], "send").steps[0]).toMatchObject({ waiting: 1, other: 0 });
+    expect(followupCounts(rows, [1], "send", "cancelled").steps[0]).toMatchObject({ waiting: 0, other: 1 });
+  });
+});
+
 describe("followupChain (Part A: the summary's classification)", () => {
   const chain = (over: Partial<ProgressInput>) => followupChain({ ...base, messages: [sent(0, S0)], ...over });
 

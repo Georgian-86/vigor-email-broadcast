@@ -7,6 +7,7 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { ICON } from "@/components/ui/icon";
 import { Table, TableBody, TableCell, TableEmpty, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { requireUser } from "@/lib/auth/require";
+import { isFollowupTemplateSubject } from "@/lib/template/followup";
 import { listTemplates } from "@/lib/template/queries";
 import { formatDateIST } from "@/lib/time/ist";
 
@@ -54,12 +55,20 @@ export default async function TemplatesPage() {
             templates.map((t) => (
               <TableRow key={t.id}>
                 <TableCell className="max-w-64">
-                  <Link
-                    href={`/templates/${t.id}`}
-                    className="focus-ring block truncate rounded-sm font-medium text-text hover:text-accent-text"
-                  >
-                    {t.name}
-                  </Link>
+                  <div className="flex min-w-0 items-center gap-2">
+                    <Link
+                      href={`/templates/${t.id}`}
+                      className="focus-ring block truncate rounded-sm font-medium text-text hover:text-accent-text"
+                    >
+                      {t.name}
+                    </Link>
+                    {/* Task 21: written in the follow-ups editor; its subject is a stand-in. */}
+                    {isFollowupTemplateSubject(t.subject) && (
+                      <Badge tone="info" title="Written as a follow-up. Its subject is not sent; follow-ups reply as Re: the first email.">
+                        Follow-up
+                      </Badge>
+                    )}
+                  </div>
                 </TableCell>
                 <TableCell className="max-w-96 truncate text-muted max-md:hidden">{t.subject}</TableCell>
                 <TableCell className="max-sm:hidden">

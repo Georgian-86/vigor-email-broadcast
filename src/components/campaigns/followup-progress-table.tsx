@@ -5,7 +5,7 @@ import { Table, TableBody, TableCell, TableEmpty, TableHead, TableHeader, TableR
 import type { FollowupAccess } from "@/lib/campaign/followup-editor";
 import { followupProgress } from "@/lib/campaign/followup-progress";
 import type { ContactProgressRow } from "@/lib/campaign/queries";
-import type { CampaignMode } from "@/lib/db/types";
+import type { CampaignMode, CampaignStatus } from "@/lib/db/types";
 import { cn } from "@/lib/utils";
 
 const TONE = { neutral: "text-muted", success: "text-success", warning: "text-warning", danger: "text-danger" } as const;
@@ -18,15 +18,18 @@ export function FollowupProgressTable({
   total,
   access = "ok",
   now = new Date(),
+  campaignStatus,
 }: {
   rows: ContactProgressRow[];
   delays: readonly number[];
   mode: CampaignMode;
-  /** All contact rows in the campaign, to say when the table shows only the latest. */
+  /** Contacts in the campaign (latest round of each, as the summary counts), to say when the table shows only the latest. */
   total: number;
   access?: FollowupAccess;
   /** For "next due now"; the page passes the request time. */
   now?: Date;
+  /** Task 21 fix 2: a cancelled or completed campaign ends what was waiting. */
+  campaignStatus?: CampaignStatus;
 }) {
   return (
     <section aria-labelledby="contact-progress" className="flex min-w-0 flex-col gap-3">
@@ -62,6 +65,7 @@ export function FollowupProgressTable({
                 access,
                 replacedBy: r.replacedBy,
                 now,
+                campaignStatus,
               });
               return (
                 <TableRow key={r.id}>

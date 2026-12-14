@@ -347,5 +347,8 @@ test("Task 21: the summary counts every contact, and a follow-up template can be
   // A normal template: on the Templates page like any other.
   await page.goto("/templates");
   await expect(page.getByText("Kestrel nudge")).toBeVisible();
+  // Fix 1: marked as a follow-up template (its subject is a stand-in).
+  await expect(page.getByRole("row", { name: /Kestrel nudge/ }).getByText("Follow-up", { exact: true })).toBeVisible();
+  await expect(page.getByRole("row", { name: /Quick nudge/ }).getByText("Follow-up", { exact: true })).toHaveCount(0);
 });
 

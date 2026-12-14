@@ -56,7 +56,7 @@ export default async function CampaignPage({ params }: { params: Promise<{ id: s
   const showProgress = camp.mode === "send" && (camp.followups.length > 0 || progress.some((r) => r.messages.some((m) => m.step_no > 0)));
   // Follow-ups removed after some were sent: the table still shows, so load the summary too.
   const counts = showProgress
-    ? followupCounts(summaryRows ?? (await followupSummaryRows(user.id, camp.id)), delays, camp.mode)
+    ? followupCounts(summaryRows ?? (await followupSummaryRows(user.id, camp.id)), delays, camp.mode, camp.status)
     : null;
   const now = new Date();
 
@@ -232,7 +232,16 @@ export default async function CampaignPage({ params }: { params: Promise<{ id: s
 
       {showProgress && counts && <FollowupSummary counts={counts} />}
       {showProgress && (
-        <FollowupProgressTable rows={progress} delays={delays} mode={camp.mode} total={camp.contacts} access={access} now={now} />
+        <FollowupProgressTable
+          rows={progress}
+          delays={delays}
+          mode={camp.mode}
+          // The same total as the summary: the latest round of each contact.
+          total={counts?.contacts ?? camp.contacts}
+          access={access}
+          now={now}
+          campaignStatus={camp.status}
+        />
       )}
     </>
   );

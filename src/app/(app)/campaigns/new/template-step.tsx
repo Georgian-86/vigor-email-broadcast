@@ -108,6 +108,7 @@ export function TemplateStep({
   const issues = tpl
     ? lintTemplate(tpl.subject, tpl.body_html ? `${tpl.body_text}\n${tpl.body_html}` : tpl.body_text, {
         signature: sender.signature?.text,
+        firstEmail: true,
       })
     : [];
 

@@ -1,5 +1,6 @@
 import { findInvalidTokens } from "./render";
 import { expandSpintaxReport, seededRng } from "./spintax";
+import { FOLLOWUP_SUBJECT_AS_FIRST_EMAIL, isFollowupTemplateSubject } from "./followup";
 
 export type LintIssue = {
   code:
@@ -9,7 +10,8 @@ export type LintIssue = {
     | "all_caps"
     | "spam_phrase"
     | "missing_placeholder_fallback"
-    | "invalid_placeholder";
+    | "invalid_placeholder"
+    | "followup_subject";
   severity: "warn" | "error";
   message: string;
 };
@@ -74,12 +76,19 @@ const ACRONYMS = new Set(["ROI", "SEO", "PPC", "CEO", "CTO", "CMO", "CFO", "COO"
  * toward the link limit and shortener check (recipients get them too); nothing else in it is linted,
  * since it is not template text.
  */
-export function lintTemplate(subject: string, body: string, opts: { signature?: string | null } = {}): LintIssue[] {
+export function lintTemplate(
+  subject: string,
+  body: string,
+  /** firstEmail: the wizard's check of the campaign's first email (Task 21 fix 1). */
+  opts: { signature?: string | null; firstEmail?: boolean } = {},
+): LintIssue[] {
   const issues: LintIssue[] = [];
   const all = `${subject}\n${body}`;
   const sig = opts.signature ?? "";
   const warn = (code: LintIssue["code"], message: string) =>
     issues.push({ code, severity: "warn", message });
+
+  if (opts.firstEmail && isFollowupTemplateSubject(subject)) warn("followup_subject", FOLLOWUP_SUBJECT_AS_FIRST_EMAIL);
 
   const links = all.match(URL_RE) ?? [];
   const sigLinks = sig.match(URL_RE) ?? [];

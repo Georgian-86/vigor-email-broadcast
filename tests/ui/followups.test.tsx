@@ -9,6 +9,7 @@ import { NewFollowupTemplateForm } from "@/components/campaigns/new-followup-tem
 import { Toaster } from "@/components/ui/toast";
 import { FollowupsPanel } from "@/app/(app)/campaigns/[id]/followups-panel";
 import { ReviewStep } from "@/app/(app)/campaigns/new/review-step";
+import { TemplateStep } from "@/app/(app)/campaigns/new/template-step";
 import { initialFollowupDraft } from "@/lib/campaign/followup-editor";
 import type { CampaignView } from "@/lib/campaign/queries";
 
@@ -334,6 +335,53 @@ describe("Task 21: write a follow-up template in place", () => {
     expect(html).not.toMatch(/<label[^>]*>Subject/);
     expect(html).not.toMatch(/attach|file/i);
     expect(html).toContain("Save template");
+  });
+});
+
+describe("Task 21 fix 2: the table on a cancelled campaign", () => {
+  it("passes the campaign status through: what was waiting reads '…, campaign cancelled'", () => {
+    const s0 = new Date("2026-12-14T08:35:00Z");
+    const html = render(
+      <FollowupProgressTable
+        mode="send"
+        delays={[1]}
+        total={1}
+        now={s0}
+        campaignStatus="cancelled"
+        rows={[
+          {
+            id: "b",
+            email: "ben@example.org",
+            round: 1,
+            replacedBy: null,
+            status: "active",
+            messages: [{ step_no: 0, status: "sent", sent_at: s0, due_at: s0, error: null }],
+          },
+        ]}
+      />,
+    );
+    expect(html).toContain("First email sent Mon 14 Dec 2026, 14:05 IST, campaign cancelled");
+    expect(html).not.toContain("not before");
+  });
+});
+
+describe("Task 21 fix 1: a follow-up template picked as the first email", () => {
+  const step = (subject: string) =>
+    render(
+      <TemplateStep
+        campaignId="c1"
+        templates={[{ id: A, name: "Nudge 2", subject, body_text: "Hi {{first_name|there}}", body_html: null, attachments: [] }]}
+        selectedId={A}
+        contacts={[]}
+        sender={{ name: "Rita", email: "rita@vigor.test", signature: null }}
+        followups={{ mode: "send", saved: [], access: "ok", mailboxEmail: "rita@vigor.test", canReconnect: true }}
+      />,
+    );
+  it("warns in the wizard's checks", () => {
+    expect(step("Following up")).toContain(
+      "This template was written as a follow-up. Give it a real subject before using it as a first email.",
+    );
+    expect(step("Quick question")).not.toContain("written as a follow-up");
   });
 });
 

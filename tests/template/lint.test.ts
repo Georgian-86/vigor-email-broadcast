@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { lintTemplate } from "@/lib/template/lint";
+import { FOLLOWUP_TEMPLATE_SUBJECT, isFollowupTemplateSubject } from "@/lib/template/followup";
 
 const codes = (s: string, b: string) => lintTemplate(s, b).map((i) => i.code);
 
@@ -57,4 +58,21 @@ describe("lintTemplate", () => {
   it("a shortener in the signature is flagged", () => {
     expect(lintTemplate("s", "Hi", { signature: "bit.ly/dana" }).map((i) => i.code)).toContain("url_shortener");
   });
+
+  it("Task 21 fix 1: as a first email, warns about a template written as a follow-up", () => {
+    const issues = lintTemplate(FOLLOWUP_TEMPLATE_SUBJECT, "Hi {{first_name|there}}", { firstEmail: true });
+    expect(issues).toEqual([
+      {
+        code: "followup_subject",
+        severity: "warn",
+        message: "This template was written as a follow-up. Give it a real subject before using it as a first email.",
+      },
+    ]);
+    // Only as a first email (the Templates editor does not pass it), and only for that subject.
+    expect(codes(FOLLOWUP_TEMPLATE_SUBJECT, "Hi {{first_name|there}}")).toEqual([]);
+    expect(lintTemplate("Quick question", "Hi {{first_name|there}}", { firstEmail: true })).toEqual([]);
+    expect(isFollowupTemplateSubject(" Following up ")).toBe(true);
+    expect(isFollowupTemplateSubject("Following up on our call")).toBe(false);
+  });
 });
+

@@ -1,4 +1,4 @@
-import type { CampaignContactStatus, CampaignMode, MessageStatus } from "@/lib/db/types";
+import type { CampaignContactStatus, CampaignMode, CampaignStatus, MessageStatus } from "@/lib/db/types";
 import type { FollowupAccess } from "./followup-editor";
 import { formatDateIST, formatDateTimeIST } from "@/lib/time/ist";
 import { followupStopReason, messageNote } from "./format";
@@ -34,6 +34,11 @@ export type ProgressInput = {
   replacedBy?: number | null;
   /** For "next due now" (Task 21 Part C). Defaults to the current time. */
   now?: Date;
+  /**
+   * Task 21 fix 2: cancelled and completed campaigns send nothing more, so what would be waiting
+   * reads "…, campaign cancelled" (or completed) and counts as stopped (other).
+   */
+  campaignStatus?: CampaignStatus;
 };
 export type Progress = { text: string; tone: "neutral" | "success" | "warning" | "danger" };
 
@@ -50,7 +55,8 @@ export type ChainState =
   | { kind: "replaced" }
   | { kind: "stopped"; why: StopKind };
 
-type Analysis = { progress: Progress; chain: ChainState };
+/** `base`: a waiting label's text before what it waits for, used when the campaign has ended. */
+type Analysis = { progress: Progress; chain: ChainState; base?: string };
 
 const DAY_MS = 86_400_000;
 const WAITING_CHAIN: ChainState = { kind: "waiting" };
@@ -65,9 +71,10 @@ const stopped = (reason: string): Analysis => ({
   progress: { text: `Stopped: ${reason}`, tone: reason === "replied" ? "success" : "warning" },
   chain: { kind: "stopped", why: stopKind(reason) },
 });
-const waiting = (text: string, tone: Progress["tone"] = "neutral"): Analysis => ({
+const waiting = (text: string, base: string, tone: Progress["tone"] = "neutral"): Analysis => ({
   progress: { text, tone },
   chain: WAITING_CHAIN,
+  base,
 });
 const ended = (text: string, tone: Progress["tone"]): Analysis => ({ progress: { text, tone }, chain: OTHER_STOP });
 
@@ -78,6 +85,14 @@ const WAITING: Record<Exclude<FollowupAccess, "ok">, string> = {
 };
 
 function analyse(input: ProgressInput): Analysis {
+  const a = walk(input);
+  const st = input.campaignStatus;
+  if ((st !== "cancelled" && st !== "completed") || a.chain.kind !== "waiting") return a;
+  const tone = st === "cancelled" ? "warning" : "neutral";
+  return { progress: { text: `${a.base}, campaign ${st}`, tone }, chain: OTHER_STOP };
+}
+
+function walk(input: ProgressInput): Analysis {
   const { ccStatus, messages, delays, mode, access = "ok", replacedBy = null, now = new Date() } = input;
   if (ccStatus === "skipped") return ended("Skipped", "neutral");
   // The reply check and the unsubscribe page set the contact row; that ends the chain.
@@ -87,10 +102,11 @@ function analyse(input: ProgressInput): Analysis {
 
   const byStep = [...messages].sort((a, b) => a.step_no - b.step_no);
   const first = byStep.find((m) => m.step_no === 0);
-  if (!first) return ccStatus === "active" ? waiting("Not queued yet") : ended("Not queued yet", "neutral");
+  const notSent = "First email not sent";
+  if (!first) return ccStatus === "active" ? waiting("Not queued yet", notSent) : ended("Not queued yet", "neutral");
 
-  if (first.status === "queued") return waiting(`First email queued for ${formatDateTimeIST(first.due_at)}`);
-  if (first.status === "sending") return waiting("Sending the first email");
+  if (first.status === "queued") return waiting(`First email queued for ${formatDateTimeIST(first.due_at)}`, notSent);
+  if (first.status === "sending") return waiting("Sending the first email", "Sending the first email");
   // The materialiser follows up only a sent step 0, so an unconfirmed first email ends the chain.
   if (first.status === "unknown") return ended("First email not confirmed", "warning");
   if (first.status === "drafted") {
@@ -118,7 +134,7 @@ function analyse(input: ProgressInput): Analysis {
   }
 
   const head = k === 0 ? `First email sent ${formatDateTimeIST(last.sent_at!)}` : `Follow-up ${k} of ${n} sent ${formatDateTimeIST(last.sent_at!)}`;
-  if (latest.step_no > k && latest.status === "sending") return waiting(`${head}, sending the next`);
+  if (latest.step_no > k && latest.status === "sending") return waiting(`${head}, sending the next`, head);
   const pending = latest.step_no > k && latest.status === "queued";
   if (pending || (k < delays.length && ccStatus === "active" && mode === "send")) {
     // Part C: a newer round of this contact took over; the materialiser skips this row.
@@ -126,14 +142,15 @@ function analyse(input: ProgressInput): Analysis {
       return { progress: { text: `Replaced by round ${replacedBy}`, tone: "neutral" }, chain: { kind: "replaced" } };
     }
     // The reply check needs read access: without it the next follow-up waits, whatever its date.
-    if (access !== "ok") return waiting(`${head}, ${WAITING[access]}`, "warning");
+    if (access !== "ok") return waiting(`${head}, ${WAITING[access]}`, head, "warning");
     // The queued row's time, or the materialiser's rule (step 0 + delay, at least 24 h after the
     // previous send). Either way the sending window can push it later, so "not before"; once
     // that time has passed, "due now" (Part C).
     const due = pending
       ? latest.due_at
       : new Date(Math.max(first.sent_at!.getTime() + delays[k] * DAY_MS, last.sent_at!.getTime() + DAY_MS));
-    return waiting(due.getTime() <= now.getTime() ? `${head}, next due now` : `${head}, next not before ${formatDateIST(due)}`);
+    const next = due.getTime() <= now.getTime() ? "next due now" : `next not before ${formatDateIST(due)}`;
+    return waiting(`${head}, ${next}`, head);
   }
   if (k >= delays.length) {
     const progress: Progress = k > 0 ? { text: `${head}. All follow-ups sent`, tone: "success" } : { text: head, tone: "neutral" };
@@ -177,7 +194,12 @@ export type CountRow = {
  * stopped before it (replied, bounced or unsubscribed, other). Counts the latest round of each
  * contact only; a replaced row is skipped. Sent + waiting + the three stops = contacts, per step.
  */
-export function followupCounts(rows: readonly CountRow[], delays: readonly number[], mode: CampaignMode): FollowupCounts {
+export function followupCounts(
+  rows: readonly CountRow[],
+  delays: readonly number[],
+  mode: CampaignMode,
+  campaignStatus?: CampaignStatus,
+): FollowupCounts {
   const steps: FollowupStepCount[] = delays.map((_, i) => ({
     step: i + 1,
     sent: 0,
@@ -194,7 +216,7 @@ export function followupCounts(rows: readonly CountRow[], delays: readonly numbe
     contacts++;
     const sentSteps = new Set(r.messages.filter((m) => m.status === "sent").map((m) => m.step_no));
     if (sentSteps.has(0)) firstSent++;
-    const chain = followupChain({ ccStatus: r.status, messages: r.messages, delays, mode });
+    const chain = followupChain({ ccStatus: r.status, messages: r.messages, delays, mode, campaignStatus });
     for (const s of steps) {
       if (sentSteps.has(s.step)) s.sent++;
       else if (chain.kind === "waiting") s.waiting++;
