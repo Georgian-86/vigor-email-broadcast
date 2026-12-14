@@ -219,30 +219,54 @@ export type ContactProgressRow = {
   round: number;
   status: CampaignContactStatus;
   messages: ProgressMessage[];
+  /** Task 21 Part C: the newest round of this contact in the campaign, when newer than this row. */
+  replacedBy: number | null;
 };
+
+type RawProgressMessage = ProgressMessage & { sent_at: string | null; due_at: string };
+const MESSAGES_JSON = `(select coalesce(json_agg(json_build_object('step_no', m.step_no, 'status', m.status, 'sent_at', m.sent_at,
+                                                    'due_at', m.due_at, 'error', m.error) order by m.step_no), '[]'::json)
+           from messages m where m.campaign_contact_id = cc.id) as messages`;
+const toDates = (ms: RawProgressMessage[]): ProgressMessage[] =>
+  ms.map((m) => ({ ...m, sent_at: m.sent_at ? new Date(m.sent_at) : null, due_at: new Date(m.due_at) }));
 
 /** Per-contact rows (one per round) with their messages, newest first, for follow-up progress. */
 export function contactProgress(userId: string, campaignId: string, limit = 50): Promise<ContactProgressRow[]> {
   return withUser(userId, async (c) => {
-    const { rows } = await c.query<Omit<ContactProgressRow, "messages"> & { messages: (ProgressMessage & { sent_at: string | null; due_at: string })[] }>(
-      `select cc.id, co.email, cc.round, cc.status,
-              (select coalesce(json_agg(json_build_object('step_no', m.step_no, 'status', m.status, 'sent_at', m.sent_at,
-                                                          'due_at', m.due_at, 'error', m.error) order by m.step_no), '[]'::json)
-                 from messages m where m.campaign_contact_id = cc.id) as messages
+    const { rows } = await c.query<Omit<ContactProgressRow, "messages"> & { messages: RawProgressMessage[] }>(
+      `select cc.id, co.email, cc.round, cc.status, ${MESSAGES_JSON},
+              (select max(newer.round) from campaign_contacts newer
+                where newer.campaign_id = cc.campaign_id and newer.contact_id = cc.contact_id
+                  and newer.round > cc.round) as "replacedBy"
          from campaign_contacts cc join contacts co on co.id = cc.contact_id
         where cc.campaign_id = $1
         order by cc.created_at desc, co.email
         limit $2`,
       [campaignId, limit],
     );
-    return rows.map((r) => ({
-      ...r,
-      messages: r.messages.map((m) => ({
-        ...m,
-        sent_at: m.sent_at ? new Date(m.sent_at) : null,
-        due_at: new Date(m.due_at),
-      })),
-    }));
+    return rows.map((r) => ({ ...r, messages: toDates(r.messages) }));
+  });
+}
+
+export type FollowupSummaryRow = { status: CampaignContactStatus; messages: ProgressMessage[]; replacedBy: null };
+
+/**
+ * Task 21 Part A: the latest round of every contact in the campaign (no limit), with its messages,
+ * for followupCounts. One query under RLS; the same "no newer round" rule as the materialiser.
+ * About 5,000 contacts × up to 5 messages is a few hundred KB of JSON.
+ */
+export function followupSummaryRows(userId: string, campaignId: string): Promise<FollowupSummaryRow[]> {
+  return withUser(userId, async (c) => {
+    const { rows } = await c.query<{ status: CampaignContactStatus; messages: RawProgressMessage[] }>(
+      `select cc.status, ${MESSAGES_JSON}
+         from campaign_contacts cc
+        where cc.campaign_id = $1
+          and not exists (select 1 from campaign_contacts newer
+                           where newer.campaign_id = cc.campaign_id and newer.contact_id = cc.contact_id
+                             and newer.round > cc.round)`,
+      [campaignId],
+    );
+    return rows.map((r) => ({ status: r.status, messages: toDates(r.messages), replacedBy: null }));
   });
 }
 

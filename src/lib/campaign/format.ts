@@ -101,7 +101,7 @@ export function followupStopReason(error: string | null): string | null {
   if (error === "thread_mailbox_changed") return "the first email went from another mailbox";
   if (error === "followup_attachments") return "the follow-up template has files";
   if (error === "followup_draft_mode") return "the campaign makes Gmail drafts";
-  if (error === "race_newer_touch") return "contacted again since";
+  if (error === "race_newer_touch") return "emailed again by another campaign or round";
   if (error === "predecessor_status:unknown") return "an earlier email was not confirmed";
   if (error.startsWith("predecessor_")) return "an earlier email was not sent";
   if (error === "campaign_cancelled" || error === "campaign_status:cancelled") return "campaign cancelled";

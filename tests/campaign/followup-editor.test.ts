@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
+  FOLLOWUP_TEMPLATE_SUBJECT,
   addFollowupRow,
   applyTemplateToAll,
+  followupTemplateInput,
+  pickCreatedTemplate,
+  withCreatedTemplates,
   followupInput,
   followupSummary,
   followupTemplateOptions,
@@ -11,6 +15,7 @@ import {
   setRowDays,
   setRowTemplate,
 } from "@/lib/campaign/followup-editor";
+import { validateTemplate } from "@/lib/template/validate";
 
 const A = "0b5f6a3e-2f7c-4b7e-9a51-2a9c1d0e4f11";
 const B = "1c6a7b4f-3a8d-4c8f-8b62-3b0d2e1f5a22";
@@ -160,3 +165,44 @@ describe("followupSummary and reSubject", () => {
     expect(reSubject("Re[2]: Quick question")).toBe("Re[2]: Quick question");
   });
 });
+
+describe("a follow-up template written in place (Task 21 Part B)", () => {
+  it("is a normal template input: name and body, the documented stand-in subject, no HTML", () => {
+    expect(FOLLOWUP_TEMPLATE_SUBJECT).toBe("Following up");
+    const input = followupTemplateInput("  Nudge 2 ", "Hi {{first_name|there}},\n\n{Just|Quickly} checking in.");
+    expect(input).toEqual({
+      name: "  Nudge 2 ",
+      subject: "Following up",
+      body_text: "Hi {{first_name|there}},\n\n{Just|Quickly} checking in.",
+      body_html: null,
+    });
+    // The same validation the Templates page runs passes it, and still catches an empty body or name.
+    expect(validateTemplate(input).ok).toBe(true);
+    const bad = validateTemplate(followupTemplateInput("", " "));
+    expect(bad.ok).toBe(false);
+    expect(bad.ok ? {} : Object.keys(bad.errors).sort()).toEqual(["body_text", "name"]);
+  });
+
+  it("joins the picker's list newest first, once", () => {
+    const created = { id: "9e8d7c6b-5a49-4382-a716-1f2e3d4c5b6a", name: "Nudge 2", attachments: [] };
+    expect(withCreatedTemplates(TEMPLATES, [created]).map((t) => t.name)).toEqual(["Nudge 2", "Deck note", "Nudge", "Last try"]);
+    // Once the server list has it (after a refresh), it is not listed twice.
+    expect(withCreatedTemplates([created, ...TEMPLATES], [created]).map((t) => t.name)).toEqual([
+      "Nudge 2",
+      "Deck note",
+      "Nudge",
+      "Last try",
+    ]);
+  });
+
+  it("is picked where the editor was opened: every step, or that one step", () => {
+    const on = { ...initialFollowupDraft([], TEMPLATES), enabled: true };
+    const all = pickCreatedTemplate(on, "all", B);
+    expect(all.sameTemplate).toBe(true);
+    expect(all.rows.map((r) => r.templateId)).toEqual([B, B, B, B]);
+    const perStep = pickCreatedTemplate({ ...on, sameTemplate: false }, 2, B);
+    expect(perStep.sameTemplate).toBe(false);
+    expect(perStep.rows.map((r) => r.templateId)).toEqual([A, A, B, A]);
+  });
+});
+

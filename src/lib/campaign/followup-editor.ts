@@ -1,3 +1,4 @@
+import type { TemplateInput } from "@/lib/template/validate";
 import {
   DEFAULT_FOLLOWUP_DAYS,
   FOLLOWUP_MAX_DELAY_DAYS,
@@ -126,4 +127,28 @@ export function followupSummary(steps: readonly { delayDays: number; templateNam
 /** A follow-up's subject, as the engine builds it: "Re: " + the first email's, never twice. */
 export function reSubject(subject: string): string {
   return /^re\s*(\[\d+\])?:/i.test(subject) ? subject : `Re: ${subject}`;
+}
+
+/**
+ * Task 21 Part B: the subject stored on a template written from the follow-ups editor. The
+ * templates table needs a subject (validateTemplate: "Add a subject line."), but a follow-up never
+ * sends its own: it goes out as "Re: <first email's subject>". "Following up" is plain and safe if
+ * the template is later picked as a first email; the Templates page shows and edits it as usual.
+ */
+export const FOLLOWUP_TEMPLATE_SUBJECT = "Following up";
+
+/** The Templates page's input for a body-only follow-up template (no HTML version, no files). */
+export function followupTemplateInput(name: string, body: string): TemplateInput {
+  return { name, subject: FOLLOWUP_TEMPLATE_SUBJECT, body_text: body, body_html: null };
+}
+
+/** The picker's options plus templates created in place, newest first, each once. */
+export function withCreatedTemplates<T extends FollowupTemplate>(templates: readonly T[], created: readonly T[]): T[] {
+  const known = new Set(templates.map((t) => t.id));
+  return [...created.filter((t) => !known.has(t.id)).reverse(), ...templates];
+}
+
+/** Selects a just-created template in the picker it was opened from: "all" or a step's index. */
+export function pickCreatedTemplate(draft: FollowupDraft, target: "all" | number, templateId: string): FollowupDraft {
+  return target === "all" ? applyTemplateToAll(draft, templateId) : setRowTemplate(draft, target, templateId);
 }

@@ -9,15 +9,18 @@ import { ICON } from "@/components/ui/icon";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
+import { NewFollowupTemplateDialog, type CreateTemplate } from "./new-followup-template";
 import {
   addFollowupRow,
   applyTemplateToAll,
   followupTemplateOptions,
   initialFollowupDraft,
+  pickCreatedTemplate,
   removeFollowupRow,
   reSubject,
   setRowDays,
   setRowTemplate,
+  withCreatedTemplates,
   type FollowupAccess,
   type FollowupDraft,
   type FollowupTemplate,
@@ -85,6 +88,11 @@ export interface FollowupsSectionProps {
   footer?: React.ReactNode;
   /** The one line shown instead of the editor in draft mode. */
   draftReason?: string;
+  /**
+   * Task 21 Part B: the Templates page's create action. Given (campaign owner only: follow-ups use
+   * the owner's templates), a "New follow-up template" action sits next to the template picker(s).
+   */
+  onCreateTemplate?: CreateTemplate;
 }
 
 /**
@@ -93,9 +101,13 @@ export interface FollowupsSectionProps {
  * live campaign page. Hidden, with a one-line reason, for draft-mode campaigns.
  */
 export function FollowupsSection(props: FollowupsSectionProps) {
-  const { templates, value, onChange, firstSubject, mode, access, mailboxEmail, canReconnect, error, locked, footer, draftReason } =
+  const { value, onChange, firstSubject, mode, access, mailboxEmail, canReconnect, error, locked, footer, draftReason, onCreateTemplate } =
     props;
   const headingId = React.useId();
+  // Templates written here join the pickers at once; the server list has them after a refresh.
+  const [created, setCreated] = React.useState<FollowupTemplate[]>([]);
+  const [creatingFor, setCreatingFor] = React.useState<"all" | number | null>(null);
+  const templates = withCreatedTemplates(props.templates, created);
   const options = followupTemplateOptions(templates);
   const withFiles = options.some((o) => "disabled" in o && o.disabled);
   const n = value.rows.length;
@@ -120,6 +132,19 @@ export function FollowupsSection(props: FollowupsSectionProps) {
       </>,
     );
   }
+
+  const newTemplate = (target: "all" | number) =>
+    onCreateTemplate ? (
+      <Button
+        size="sm"
+        variant="ghost"
+        icon={<Plus {...ICON} />}
+        aria-label={target === "all" ? undefined : `New follow-up template for step ${target + 1}`}
+        onClick={() => setCreatingFor(target)}
+      >
+        New follow-up template
+      </Button>
+    ) : null;
 
   function toggle(on: boolean) {
     if (on && value.rows.length === 0) onChange({ ...initialFollowupDraft([], templates), enabled: true });
@@ -160,14 +185,17 @@ export function FollowupsSection(props: FollowupsSectionProps) {
               Same template for every follow-up
             </label>
             {value.sameTemplate && (
-              <Select
-                aria-label="Template for all follow-ups"
-                className="max-w-sm"
-                placeholder="Choose a template"
-                value={value.rows[0]?.templateId || undefined}
-                onValueChange={(id) => onChange(applyTemplateToAll(value, id))}
-                options={options}
-              />
+              <div className="flex flex-wrap items-center gap-3">
+                <Select
+                  aria-label="Template for all follow-ups"
+                  className="max-w-sm"
+                  placeholder="Choose a template"
+                  value={value.rows[0]?.templateId || undefined}
+                  onValueChange={(id) => onChange(applyTemplateToAll(value, id))}
+                  options={options}
+                />
+                {newTemplate("all")}
+              </div>
             )}
           </div>
 
@@ -198,6 +226,7 @@ export function FollowupsSection(props: FollowupsSectionProps) {
                     options={options}
                   />
                 )}
+                {!value.sameTemplate && newTemplate(i)}
                 <Button
                   variant="ghost"
                   size="sm"
@@ -233,6 +262,20 @@ export function FollowupsSection(props: FollowupsSectionProps) {
             {withFiles && <li>Templates with files cannot be follow-ups.</li>}
           </ul>
         </>
+      )}
+      {onCreateTemplate && (
+        <NewFollowupTemplateDialog
+          open={creatingFor !== null}
+          onOpenChange={(open) => !open && setCreatingFor(null)}
+          firstSubject={firstSubject}
+          onCreate={onCreateTemplate}
+          onCreated={(t) => {
+            const target = creatingFor ?? "all";
+            setCreated((c) => [...c, { id: t.id, name: t.name, attachments: [] }]);
+            setCreatingFor(null);
+            onChange(pickCreatedTemplate(value, target, t.id));
+          }}
+        />
       )}
       {footer}
     </>,

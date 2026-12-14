@@ -3,7 +3,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { addContactsToCampaign } from "@/lib/campaign/add-contacts";
 import { createDraftCampaign, setCampaignContacts, setCampaignMode, setCampaignTemplate } from "@/lib/campaign/draft";
 import { saveTemplateStep, setFollowupSteps } from "@/lib/campaign/followups";
-import { reviewCheck } from "@/lib/campaign/queries";
+import { myTemplateOptions, reviewCheck } from "@/lib/campaign/queries";
+import { FOLLOWUP_TEMPLATE_SUBJECT, followupTemplateInput } from "@/lib/campaign/followup-editor";
 import { CampaignError, UnresolvedPlaceholders, scheduleCampaign } from "@/lib/campaign/schedule";
 import { saveTemplate } from "@/lib/template/save";
 import { closeDb, createMailbox, createUser, resetDb } from "../helpers/db";
@@ -156,3 +157,29 @@ describe("saveTemplateStep (one transaction)", () => {
     expect(await q("select template_id from campaign_steps where campaign_id = $1 and step_no = 0", [c])).toEqual([{ template_id: next }]);
   });
 });
+
+describe("Task 21 Part B: a follow-up template written in place", () => {
+  it("is a normal template (Templates page path), listed for the owner, and still render-checked when follow-ups are saved", async () => {
+    const c = await draft([await contact(null)]);
+    await scheduleCampaign(c, rep);
+    const { id } = await saveTemplate(rep, followupTemplateInput("Nudge 2", "Hi {{first_name}}, any thoughts on {{company}}?"));
+    expect(await q("select owner_id, subject, body_html from templates where id = $1", [id])).toEqual([
+      { owner_id: rep, subject: FOLLOWUP_TEMPLATE_SUBJECT, body_html: null },
+    ]);
+    expect((await myTemplateOptions(rep)).map((t) => t.name)).toContain("Nudge 2");
+    // The live render check still names the missing value; nothing is saved.
+    const err = await caught(setFollowupSteps(rep, c, [{ delayDays: 1, templateId: id }]));
+    expect(err).toBeInstanceOf(UnresolvedPlaceholders);
+    expect((err as UnresolvedPlaceholders).rows[0].missing).toEqual(["company"]);
+    expect(await q("select 1 from campaign_steps where campaign_id = $1 and step_no > 0", [c])).toHaveLength(0);
+  });
+
+  it("goes through the same validation: an empty body is refused and nothing is stored", async () => {
+    const before = (await q("select count(*)::int as n from templates"))[0];
+    await expect(saveTemplate(rep, followupTemplateInput("Empty", "  "))).rejects.toMatchObject({
+      errors: { body_text: expect.any(String) },
+    });
+    expect((await q("select count(*)::int as n from templates"))[0]).toEqual(before);
+  });
+});
+

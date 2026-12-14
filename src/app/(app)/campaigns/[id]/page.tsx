@@ -12,10 +12,19 @@ import { Table, TableBody, TableCell, TableEmpty, TableHead, TableHeader, TableR
 import { requireUser } from "@/lib/auth/require";
 import { MODE_LABEL, messageNote, queuedNote, windowSummary } from "@/lib/campaign/format";
 import { formatDateTimeIST } from "@/lib/time/ist";
-import { contactProgress, followupAccess, getCampaign, myTemplateOptions, recentMessages } from "@/lib/campaign/queries";
+import {
+  contactProgress,
+  followupAccess,
+  followupSummaryRows,
+  getCampaign,
+  myTemplateOptions,
+  recentMessages,
+} from "@/lib/campaign/queries";
+import { followupCounts } from "@/lib/campaign/followup-progress";
 import { followupSummary } from "@/lib/campaign/followup-editor";
 import { FollowupAccessNotice } from "@/components/campaigns/followups-section";
 import { FollowupProgressTable } from "@/components/campaigns/followup-progress-table";
+import { FollowupSummary } from "@/components/campaigns/followup-summary";
 import { FollowupsPanel } from "./followups-panel";
 import type { MessageStatus } from "@/lib/db/types";
 import { CampaignControls } from "./campaign-controls";
@@ -31,17 +40,25 @@ export default async function CampaignPage({ params }: { params: Promise<{ id: s
   const camp = await getCampaign(user.id, id);
   if (!camp) notFound();
   if (camp.status === "draft") redirect(`/campaigns/new?id=${camp.id}`);
-  const [messages, templates, access, progress] = await Promise.all([
+  const withFollowups = camp.mode === "send" && camp.followups.length > 0;
+  const [messages, templates, access, progress, summaryRows] = await Promise.all([
     recentMessages(user.id, camp.id),
     // The campaign owner's templates: follow-ups may only use theirs (R28).
     myTemplateOptions(user.id, camp.owner_id),
     followupAccess(user.id, camp.mailbox_id),
     camp.mode === "send" ? contactProgress(user.id, camp.id) : Promise.resolve([]),
+    // Task 21: the summary covers every contact, not just the table's latest 50.
+    withFollowups ? followupSummaryRows(user.id, camp.id) : Promise.resolve(null),
   ]);
   const canReconnect = camp.owner_id === user.id;
   const delays = camp.followups.map((f) => f.delayDays);
   const savedFollowups = camp.followups.map((f) => ({ delayDays: f.delayDays, templateId: f.templateId }));
   const showProgress = camp.mode === "send" && (camp.followups.length > 0 || progress.some((r) => r.messages.some((m) => m.step_no > 0)));
+  // Follow-ups removed after some were sent: the table still shows, so load the summary too.
+  const counts = showProgress
+    ? followupCounts(summaryRows ?? (await followupSummaryRows(user.id, camp.id)), delays, camp.mode)
+    : null;
+  const now = new Date();
 
   const n = (s: MessageStatus) => camp.counts[s] ?? 0;
   const total = STATUS_ORDER.reduce((sum, s) => sum + n(s), 0);
@@ -91,7 +108,7 @@ export default async function CampaignPage({ params }: { params: Promise<{ id: s
             value={String(done)}
             sub={`of ${total} ${total === 1 ? "email" : "emails"}`}
           />
-          <Stat label="Queued" value={String(n("queued") + n("sending"))} sub={queuedNote(camp, new Date())} />
+          <Stat label="Queued" value={String(n("queued") + n("sending"))} sub={queuedNote(camp, now)} />
           <Stat label="Needs attention" value={String(attention)} sub={attention ? "Failed or unconfirmed" : "None so far"} />
         </StatGroup>
         {total > 0 && <Meter value={done} max={total} label="Campaign progress" />}
@@ -213,8 +230,9 @@ export default async function CampaignPage({ params }: { params: Promise<{ id: s
         </section>
       </div>
 
+      {showProgress && counts && <FollowupSummary counts={counts} />}
       {showProgress && (
-        <FollowupProgressTable rows={progress} delays={delays} mode={camp.mode} total={camp.contacts} access={access} />
+        <FollowupProgressTable rows={progress} delays={delays} mode={camp.mode} total={camp.contacts} access={access} now={now} />
       )}
     </>
   );

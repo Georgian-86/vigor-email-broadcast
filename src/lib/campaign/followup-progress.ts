@@ -7,6 +7,9 @@ import { followupStopReason, messageNote } from "./format";
  * One contact's place in the follow-up chain, for the live campaign page (design ruling 12):
  * "Follow-up 2 of 4 sent Thu 17 Dec 2026, 14:05 IST, next 21 Dec 2026" or "Stopped: replied".
  * Pure: the caller loads the campaign_contacts row and its messages (one round).
+ *
+ * The row label (followupProgress) and the summary's classification (followupChain, used by
+ * followupCounts, Task 21) come from the same walk through the chain, so they cannot disagree.
  */
 
 export type ProgressMessage = {
@@ -24,14 +27,49 @@ export type ProgressInput = {
   mode: CampaignMode;
   /** The mailbox's follow-up access (fix round 1, M2): when not ok, nothing is "next". */
   access?: FollowupAccess;
+  /**
+   * Task 21 Part C: the newest round of the same contact in this campaign when it is newer than
+   * this row. The materialiser never follows up such a row (`newer.round > cc.round`).
+   */
+  replacedBy?: number | null;
+  /** For "next due now" (Task 21 Part C). Defaults to the current time. */
+  now?: Date;
 };
 export type Progress = { text: string; tone: "neutral" | "success" | "warning" | "danger" };
 
+/** Why a chain ended, as the summary splits it (Task 21 Part A). */
+export type StopKind = "replied" | "bounced_unsubscribed" | "other";
+/**
+ * waiting: the chain can still go on (first email or a follow-up pending, queued or not yet
+ * materialised); done: every saved step was sent; stopped: it ended; replaced: a newer round of
+ * the same contact took over (counted nowhere in the summary).
+ */
+export type ChainState =
+  | { kind: "waiting" }
+  | { kind: "done" }
+  | { kind: "replaced" }
+  | { kind: "stopped"; why: StopKind };
+
+type Analysis = { progress: Progress; chain: ChainState };
+
 const DAY_MS = 86_400_000;
-const stopped = (reason: string): Progress => ({
-  text: `Stopped: ${reason}`,
-  tone: reason === "replied" ? "success" : "warning",
+const WAITING_CHAIN: ChainState = { kind: "waiting" };
+const OTHER_STOP: ChainState = { kind: "stopped", why: "other" };
+
+function stopKind(reason: string): StopKind {
+  if (reason === "replied" || reason === "contact replied") return "replied";
+  if (reason === "bounced" || reason === "unsubscribed or suppressed") return "bounced_unsubscribed";
+  return "other";
+}
+const stopped = (reason: string): Analysis => ({
+  progress: { text: `Stopped: ${reason}`, tone: reason === "replied" ? "success" : "warning" },
+  chain: { kind: "stopped", why: stopKind(reason) },
 });
+const waiting = (text: string, tone: Progress["tone"] = "neutral"): Analysis => ({
+  progress: { text, tone },
+  chain: WAITING_CHAIN,
+});
+const ended = (text: string, tone: Progress["tone"]): Analysis => ({ progress: { text, tone }, chain: OTHER_STOP });
 
 const WAITING: Record<Exclude<FollowupAccess, "ok">, string> = {
   no_readonly: "waiting for Gmail read access",
@@ -39,8 +77,9 @@ const WAITING: Record<Exclude<FollowupAccess, "ok">, string> = {
   not_connected: "waiting for Gmail to be connected",
 };
 
-export function followupProgress({ ccStatus, messages, delays, mode, access = "ok" }: ProgressInput): Progress {
-  if (ccStatus === "skipped") return { text: "Skipped", tone: "neutral" };
+function analyse(input: ProgressInput): Analysis {
+  const { ccStatus, messages, delays, mode, access = "ok", replacedBy = null, now = new Date() } = input;
+  if (ccStatus === "skipped") return ended("Skipped", "neutral");
   // The reply check and the unsubscribe page set the contact row; that ends the chain.
   if (ccStatus === "replied") return stopped("replied");
   if (ccStatus === "bounced") return stopped("bounced");
@@ -48,17 +87,19 @@ export function followupProgress({ ccStatus, messages, delays, mode, access = "o
 
   const byStep = [...messages].sort((a, b) => a.step_no - b.step_no);
   const first = byStep.find((m) => m.step_no === 0);
-  if (!first) return { text: "Not queued yet", tone: "neutral" };
+  if (!first) return ccStatus === "active" ? waiting("Not queued yet") : ended("Not queued yet", "neutral");
 
-  if (first.status === "queued") return { text: `First email queued for ${formatDateTimeIST(first.due_at)}`, tone: "neutral" };
-  if (first.status === "sending") return { text: "Sending the first email", tone: "neutral" };
-  if (first.status === "unknown") return { text: "First email not confirmed", tone: "warning" };
+  if (first.status === "queued") return waiting(`First email queued for ${formatDateTimeIST(first.due_at)}`);
+  if (first.status === "sending") return waiting("Sending the first email");
+  // The materialiser follows up only a sent step 0, so an unconfirmed first email ends the chain.
+  if (first.status === "unknown") return ended("First email not confirmed", "warning");
   if (first.status === "drafted") {
-    return { text: `Drafted in Gmail ${formatDateTimeIST(first.sent_at ?? first.due_at)}`, tone: "neutral" };
+    const text = `Drafted in Gmail ${formatDateTimeIST(first.sent_at ?? first.due_at)}`;
+    return { progress: { text, tone: "neutral" }, chain: { kind: "done" } };
   }
   if (first.status !== "sent") {
     const why = followupStopReason(first.error);
-    return why ? stopped(why) : { text: `Not sent: ${messageNote(first.error) || first.status}`, tone: "danger" };
+    return why ? stopped(why) : ended(`Not sent: ${messageNote(first.error) || first.status}`, "danger");
   }
 
   const sentSteps = byStep.filter((m) => m.status === "sent");
@@ -68,27 +109,99 @@ export function followupProgress({ ccStatus, messages, delays, mode, access = "o
   const latest = byStep[byStep.length - 1];
 
   if (latest.step_no > k) {
-    if (latest.status === "unknown") return { text: `Stopped: follow-up ${latest.step_no} was not confirmed`, tone: "warning" };
+    if (latest.status === "unknown") return ended(`Stopped: follow-up ${latest.step_no} was not confirmed`, "warning");
     if (latest.status === "cancelled" || latest.status === "failed") {
       const why = followupStopReason(latest.error);
       if (why) return stopped(why);
-      return { text: `Stopped: follow-up ${latest.step_no} failed (${messageNote(latest.error) || latest.status})`, tone: "danger" };
+      return ended(`Stopped: follow-up ${latest.step_no} failed (${messageNote(latest.error) || latest.status})`, "danger");
     }
   }
 
   const head = k === 0 ? `First email sent ${formatDateTimeIST(last.sent_at!)}` : `Follow-up ${k} of ${n} sent ${formatDateTimeIST(last.sent_at!)}`;
-  if (latest.step_no > k && latest.status === "sending") return { text: `${head}, sending the next`, tone: "neutral" };
+  if (latest.step_no > k && latest.status === "sending") return waiting(`${head}, sending the next`);
   const pending = latest.step_no > k && latest.status === "queued";
   if (pending || (k < delays.length && ccStatus === "active" && mode === "send")) {
+    // Part C: a newer round of this contact took over; the materialiser skips this row.
+    if (replacedBy != null && !pending) {
+      return { progress: { text: `Replaced by round ${replacedBy}`, tone: "neutral" }, chain: { kind: "replaced" } };
+    }
     // The reply check needs read access: without it the next follow-up waits, whatever its date.
-    if (access !== "ok") return { text: `${head}, ${WAITING[access]}`, tone: "warning" };
+    if (access !== "ok") return waiting(`${head}, ${WAITING[access]}`, "warning");
     // The queued row's time, or the materialiser's rule (step 0 + delay, at least 24 h after the
-    // previous send). Either way the sending window can push it later, so "not before".
+    // previous send). Either way the sending window can push it later, so "not before"; once
+    // that time has passed, "due now" (Part C).
     const due = pending
       ? latest.due_at
       : new Date(Math.max(first.sent_at!.getTime() + delays[k] * DAY_MS, last.sent_at!.getTime() + DAY_MS));
-    return { text: `${head}, next not before ${formatDateIST(due)}`, tone: "neutral" };
+    return waiting(due.getTime() <= now.getTime() ? `${head}, next due now` : `${head}, next not before ${formatDateIST(due)}`);
   }
-  if (k > 0 && k >= delays.length) return { text: `${head}. All follow-ups sent`, tone: "success" };
-  return { text: head, tone: "neutral" };
+  if (k >= delays.length) {
+    const progress: Progress = k > 0 ? { text: `${head}. All follow-ups sent`, tone: "success" } : { text: head, tone: "neutral" };
+    return { progress, chain: { kind: "done" } };
+  }
+  // Steps remain but the row is no longer active (or the campaign makes drafts): nothing follows.
+  return ended(head, "neutral");
+}
+
+export function followupProgress(input: ProgressInput): Progress {
+  return analyse(input).progress;
+}
+
+/** The same walk as followupProgress, as the state the summary counts. */
+export function followupChain(input: ProgressInput): ChainState {
+  return analyse(input).chain;
+}
+
+export type FollowupStepCount = {
+  step: number;
+  sent: number;
+  waiting: number;
+  replied: number;
+  bouncedUnsubscribed: number;
+  other: number;
+};
+export type FollowupCounts = {
+  /** Contacts counted: the latest round of each. */
+  contacts: number;
+  firstSent: number;
+  steps: FollowupStepCount[];
+};
+export type CountRow = {
+  status: CampaignContactStatus;
+  messages: readonly ProgressMessage[];
+  replacedBy?: number | null;
+};
+
+/**
+ * Task 21 Part A: per saved follow-up step, how many contacts were sent it, still wait for it, or
+ * stopped before it (replied, bounced or unsubscribed, other). Counts the latest round of each
+ * contact only; a replaced row is skipped. Sent + waiting + the three stops = contacts, per step.
+ */
+export function followupCounts(rows: readonly CountRow[], delays: readonly number[], mode: CampaignMode): FollowupCounts {
+  const steps: FollowupStepCount[] = delays.map((_, i) => ({
+    step: i + 1,
+    sent: 0,
+    waiting: 0,
+    replied: 0,
+    bouncedUnsubscribed: 0,
+    other: 0,
+  }));
+  let contacts = 0;
+  let firstSent = 0;
+  // Access and time change only the label, never the state, so they are left at their defaults.
+  for (const r of rows) {
+    if (r.replacedBy != null) continue;
+    contacts++;
+    const sentSteps = new Set(r.messages.filter((m) => m.status === "sent").map((m) => m.step_no));
+    if (sentSteps.has(0)) firstSent++;
+    const chain = followupChain({ ccStatus: r.status, messages: r.messages, delays, mode });
+    for (const s of steps) {
+      if (sentSteps.has(s.step)) s.sent++;
+      else if (chain.kind === "waiting") s.waiting++;
+      else if (chain.kind === "stopped" && chain.why === "replied") s.replied++;
+      else if (chain.kind === "stopped" && chain.why === "bounced_unsubscribed") s.bouncedUnsubscribed++;
+      else s.other++;
+    }
+  }
+  return { contacts, firstSent, steps };
 }

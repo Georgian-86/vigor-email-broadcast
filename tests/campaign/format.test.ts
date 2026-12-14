@@ -95,7 +95,7 @@ describe("Task 13 copy", () => {
     expect(messageNote("thread_mailbox_changed")).toBe("The first email went from another mailbox");
     expect(messageNote("followup_attachments")).toBe("The follow-up template has files");
     expect(messageNote("followup_draft_mode")).toBe("The campaign makes Gmail drafts");
-    expect(messageNote("race_newer_touch")).toBe("Contacted again since");
+    expect(messageNote("race_newer_touch")).toBe("Emailed again by another campaign or round");
     expect(messageNote("predecessor_status:failed")).toBe("An earlier email was not sent");
     expect(messageNote("predecessor_status:unknown")).toBe("An earlier email was not confirmed");
     expect(messageNote("campaign_status:completed")).toBe("Campaign completed");

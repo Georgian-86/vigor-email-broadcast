@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { followupProgress, type ProgressMessage } from "@/lib/campaign/followup-progress";
+import {
+  followupChain,
+  followupCounts,
+  followupProgress,
+  type ProgressInput,
+  type ProgressMessage,
+} from "@/lib/campaign/followup-progress";
 
 // Mon 14 Dec 2026 08:35 UTC = 14:05 IST.
 const S0 = new Date("2026-12-14T08:35:00Z");
@@ -13,7 +19,8 @@ const msg = (step_no: number, status: ProgressMessage["status"], error: string |
   error,
 });
 const DELAYS = [1, 3, 7, 9];
-const base = { ccStatus: "active" as const, delays: DELAYS, mode: "send" as const };
+// `now` is pinned to the first send so "next not before" dates stay in the future.
+const base = { ccStatus: "active" as const, delays: DELAYS, mode: "send" as const, now: S0 };
 
 describe("followupProgress", () => {
   it("first email queued, sent, and sent with no follow-ups", () => {
@@ -77,7 +84,7 @@ describe("followupProgress", () => {
     ["thread_mailbox_changed", "Stopped: the first email went from another mailbox"],
     ["followup_attachments", "Stopped: the follow-up template has files"],
     ["followup_draft_mode", "Stopped: the campaign makes Gmail drafts"],
-    ["race_newer_touch", "Stopped: contacted again since"],
+    ["race_newer_touch", "Stopped: emailed again by another campaign or round"],
     ["predecessor_status:unknown", "Stopped: an earlier email was not confirmed"],
     ["campaign_cancelled", "Stopped: campaign cancelled"],
     ["campaign_status:cancelled", "Stopped: campaign cancelled"],
@@ -125,5 +132,164 @@ describe("followupProgress", () => {
     expect(followupProgress({ ...base, access: "no_readonly", ccStatus: "replied", messages: [sent(0, S0)] }).text).toBe(
       "Stopped: replied",
     );
+  });
+
+  it("Part C: a row with a newer round of the same contact reads 'Replaced by round N', not a next date", () => {
+    expect(followupProgress({ ...base, replacedBy: 2, messages: [sent(0, S0)] })).toEqual({
+      text: "Replaced by round 2",
+      tone: "neutral",
+    });
+    expect(followupProgress({ ...base, replacedBy: 3, messages: [sent(0, S0), sent(1, new Date(S0.getTime() + 24 * H))] }).text).toBe(
+      "Replaced by round 3",
+    );
+    // Its history still reads as it happened.
+    expect(
+      followupProgress({ ...base, replacedBy: 2, messages: [sent(0, S0), msg(1, "cancelled", "race_newer_touch")] }).text,
+    ).toBe("Stopped: emailed again by another campaign or round");
+    expect(followupProgress({ ...base, replacedBy: 2, ccStatus: "replied", messages: [sent(0, S0)] }).text).toBe("Stopped: replied");
+    expect(followupChain({ ...base, replacedBy: 2, messages: [sent(0, S0)] })).toEqual({ kind: "replaced" });
+  });
+
+  it("Part C: race_newer_touch reads 'emailed again by another campaign or round'", () => {
+    expect(followupProgress({ ...base, messages: [sent(0, S0), msg(1, "cancelled", "race_newer_touch")] })).toEqual({
+      text: "Stopped: emailed again by another campaign or round",
+      tone: "warning",
+    });
+  });
+
+  it("Part C: a follow-up whose due time has passed reads 'next due now', queued or not", () => {
+    const later = new Date(S0.getTime() + 30 * H); // step 1 was due at S0 + 24 h
+    expect(followupProgress({ ...base, now: later, messages: [sent(0, S0)] })).toEqual({
+      text: "First email sent Mon 14 Dec 2026, 14:05 IST, next due now",
+      tone: "neutral",
+    });
+    const due = new Date(S0.getTime() + 24 * H);
+    expect(followupProgress({ ...base, now: later, messages: [sent(0, S0), msg(1, "queued", null, due)] }).text).toBe(
+      "First email sent Mon 14 Dec 2026, 14:05 IST, next due now",
+    );
+    // Exactly due counts as due.
+    expect(followupProgress({ ...base, now: due, messages: [sent(0, S0)] }).text).toMatch(/, next due now$/);
+    // Still in the future: unchanged.
+    expect(followupProgress({ ...base, now: new Date(due.getTime() - 60_000), messages: [sent(0, S0)] }).text).toMatch(
+      /, next not before 15 Dec 2026$/,
+    );
+  });
+});
+
+describe("followupChain (Part A: the summary's classification)", () => {
+  const chain = (over: Partial<ProgressInput>) => followupChain({ ...base, messages: [sent(0, S0)], ...over });
+
+  it("is waiting while the chain can still go on", () => {
+    expect(chain({ messages: [] })).toEqual({ kind: "waiting" });
+    expect(chain({ messages: [msg(0, "queued")] })).toEqual({ kind: "waiting" });
+    expect(chain({ messages: [msg(0, "sending")] })).toEqual({ kind: "waiting" });
+    expect(chain({})).toEqual({ kind: "waiting" });
+    expect(chain({ messages: [sent(0, S0), msg(1, "queued")] })).toEqual({ kind: "waiting" });
+    expect(chain({ messages: [sent(0, S0), msg(1, "sending")] })).toEqual({ kind: "waiting" });
+    expect(chain({ access: "no_readonly" })).toEqual({ kind: "waiting" });
+  });
+
+  it("is done when every saved step was sent", () => {
+    const at = (h: number) => new Date(S0.getTime() + h * H);
+    expect(chain({ messages: [sent(0, S0), sent(1, at(24)), sent(2, at(72)), sent(3, at(168)), sent(4, at(216))] })).toEqual({
+      kind: "done",
+    });
+    expect(chain({ delays: [] })).toEqual({ kind: "done" });
+  });
+
+  it("splits stops into replied, bounced or unsubscribed, and other", () => {
+    expect(chain({ ccStatus: "replied" })).toEqual({ kind: "stopped", why: "replied" });
+    expect(chain({ messages: [sent(0, S0), msg(1, "cancelled", "replied")] })).toEqual({ kind: "stopped", why: "replied" });
+    expect(chain({ messages: [sent(0, S0), msg(1, "cancelled", "campaign_contact_status:replied")] })).toEqual({
+      kind: "stopped",
+      why: "replied",
+    });
+    expect(chain({ ccStatus: "bounced" })).toEqual({ kind: "stopped", why: "bounced_unsubscribed" });
+    expect(chain({ ccStatus: "unsubscribed" })).toEqual({ kind: "stopped", why: "bounced_unsubscribed" });
+    expect(chain({ messages: [sent(0, S0), msg(1, "cancelled", "suppressed:email")] })).toEqual({
+      kind: "stopped",
+      why: "bounced_unsubscribed",
+    });
+    expect(chain({ messages: [sent(0, S0), msg(1, "cancelled", "bounced")] })).toEqual({ kind: "stopped", why: "bounced_unsubscribed" });
+    for (const m of [
+      [msg(0, "failed", "gmail_400:x")],
+      [msg(0, "unknown")],
+      [msg(0, "cancelled", "campaign_cancelled")],
+      [sent(0, S0), msg(1, "cancelled", "step_removed")],
+      [sent(0, S0), msg(1, "failed", "render_missing:first_name")],
+      [sent(0, S0), msg(1, "unknown")],
+      [sent(0, S0), msg(1, "cancelled", "race_newer_touch")],
+    ]) {
+      expect(chain({ messages: m })).toEqual({ kind: "stopped", why: "other" });
+    }
+    expect(chain({ ccStatus: "skipped", messages: [] })).toEqual({ kind: "stopped", why: "other" });
+    expect(chain({ ccStatus: "completed" })).toEqual({ kind: "stopped", why: "other" });
+  });
+
+  it("agrees with the row label: 'Stopped' and 'Not sent' rows are stopped, and waiting rows never are", () => {
+    const at = (h: number) => new Date(S0.getTime() + h * H);
+    const statuses = ["queued", "sending", "sent", "failed", "cancelled", "unknown"] as const;
+    const errors = [null, "replied", "bounced", "suppressed:x", "step_removed", "race_newer_touch", "gmail_400:x"];
+    const cc = ["active", "replied", "bounced", "unsubscribed", "skipped", "completed"] as const;
+    let checked = 0;
+    for (const ccStatus of cc)
+      for (const s0 of statuses)
+        for (const s1 of [null, ...statuses])
+          for (const error of errors) {
+            const messages: ProgressMessage[] = [
+              s0 === "sent" ? sent(0, S0) : msg(0, s0, error),
+              ...(s1 === null ? [] : [s1 === "sent" ? sent(1, at(24)) : msg(1, s1, error, at(24))]),
+            ];
+            const input = { ...base, ccStatus, messages };
+            const { text } = followupProgress(input);
+            const c = followupChain(input);
+            if (/^(Stopped|Not sent|Skipped|First email not confirmed)/.test(text)) expect(c.kind, text).toBe("stopped");
+            if (/next (not before|due now)|queued for|Sending the first|sending the next|Not queued yet|waiting for Gmail/.test(text))
+              expect(c.kind, text).toBe("waiting");
+            if (/All follow-ups sent/.test(text)) expect(c.kind, text).toBe("done");
+            checked++;
+          }
+    expect(checked).toBeGreaterThan(1000);
+  });
+});
+
+describe("followupCounts (Part A summary)", () => {
+  const at = (h: number) => new Date(S0.getTime() + h * H);
+  const row = (status: ProgressInput["ccStatus"], messages: ProgressMessage[], replacedBy: number | null = null) => ({
+    status,
+    messages,
+    replacedBy,
+  });
+
+  it("counts sent, waiting and stopped per saved step across every latest-round contact", () => {
+    const counts = followupCounts(
+      [
+        row("active", [msg(0, "queued")]), // waiting for everything
+        row("active", [sent(0, S0)]), // first sent, waiting for 1 and 2
+        row("active", [sent(0, S0), sent(1, at(24))]), // follow-up 1 sent, waiting for 2
+        row("active", [sent(0, S0), sent(1, at(24)), sent(2, at(72))]), // done
+        row("replied", [sent(0, S0), msg(1, "cancelled", "replied")]), // replied before 1
+        row("active", [sent(0, S0), sent(1, at(24)), msg(2, "cancelled", "suppressed:email")]), // unsubscribed before 2
+        row("bounced", [sent(0, S0)]),
+        row("active", [msg(0, "failed", "gmail_400:x")]), // other
+        row("skipped", []), // other
+        row("active", [sent(0, S0)], 2), // replaced: not counted at all
+      ],
+      [1, 3],
+      "send",
+    );
+    expect(counts).toEqual({
+      contacts: 9,
+      firstSent: 6,
+      steps: [
+        { step: 1, sent: 3, waiting: 2, replied: 1, bouncedUnsubscribed: 1, other: 2 },
+        { step: 2, sent: 1, waiting: 3, replied: 1, bouncedUnsubscribed: 2, other: 2 },
+      ],
+    });
+  });
+
+  it("has one row per saved step, and none without follow-ups", () => {
+    expect(followupCounts([], [1, 3, 7], "send").steps.map((s) => s.step)).toEqual([1, 2, 3]);
+    expect(followupCounts([row("active", [sent(0, S0)])], [], "send")).toEqual({ contacts: 1, firstSent: 1, steps: [] });
   });
 });

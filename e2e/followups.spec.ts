@@ -18,7 +18,7 @@ const CONTACTS = [
   "omar.haddad@kestrel-works.example", // live with follow-ups: replied
   "ines.roth@bluefjord-labs.example", // live with follow-ups: follow-up 1 sent
 ];
-const TEMPLATE_NAMES = ["Opener", "Quick nudge", "Deck nudge"];
+const TEMPLATE_NAMES = ["Opener", "Quick nudge", "Deck nudge", "Kestrel nudge"];
 const CAMPAIGN_NAMES = ["Tidewater outreach", "Copperline outreach, live", "Kestrel outreach, live"];
 
 const pool = new Pool({
@@ -292,3 +292,60 @@ test("per-contact progress reads 'Stopped: replied' and the next follow-up, in I
   await settle(page);
   await shot(page, "campaign-followups-dark");
 });
+
+test("Task 21: the summary counts every contact, and a follow-up template can be written in place", async ({ page }) => {
+  await useDark(page);
+  await page.goto(`/campaigns/${seeded.withFollowups}`);
+
+  // Summary: Omar replied before follow-up 1; Ines got follow-up 1 and waits for follow-up 2.
+  const summary = page.getByRole("region", { name: "Follow-up summary" });
+  await expect(summary.getByText("First email sent to 2 of 2 contacts")).toBeVisible();
+  const cells = async (step: number) =>
+    (await summary.getByRole("row", { name: new RegExp(`^Follow-up ${step}\\b`) }).getByRole("cell").allTextContents()).map((t) =>
+      t.trim(),
+    );
+  expect(await cells(1)).toEqual(["Follow-up 1", "1", "0", "1", "0", "0"]);
+  expect(await cells(2)).toEqual(["Follow-up 2", "0", "1", "1", "0", "0"]);
+
+  // Write a template from the follow-ups editor.
+  await page.getByRole("button", { name: "New follow-up template", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "New follow-up template" });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByText("Re: Launch sites for {{company|your studio}}")).toBeVisible();
+  await expect(dialog.getByText("(automatic)")).toBeVisible();
+  await expect(dialog.getByLabel("Name")).toBeFocused();
+  // Esc closes it; nothing is kept.
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await page.getByRole("button", { name: "New follow-up template", exact: true }).click();
+  // Empty: refused with field errors, nothing saved.
+  await dialog.getByRole("button", { name: "Save template" }).click();
+  await expect(dialog.getByText("Give the template a name so you can find it in the campaign wizard.")).toBeVisible();
+  await expect(dialog.getByText("Write the plain-text version.", { exact: false })).toBeVisible();
+  const named = async () =>
+    (await pool.query("select subject from templates where name = 'Kestrel nudge'")).rows as { subject: string }[];
+  expect(await named()).toEqual([]);
+
+  await dialog.getByLabel("Name").fill("Kestrel nudge");
+  await dialog.getByLabel("Body").fill("Hi {{first_name|there}},\n\n{Any|Some} thoughts on the launch site idea?\n\nMaya");
+  await settle(page);
+  await page.screenshot({ path: path.join(OUT, "campaign-followup-template-dark.png"), animations: "disabled" });
+  await dialog.getByRole("button", { name: "Save template" }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(await named()).toEqual([{ subject: "Following up" }]);
+  const created = (await pool.query<{ id: string }>("select id from templates where name = 'Kestrel nudge'")).rows[0].id;
+
+  // Picked where it was opened; saving the follow-ups uses it (and still checks it renders).
+  await expect(page.getByRole("combobox", { name: "Template for all follow-ups" })).toHaveText(/Kestrel nudge/);
+  await page.getByRole("button", { name: "Save follow-ups" }).click();
+  await expect(page.getByText("Follow-ups saved: 2 steps", { exact: true })).toBeVisible();
+  await expect.poll(() => steps(seeded.withFollowups)).toEqual([
+    [1, 1, created],
+    [2, 3, created],
+  ]);
+
+  // A normal template: on the Templates page like any other.
+  await page.goto("/templates");
+  await expect(page.getByText("Kestrel nudge")).toBeVisible();
+});
+

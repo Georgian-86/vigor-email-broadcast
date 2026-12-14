@@ -15,6 +15,7 @@ import type { FollowupStepInput } from "@/lib/campaign/followup-rules";
 import type { CampaignMode, CampaignStatus } from "@/lib/db/types";
 import type { UnresolvedRow } from "@/lib/campaign/schedule";
 import { saveFollowupsAction } from "../actions";
+import { saveTemplateAction } from "../../templates/actions";
 import { Unresolved } from "../new/unresolved";
 
 /** Task 20: add or change follow-ups after launch. Saving applies to follow-ups not yet sent. */
@@ -41,10 +42,8 @@ export function FollowupsPanel({
 }) {
   const router = useRouter();
   const toast = useToast();
-  const initial = React.useMemo(
-    () => initialFollowupDraft(saved, templates),
-    [saved, templates],
-  );
+  const savedJson = JSON.stringify(saved);
+  const initial = () => initialFollowupDraft(saved, templates);
   const [draft, setDraft] = React.useState(initial);
   const [error, setError] = React.useState<string | null>(null);
   const [busy, setBusy] = React.useState(false);
@@ -53,9 +52,14 @@ export function FollowupsPanel({
     total: number;
     step: number;
   } | null>(null);
-  React.useEffect(() => setDraft(initial), [initial]);
+  // Reset to the saved steps when they change (after Save). Only then: a refresh that merely
+  // brings a new template list (Task 21: one written in place) must not drop unsaved edits.
+  const [syncedJson, setSyncedJson] = React.useState(savedJson);
+  if (syncedJson !== savedJson) {
+    setSyncedJson(savedJson);
+    setDraft(initial());
+  }
 
-  const savedJson = JSON.stringify(saved);
   const current = followupInput(draft);
   const dirty = !current.ok || JSON.stringify(current.steps) !== savedJson;
 
@@ -107,6 +111,8 @@ export function FollowupsPanel({
       access={access}
       mailboxEmail={mailboxEmail}
       canReconnect={canReconnect}
+      // Follow-ups use the campaign owner's templates (R28), so only the owner writes one here.
+      onCreateTemplate={canReconnect ? saveTemplateAction : undefined}
       error={error}
       locked={
         status === "cancelled"
@@ -133,7 +139,7 @@ export function FollowupsPanel({
               <Button
                 variant="ghost"
                 disabled={busy}
-                onClick={() => setDraft(initial)}
+                onClick={() => setDraft(initial())}
               >
                 Discard changes
               </Button>

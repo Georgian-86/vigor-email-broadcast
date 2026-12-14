@@ -20,6 +20,7 @@ import type { CampaignMode } from "@/lib/db/types";
 import { lintTemplate } from "@/lib/template/lint";
 import { validateTemplate } from "@/lib/template/validate";
 import { saveTemplateStepAction } from "../actions";
+import { saveTemplateAction } from "../../templates/actions";
 import { WizardFooter, stepHref } from "./wizard-footer";
 
 export function TemplateStep({
@@ -168,6 +169,8 @@ export function TemplateStep({
           access={followups.access}
           mailboxEmail={followups.mailboxEmail}
           canReconnect={followups.canReconnect}
+          // Follow-ups use the campaign owner's templates (R28), so only the owner writes one here.
+          onCreateTemplate={followups.canReconnect ? saveTemplateAction : undefined}
           error={followupError}
           draftReason="Choose Send automatically on the next step, then come back here to add follow-ups."
         />

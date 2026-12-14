@@ -4,6 +4,8 @@ import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared
 import { describe, expect, it } from "vitest";
 import { FollowupAccessNotice, FollowupsSection, type FollowupsSectionProps } from "@/components/campaigns/followups-section";
 import { FollowupProgressTable } from "@/components/campaigns/followup-progress-table";
+import { FollowupSummary } from "@/components/campaigns/followup-summary";
+import { NewFollowupTemplateForm } from "@/components/campaigns/new-followup-template";
 import { Toaster } from "@/components/ui/toast";
 import { FollowupsPanel } from "@/app/(app)/campaigns/[id]/followups-panel";
 import { ReviewStep } from "@/app/(app)/campaigns/new/review-step";
@@ -195,11 +197,13 @@ describe("per-contact progress", () => {
         mode="send"
         delays={[1, 3]}
         total={2}
+        now={s0}
         rows={[
           {
             id: "a",
             email: "ana@example.org",
             round: 1,
+            replacedBy: null,
             status: "replied",
             messages: [
               { step_no: 0, status: "sent", sent_at: s0, due_at: s0, error: null },
@@ -210,6 +214,7 @@ describe("per-contact progress", () => {
             id: "b",
             email: "ben@example.org",
             round: 2,
+            replacedBy: null,
             status: "active",
             messages: [
               { step_no: 0, status: "sent", sent_at: s0, due_at: s0, error: null },
@@ -232,11 +237,103 @@ describe("per-contact progress", () => {
         delays={[1]}
         total={1}
         access="no_readonly"
-        rows={[{ id: "b", email: "ben@example.org", round: 1, status: "active", messages: [{ step_no: 0, status: "sent", sent_at: s0, due_at: s0, error: null }] }]}
+        rows={[{ id: "b", email: "ben@example.org", round: 1, replacedBy: null, status: "active", messages: [{ step_no: 0, status: "sent", sent_at: s0, due_at: s0, error: null }] }]}
       />,
     );
     expect(html).toContain("waiting for Gmail read access");
     expect(html).not.toContain("not before");
+  });
+});
+
+describe("Task 21: follow-up summary and labels", () => {
+  const s0 = new Date("2026-12-14T08:35:00Z");
+  const sentMsg = (step_no: number, at: Date) => ({ step_no, status: "sent" as const, sent_at: at, due_at: at, error: null });
+
+  it("shows 'First email sent to X of Y contacts' and one row per follow-up with sent, waiting and stops", () => {
+    const html = render(
+      <FollowupSummary
+        counts={{
+          contacts: 64,
+          firstSent: 62,
+          steps: [
+            { step: 1, sent: 40, waiting: 20, replied: 1, bouncedUnsubscribed: 2, other: 1 },
+            { step: 2, sent: 0, waiting: 58, replied: 3, bouncedUnsubscribed: 2, other: 1 },
+          ],
+        }}
+      />,
+    );
+    expect(html).toContain("First email sent to 62 of 64 contacts");
+    expect(html).toContain("Follow-up summary");
+    for (const h of ["Sent", "Waiting", "Replied", "Bounced or unsubscribed", "Other"]) expect(html).toContain(`>${h}<`);
+    expect(html).toMatch(/Follow-up 1<\/td>.*>40<.*>20<.*>1<.*>2<.*>1</);
+    expect(html).toMatch(/Follow-up 2<\/td>.*>0<.*>58<.*>3<.*>2<.*>1</);
+    expect(html).toContain("Stopped");
+  });
+
+  it("the table's 'Latest N of M' note says the counts above cover everyone", () => {
+    const html = render(
+      <FollowupProgressTable
+        mode="send"
+        delays={[1]}
+        total={120}
+        now={s0}
+        rows={[{ id: "b", email: "ben@example.org", round: 1, replacedBy: null, status: "active", messages: [sentMsg(0, s0)] }]}
+      />,
+    );
+    expect(html).toContain("Latest 1 of 120. The counts above cover every contact.");
+  });
+
+  it("labels a replaced round 'Replaced by round N' and a passed due time 'due now'", () => {
+    const html = render(
+      <FollowupProgressTable
+        mode="send"
+        delays={[1, 3]}
+        total={2}
+        now={new Date(s0.getTime() + 30 * 3_600_000)}
+        rows={[
+          { id: "a", email: "ana@example.org", round: 1, replacedBy: 2, status: "active", messages: [sentMsg(0, s0)] },
+          { id: "b", email: "ben@example.org", round: 1, replacedBy: null, status: "active", messages: [sentMsg(0, s0)] },
+        ]}
+      />,
+    );
+    expect(html).toContain("Replaced by round 2");
+    expect(html).toContain("First email sent Mon 14 Dec 2026, 14:05 IST, next due now");
+    expect(html).not.toContain("not before");
+  });
+});
+
+describe("Task 21: write a follow-up template in place", () => {
+  const create = async () => ({ ok: true as const, id: "x" });
+  const on = { ...initialFollowupDraft([], TEMPLATES), enabled: true };
+
+  it("offers '+ New follow-up template' next to the one picker in 'same template' mode", () => {
+    const html = section({ value: on, onCreateTemplate: create });
+    expect(html.match(/>New follow-up template</g)).toHaveLength(1);
+  });
+
+  it("offers it next to each step's picker when templates differ per step", () => {
+    const html = section({ value: { ...on, sameTemplate: false }, onCreateTemplate: create });
+    for (const i of [1, 2, 3, 4]) expect(html).toContain(`aria-label="New follow-up template for step ${i}"`);
+  });
+
+  it("is not offered without a create action (someone else's campaign)", () => {
+    expect(section({ value: on })).not.toContain("New follow-up template");
+  });
+
+  it("the editor has a name and a body with placeholder help, the automatic Re: subject, and no subject or files", () => {
+    const html = render(
+      <NewFollowupTemplateForm firstSubject="Launch idea for {{company|you}}" onCreate={create} onCreated={() => {}} onCancel={() => {}} />,
+    );
+    expect(html).toContain(">Name<");
+    expect(html).toContain(">Body<");
+    expect(html).toContain("{{first_name}}");
+    expect(html).toContain("{spintax|variants}");
+    expect(html).toContain("Subject: <span");
+    expect(html).toContain("Re: Launch idea for {{company|you}}");
+    expect(html).toContain("(automatic)");
+    expect(html).not.toMatch(/<label[^>]*>Subject/);
+    expect(html).not.toMatch(/attach|file/i);
+    expect(html).toContain("Save template");
   });
 });
 
