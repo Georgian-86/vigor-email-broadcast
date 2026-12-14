@@ -9,6 +9,7 @@ import { ELIGIBLE_LIMIT, listEligibleContacts } from "@/lib/campaign/draft";
 import { scheduleZoneDefaults } from "@/lib/campaign/schedule-defaults";
 import {
   campaignPreviewContacts,
+  followupAccess,
   getCampaign,
   myMailboxes,
   myTemplateOptions,
@@ -91,12 +92,13 @@ export default async function NewCampaignPage({
     const contacts = await listEligibleContacts(user.id, camp.id);
     body = <ContactsStep campaignId={camp.id} contacts={contacts} limited={contacts.length >= ELIGIBLE_LIMIT} />;
   } else if (current === "template") {
-    const [templates, contacts, sender, signature] = await Promise.all([
-      myTemplateOptions(user.id),
+    const [templates, contacts, sender, signature, access] = await Promise.all([
+      myTemplateOptions(user.id, camp.owner_id),
       campaignPreviewContacts(user.id, camp.id, 3),
       senderFor(user.id),
       // The campaign's own mailbox: its enabled signature is what recipients get.
       mailboxSignature(user.id, camp.mailbox_id),
+      followupAccess(user.id, camp.mailbox_id),
     ]);
     body = (
       <TemplateStep
@@ -105,10 +107,17 @@ export default async function NewCampaignPage({
         selectedId={camp.template?.id ?? null}
         contacts={contacts}
         sender={{ name: sender.name, email: camp.mailbox.email || sender.email, signature }}
+        followups={{
+          mode: camp.mode,
+          saved: camp.followups.map((f) => ({ delayDays: f.delayDays, templateId: f.templateId })),
+          access,
+          mailboxEmail: camp.mailbox.email,
+          canReconnect: camp.owner_id === user.id,
+        }}
       />
     );
   } else if (current === "mode") {
-    body = <ModeStep campaignId={camp.id} mode={camp.mode} />;
+    body = <ModeStep campaignId={camp.id} mode={camp.mode} followups={camp.followups.length} />;
   } else if (current === "schedule") {
     // Send now is the default, and stays chosen once saved (always-open window, no start_at).
     const sendNow = isAlwaysOpen(camp);
@@ -128,8 +137,17 @@ export default async function NewCampaignPage({
       />
     );
   } else {
-    const check = await reviewCheck(user.id, camp.id);
-    body = <ReviewStep camp={camp} check={check} sendingEnabled={liveSendingEnabled()} now={new Date()} />;
+    const [check, access] = await Promise.all([reviewCheck(user.id, camp.id), followupAccess(user.id, camp.mailbox_id)]);
+    body = (
+      <ReviewStep
+        camp={camp}
+        check={check}
+        sendingEnabled={liveSendingEnabled()}
+        now={new Date()}
+        access={access}
+        canReconnect={camp.owner_id === user.id}
+      />
+    );
   }
 
   return (

@@ -1,5 +1,8 @@
-import { withUser } from "@/lib/db/server";
-import type { Campaign, CampaignStatus, Mailbox, MessageStatus } from "@/lib/db/types";
+import { withService, withUser } from "@/lib/db/server";
+import type { Campaign, CampaignContactStatus, CampaignStatus, Mailbox, MessageStatus } from "@/lib/db/types";
+import { READONLY_SCOPE } from "@/lib/gmail/oauth";
+import type { FollowupAccess } from "./followup-editor";
+import type { ProgressMessage } from "./followup-progress";
 import type { TemplateVarSource } from "@/lib/template/vars";
 import { CampaignError, UNRESOLVED_EXAMPLES, assertSendableTemplate, checkRender, type UnresolvedRow } from "./schedule";
 
@@ -60,10 +63,14 @@ export function myMailboxes(userId: string): Promise<MailboxOption[]> {
 
 export type AttachmentSummary = { filename: string; size_bytes: number };
 
+export type FollowupView = { stepNo: number; delayDays: number; templateId: string; templateName: string };
+
 export type CampaignView = Campaign & {
   mailbox: MailboxOption & { min_gap_s: number; max_gap_s: number };
   /** Step 0's template, with its attachments (Task 14: name and size, in send order). */
-  template: { id: string; name: string; attachments: AttachmentSummary[] } | null;
+  template: { id: string; name: string; subject: string; attachments: AttachmentSummary[] } | null;
+  /** Steps 1..n (Task 20), in order. */
+  followups: FollowupView[];
   contacts: number;
   counts: Partial<Record<MessageStatus, number>>;
   /** Task 14 (review I2): messages failed because a file could not be read (missing or damaged). */
@@ -87,14 +94,21 @@ export function getCampaign(userId: string, id: string): Promise<CampaignView | 
          from mailboxes where id = $1`,
       [camp.mailbox_id],
     );
-    const tpl = await c.query<{ id: string; name: string; attachments: AttachmentSummary[] }>(
-      `select t.id, t.name,
+    const tpl = await c.query<{ id: string; name: string; subject: string; attachments: AttachmentSummary[] }>(
+      `select t.id, t.name, t.subject,
               (select coalesce(json_agg(json_build_object('filename', ta.filename, 'size_bytes', b.size_bytes)
                                 order by ta.position, ta.created_at), '[]'::json)
                  from template_attachments ta join attachment_blobs b on b.sha256 = ta.blob_sha256
                 where ta.template_id = t.id) as attachments
          from campaign_steps s join templates t on t.id = s.template_id
         where s.campaign_id = $1 and s.step_no = 0`,
+      [id],
+    );
+    const followups = await c.query<FollowupView>(
+      `select s.step_no as "stepNo", s.delay_days as "delayDays", t.id as "templateId", t.name as "templateName"
+         from campaign_steps s join templates t on t.id = s.template_id
+        where s.campaign_id = $1 and s.step_no > 0
+        order by s.step_no`,
       [id],
     );
     const contacts = await c.query<{ n: number }>(
@@ -124,6 +138,7 @@ export function getCampaign(userId: string, id: string): Promise<CampaignView | 
         max_gap_s: 0,
       },
       template: tpl.rows[0] ?? null,
+      followups: followups.rows,
       contacts: contacts.rows[0].n,
       counts: Object.fromEntries(counts.rows.map((r) => [r.status, r.n])),
       attachmentFailures: attachmentFailures.rows[0].n,
@@ -133,6 +148,7 @@ export function getCampaign(userId: string, id: string): Promise<CampaignView | 
 
 export type MessageRow = {
   id: string;
+  step_no: number;
   email: string;
   status: MessageStatus;
   due_at: Date;
@@ -143,7 +159,7 @@ export type MessageRow = {
 export function recentMessages(userId: string, campaignId: string, limit = 25): Promise<MessageRow[]> {
   return withUser(userId, async (c) => {
     const { rows } = await c.query<MessageRow>(
-      `select m.id, co.email, m.status, m.due_at, m.sent_at, m.error
+      `select m.id, m.step_no, co.email, m.status, m.due_at, m.sent_at, m.error
          from messages m
          join campaign_contacts cc on cc.id = m.campaign_contact_id
          join contacts co on co.id = cc.contact_id
@@ -156,6 +172,70 @@ export function recentMessages(userId: string, campaignId: string, limit = 25): 
   });
 }
 
+/**
+ * Whether follow-ups can go out from this mailbox (Task 20 reconnect banner). Delegated mailboxes
+ * always can. An OAuth mailbox needs a live connection and a grant that includes gmail.readonly:
+ * the reply check reads the thread, and the materialiser skips mailboxes without it. A mailbox
+ * the user cannot see reads as "ok" (there is nothing they could do about it).
+ */
+export type { FollowupAccess };
+
+export async function followupAccess(userId: string, mailboxId: string): Promise<FollowupAccess> {
+  if (!UUID.test(mailboxId)) return "ok";
+  const mb = await withUser(userId, async (c) => {
+    const { rows } = await c.query<Pick<Mailbox, "auth_mode" | "oauth_status">>(
+      "select auth_mode, oauth_status from mailboxes where id = $1",
+      [mailboxId],
+    );
+    return rows[0];
+  });
+  if (!mb || mb.auth_mode !== "oauth") return "ok";
+  if (mb.oauth_status === "needs_reconnect") return "needs_reconnect";
+  // Scopes live in schema private: read one boolean, never the token.
+  const scopes = await withService(async (c) => {
+    const { rows } = await c.query<{ readonly: boolean }>(
+      "select $2 = any(scopes) as readonly from private.mailbox_oauth_tokens where mailbox_id = $1",
+      [mailboxId, READONLY_SCOPE],
+    );
+    return rows[0];
+  });
+  if (!scopes || mb.oauth_status !== "connected") return "not_connected";
+  return scopes.readonly ? "ok" : "no_readonly";
+}
+
+export type ContactProgressRow = {
+  id: string;
+  email: string;
+  round: number;
+  status: CampaignContactStatus;
+  messages: ProgressMessage[];
+};
+
+/** Per-contact rows (one per round) with their messages, newest first, for follow-up progress. */
+export function contactProgress(userId: string, campaignId: string, limit = 50): Promise<ContactProgressRow[]> {
+  return withUser(userId, async (c) => {
+    const { rows } = await c.query<Omit<ContactProgressRow, "messages"> & { messages: (ProgressMessage & { sent_at: string | null; due_at: string })[] }>(
+      `select cc.id, co.email, cc.round, cc.status,
+              (select coalesce(json_agg(json_build_object('step_no', m.step_no, 'status', m.status, 'sent_at', m.sent_at,
+                                                          'due_at', m.due_at, 'error', m.error) order by m.step_no), '[]'::json)
+                 from messages m where m.campaign_contact_id = cc.id) as messages
+         from campaign_contacts cc join contacts co on co.id = cc.contact_id
+        where cc.campaign_id = $1
+        order by cc.created_at desc, co.email
+        limit $2`,
+      [campaignId, limit],
+    );
+    return rows.map((r) => ({
+      ...r,
+      messages: r.messages.map((m) => ({
+        ...m,
+        sent_at: m.sent_at ? new Date(m.sent_at) : null,
+        due_at: new Date(m.due_at),
+      })),
+    }));
+  });
+}
+
 export type TemplateOption = {
   id: string;
   name: string;
@@ -165,7 +245,8 @@ export type TemplateOption = {
   attachments: AttachmentSummary[];
 };
 
-export function myTemplateOptions(userId: string): Promise<TemplateOption[]> {
+/** The templates of `ownerId` (default: the actor) that the actor can see, newest first. */
+export function myTemplateOptions(userId: string, ownerId: string = userId): Promise<TemplateOption[]> {
   return withUser(userId, async (c) => {
     const { rows } = await c.query<TemplateOption>(
       `select t.id, t.name, t.subject, t.body_text, t.body_html,
@@ -174,7 +255,7 @@ export function myTemplateOptions(userId: string): Promise<TemplateOption[]> {
                  from template_attachments ta join attachment_blobs b on b.sha256 = ta.blob_sha256
                 where ta.template_id = t.id) as attachments
          from templates t where t.owner_id = $1 order by t.created_at desc`,
-      [userId],
+      [ownerId],
     );
     return rows;
   });

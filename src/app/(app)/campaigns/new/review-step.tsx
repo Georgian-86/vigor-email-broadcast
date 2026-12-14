@@ -5,6 +5,8 @@ import { Stat, StatGroup } from "@/components/ui/stat";
 import { ATTACHMENT_WARNING } from "@/lib/attachments/limits";
 import { estimateSchedule } from "@/lib/campaign/eta";
 import { MODE_LABEL, dayList, formatLocalDay, tzLabel } from "@/lib/campaign/format";
+import { followupSummary, type FollowupAccess } from "@/lib/campaign/followup-editor";
+import { FollowupAccessNotice } from "@/components/campaigns/followups-section";
 import { formatDateTimeIST } from "@/lib/time/ist";
 import type { CampaignView, ReviewCheck } from "@/lib/campaign/queries";
 import { gapBounds, isAlwaysOpen } from "@/lib/engine/pacing";
@@ -45,11 +47,16 @@ export function ReviewStep({
   check,
   sendingEnabled,
   now,
+  access = "ok",
+  canReconnect = false,
 }: {
   camp: CampaignView;
   check: ReviewCheck;
   sendingEnabled: boolean;
   now: Date;
+  /** Task 20: whether follow-ups can go out from the campaign's mailbox. */
+  access?: FollowupAccess;
+  canReconnect?: boolean;
 }) {
   const window = {
     timezone: camp.timezone,
@@ -111,6 +118,12 @@ export function ReviewStep({
             <AttachmentList files={camp.template.attachments} />
           </Row>
         )}
+        {camp.mode === "send" && (
+          <Row label="Follow-ups" href={stepHref(id, "template")}>
+            {followupSummary(camp.followups.map((f) => ({ delayDays: f.delayDays, templateName: f.templateName })))}
+            {camp.followups.length > 0 && <span className="text-muted"> (same thread, stop on reply)</span>}
+          </Row>
+        )}
         <Row label="Mode" href={stepHref(id, "mode")}>
           {MODE_LABEL[camp.mode]}
         </Row>
@@ -154,6 +167,9 @@ export function ReviewStep({
           <Callout tone="warning" title="This campaign sends attachments">
             {ATTACHMENT_WARNING}
           </Callout>
+        )}
+        {camp.mode === "send" && camp.followups.length > 0 && (
+          <FollowupAccessNotice access={access} email={camp.mailbox.email} canReconnect={canReconnect} />
         )}
         {camp.mode === "draft" && (
           <Callout tone="info" title="Drafts land in your Gmail Drafts folder">

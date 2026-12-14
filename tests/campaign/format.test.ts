@@ -86,4 +86,17 @@ describe("Task 13 copy", () => {
     expect(messageNote("race_duplicate")).toBe("This contact was emailed by another campaign after this message was queued");
     expect(messageNote("unknown_unacked")).toContain("may already have been delivered");
   });
+
+  it("messageNote explains follow-up stops (Task 20)", () => {
+    expect(messageNote("replied")).toBe("Contact replied");
+    expect(messageNote("bounced")).toBe("Bounced");
+    expect(messageNote("thread_missing")).toBe("The thread was deleted in Gmail");
+    expect(messageNote("step_removed")).toBe("Follow-up removed");
+    expect(messageNote("thread_mailbox_changed")).toBe("The first email went from another mailbox");
+    expect(messageNote("followup_attachments")).toBe("The follow-up template has files");
+    expect(messageNote("followup_draft_mode")).toBe("The campaign makes Gmail drafts");
+    expect(messageNote("race_newer_touch")).toBe("Contacted again since");
+    expect(messageNote("predecessor_status:failed")).toBe("An earlier email was not sent");
+    expect(messageNote("predecessor_status:unknown")).toBe("An earlier email was not confirmed");
+  });
 });

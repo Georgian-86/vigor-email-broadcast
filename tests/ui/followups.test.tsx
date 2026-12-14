@@ -1,0 +1,267 @@
+import * as React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
+import { describe, expect, it } from "vitest";
+import { FollowupAccessNotice, FollowupsSection, type FollowupsSectionProps } from "@/components/campaigns/followups-section";
+import { FollowupProgressTable } from "@/components/campaigns/followup-progress-table";
+import { Toaster } from "@/components/ui/toast";
+import { FollowupsPanel } from "@/app/(app)/campaigns/[id]/followups-panel";
+import { ReviewStep } from "@/app/(app)/campaigns/new/review-step";
+import { initialFollowupDraft } from "@/lib/campaign/followup-editor";
+import type { CampaignView } from "@/lib/campaign/queries";
+
+// Task 20 (advice Task D): the follow-ups UI, rendered to static markup.
+const A = "0b5f6a3e-2f7c-4b7e-9a51-2a9c1d0e4f11";
+const B = "1c6a7b4f-3a8d-4c8f-8b62-3b0d2e1f5a22";
+const F = "2d7b8c5a-4b9e-4d9a-9c73-4c1e3f2a6b33";
+const TEMPLATES = [
+  { id: F, name: "Deck note", attachments: [{ filename: "deck.pdf", size_bytes: 10 }] },
+  { id: A, name: "Nudge", attachments: [] },
+  { id: B, name: "Last try", attachments: [] },
+];
+
+const router = {
+  back() {},
+  forward() {},
+  refresh() {},
+  push() {},
+  replace() {},
+  prefetch() {},
+} as unknown as React.ContextType<typeof AppRouterContext>;
+const render = (node: React.ReactNode) =>
+  renderToStaticMarkup(
+    <AppRouterContext.Provider value={router}>
+      <Toaster>{node}</Toaster>
+    </AppRouterContext.Provider>,
+  );
+
+const section = (over: Partial<FollowupsSectionProps> = {}) =>
+  render(
+    <FollowupsSection
+      templates={TEMPLATES}
+      value={initialFollowupDraft([], TEMPLATES)}
+      onChange={() => {}}
+      firstSubject="Launch idea for {{company|you}}"
+      mode="send"
+      access="ok"
+      mailboxEmail="rita@vigor.test"
+      canReconnect
+      {...over}
+    />,
+  );
+const dayValues = (html: string) => [...html.matchAll(/aria-label="Follow-up (\d) day"[^>]*value="(\d+)"/g)].map((m) => m[2]);
+
+describe("wizard follow-ups section", () => {
+  it("is optional and collapsed: a 'Set follow-ups' switch, off, no steps shown", () => {
+    const html = section();
+    expect(html).toContain("Follow-ups");
+    expect(html).toContain("Optional");
+    expect(html).toMatch(/role="switch" aria-checked="false"[^>]*aria-label="Set follow-ups"/);
+    expect(html).not.toContain("Follow-up 1 day");
+  });
+
+  it("turned on, defaults to days 1, 3, 7 and 9 with one template for all ('apply to all')", () => {
+    const html = section({ value: { ...initialFollowupDraft([], TEMPLATES), enabled: true } });
+    expect(dayValues(html)).toEqual(["1", "3", "7", "9"]);
+    expect(html).toContain('aria-label="Template for all follow-ups"');
+    expect(html).not.toContain('aria-label="Follow-up 1 template"');
+    expect(html).toMatch(/role="switch" aria-checked="true"[^>]*aria-label="Same template for every follow-up"/);
+  });
+
+  it("shows the fixed Re: subject instead of a subject field, and the stop-on-reply copy", () => {
+    const html = section({ value: { ...initialFollowupDraft([], TEMPLATES), enabled: true } });
+    expect(html).toContain("Re: Launch idea for {{company|you}}");
+    expect(html).not.toMatch(/aria-label="[^"]*[Ss]ubject/);
+    expect(html).toContain("Follow-ups stop when the contact replies. Adding a step locks its template.");
+    expect(html).toContain("a mailbox at 100 a day reaches about 20 new contacts a day");
+    expect(html).toContain("Templates with files cannot be follow-ups.");
+  });
+
+  it("offers a template per step when 'same template' is off", () => {
+    const html = section({
+      value: initialFollowupDraft(
+        [
+          { delayDays: 2, templateId: A },
+          { delayDays: 5, templateId: B },
+        ],
+        TEMPLATES,
+      ),
+    });
+    expect(dayValues(html)).toEqual(["2", "5"]);
+    expect(html).toContain('aria-label="Follow-up 1 template"');
+    expect(html).toContain('aria-label="Follow-up 2 template"');
+    expect(html).not.toContain('aria-label="Template for all follow-ups"');
+  });
+
+  it("is hidden for draft-mode campaigns, with a one-line reason", () => {
+    const html = section({ mode: "draft", value: { ...initialFollowupDraft([], TEMPLATES), enabled: true } });
+    expect(html).toContain("Follow-ups need Send automatically. Gmail drafts have none.");
+    expect(html).not.toContain('role="switch"');
+    expect(html).not.toContain("Follow-up 1 day");
+  });
+
+  it("shows a validation error", () => {
+    const html = section({
+      value: { ...initialFollowupDraft([], TEMPLATES), enabled: true },
+      error: "Each follow-up must come later than the one before it.",
+    });
+    expect(html).toMatch(/role="alert"[^>]*>Each follow-up must come later/);
+  });
+});
+
+describe("reconnect banner", () => {
+  it("asks to reconnect Gmail to enable follow-ups when readonly is missing", () => {
+    const html = section({ access: "no_readonly", value: { ...initialFollowupDraft([], TEMPLATES), enabled: true } });
+    expect(html).toContain("Reconnect Gmail to enable follow-ups");
+    expect(html).toContain("needs read access to rita@vigor.test");
+    expect(html).toContain('action="/api/gmail/connect"');
+  });
+
+  it("covers needs_reconnect and not connected; without a button for someone else's mailbox", () => {
+    const re = render(<FollowupAccessNotice access="needs_reconnect" email="rita@vigor.test" canReconnect />);
+    expect(re).toContain("Reconnect Gmail");
+    expect(re).toContain("Google stopped accepting the connection to rita@vigor.test");
+    const other = render(<FollowupAccessNotice access="not_connected" email="rita@vigor.test" canReconnect={false} />);
+    expect(other).toContain("Connect Gmail");
+    expect(other).toContain("Ask the mailbox owner to reconnect.");
+    expect(other).not.toContain("/api/gmail/connect");
+    expect(renderToStaticMarkup(<FollowupAccessNotice access="ok" email="x" canReconnect />)).toBe("");
+  });
+});
+
+describe("live editor (campaign page)", () => {
+  const panel = (over: Partial<React.ComponentProps<typeof FollowupsPanel>> = {}) =>
+    render(
+      <FollowupsPanel
+        campaignId="c1"
+        status="running"
+        mode="send"
+        saved={[
+          { delayDays: 1, templateId: A },
+          { delayDays: 3, templateId: A },
+        ]}
+        templates={TEMPLATES}
+        firstSubject="Re: Already a reply"
+        access="ok"
+        mailboxEmail="rita@vigor.test"
+        canReconnect
+        {...over}
+      />,
+    );
+
+  it("loads the saved steps, on, ready to change while live", () => {
+    const html = panel();
+    expect(dayValues(html)).toEqual(["1", "3"]);
+    expect(html).toMatch(/role="switch" aria-checked="true"[^>]*aria-label="Set follow-ups"/);
+    expect(html).toContain("Re: Already a reply"); // no second Re:
+    expect(html).not.toContain("Re: Re:");
+    expect(html).not.toContain("Save follow-ups"); // nothing changed yet
+  });
+
+  it("offers adding follow-ups to a live campaign that has none", () => {
+    const html = panel({ saved: [] });
+    expect(html).toMatch(/role="switch" aria-checked="false"[^>]*aria-label="Set follow-ups"/);
+  });
+
+  it("is read-only once cancelled and hidden in draft mode", () => {
+    const cancelled = panel({ status: "cancelled" });
+    expect(cancelled).toContain("This campaign was cancelled, so its follow-ups cannot change.");
+    expect(cancelled).not.toContain('role="switch"');
+    const draft = panel({ mode: "draft", saved: [] });
+    expect(draft).toContain("Follow-ups need Send automatically. Gmail drafts have none.");
+  });
+
+  it("shows the reconnect banner for a mailbox without read access", () => {
+    expect(panel({ access: "no_readonly" })).toContain("Reconnect Gmail to enable follow-ups");
+  });
+});
+
+describe("per-contact progress", () => {
+  const s0 = new Date("2026-12-14T08:35:00Z");
+  it("reads 'Stopped: replied' and 'Follow-up 1 of 2 sent …, next …'", () => {
+    const html = render(
+      <FollowupProgressTable
+        mode="send"
+        delays={[1, 3]}
+        total={2}
+        rows={[
+          {
+            id: "a",
+            email: "ana@example.org",
+            round: 1,
+            status: "replied",
+            messages: [
+              { step_no: 0, status: "sent", sent_at: s0, due_at: s0, error: null },
+              { step_no: 1, status: "cancelled", sent_at: null, due_at: s0, error: "replied" },
+            ],
+          },
+          {
+            id: "b",
+            email: "ben@example.org",
+            round: 2,
+            status: "active",
+            messages: [
+              { step_no: 0, status: "sent", sent_at: s0, due_at: s0, error: null },
+              { step_no: 1, status: "sent", sent_at: new Date(s0.getTime() + 86_400_000), due_at: s0, error: null },
+            ],
+          },
+        ]}
+      />,
+    );
+    expect(html).toContain("Contact progress");
+    expect(html).toContain("Stopped: replied");
+    expect(html).toContain("Follow-up 1 of 2 sent Tue 15 Dec 2026, 14:05 IST, next 17 Dec 2026");
+    expect(html).toContain("round 2");
+  });
+});
+
+describe("review step", () => {
+  const camp = (over: Partial<CampaignView> = {}): CampaignView => ({
+    id: "c1",
+    created_at: new Date("2026-12-01T00:00:00Z"),
+    owner_id: "u1",
+    mailbox_id: "m1",
+    name: "Spring",
+    mode: "send",
+    status: "draft",
+    timezone: "Asia/Kolkata",
+    window_start: "09:00",
+    window_end: "17:00",
+    send_days: [1, 2, 3, 4, 5],
+    start_at: null,
+    mailbox: {
+      id: "m1",
+      email: "rita@vigor.test",
+      status: "active",
+      max_daily: 100,
+      warmup_started_on: null,
+      min_gap_s: 25,
+      max_gap_s: 30,
+    },
+    template: { id: "t0", name: "Intro", subject: "Hello", attachments: [] },
+    followups: [1, 3, 7, 9].map((d, i) => ({ stepNo: i + 1, delayDays: d, templateId: A, templateName: "Nudge" })),
+    contacts: 3,
+    counts: {},
+    attachmentFailures: 0,
+    ...over,
+  });
+  const review = (c: CampaignView, access: "ok" | "no_readonly" = "ok") =>
+    render(<ReviewStep camp={c} check={{ ok: true }} sendingEnabled={false} now={new Date("2026-12-14T00:00:00Z")} access={access} canReconnect />);
+
+  it("restates the follow-ups with a link back to the template step", () => {
+    const html = review(camp());
+    expect(html).toContain("Follow-ups");
+    expect(html).toContain("Days 1, 3, 7 and 9, using Nudge");
+    expect(html).toContain("/campaigns/new?id=c1&amp;step=template");
+  });
+
+  it("says None when there are none, and nothing in draft mode", () => {
+    expect(review(camp({ followups: [] }))).toMatch(/Follow-ups<\/dt>.*None/);
+    expect(review(camp({ mode: "draft", followups: [] }))).not.toContain("Follow-ups</dt>");
+  });
+
+  it("warns when the mailbox cannot send follow-ups", () => {
+    expect(review(camp(), "no_readonly")).toContain("Reconnect Gmail to enable follow-ups");
+    expect(review(camp({ followups: [] }), "no_readonly")).not.toContain("Reconnect Gmail");
+  });
+});

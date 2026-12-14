@@ -20,6 +20,7 @@ import {
   type UnresolvedRow,
 } from "@/lib/campaign/schedule";
 import type { CampaignMode } from "@/lib/db/types";
+import { setFollowupSteps, type FollowupStepInput } from "@/lib/campaign/followups";
 import { addContactsToCampaign, type AddContactsResult } from "@/lib/campaign/add-contacts";
 import type { Refusal } from "@/lib/campaign/candidates";
 import { recentContacts } from "@/lib/campaign/recent";
@@ -72,11 +73,31 @@ export async function saveContactsAction(
   return run("save contacts", () => setCampaignContacts(user.id, id, contactIds, { ackUnknown: ackUnknown === true }));
 }
 
-export async function saveTemplateStepAction(id: string, templateId: string): Promise<Done> {
+/**
+ * The wizard's Template step: the first email's template, then (Task 20) the follow-ups when the
+ * step offers them. `followups` null leaves the follow-ups as they are (draft mode hides them);
+ * [] removes them. setFollowupSteps re-validates everything on the server.
+ */
+export async function saveTemplateStepAction(
+  id: string,
+  templateId: string,
+  followups: FollowupStepInput[] | null = null,
+): Promise<Done> {
   const user = await requireUser();
   return run("save template step", async () => {
     await setCampaignTemplate(user.id, id, templateId);
+    if (followups !== null) await setFollowupSteps(user.id, id, followups);
     return {};
+  });
+}
+
+/** Task 20: add, change or remove follow-ups, on a draft or a live campaign. */
+export async function saveFollowupsAction(id: string, followups: FollowupStepInput[]): Promise<Done<{ cancelled: number }>> {
+  const user = await requireUser();
+  return run("save follow-ups", async () => {
+    const res = await setFollowupSteps(user.id, id, followups);
+    refresh(id);
+    return { cancelled: res.cancelled };
   });
 }
 

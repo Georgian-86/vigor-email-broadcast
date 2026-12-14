@@ -26,7 +26,16 @@ const OPTIONS: { value: CampaignMode; title: string; body: string; Icon: typeof 
   },
 ];
 
-export function ModeStep({ campaignId, mode }: { campaignId: string; mode: CampaignMode }) {
+export function ModeStep({
+  campaignId,
+  mode,
+  followups = 0,
+}: {
+  campaignId: string;
+  mode: CampaignMode;
+  /** Follow-up steps already set (Task 20): Gmail drafts drop them. */
+  followups?: number;
+}) {
   const router = useRouter();
   const [value, setValue] = React.useState<CampaignMode>(mode);
   const [busy, setBusy] = React.useState(false);
@@ -93,6 +102,11 @@ export function ModeStep({ campaignId, mode }: { campaignId: string; mode: Campa
           );
         })}
       </div>
+      {value === "draft" && followups > 0 && (
+        <Callout tone="warning" title="Gmail drafts have no follow-ups" className="max-w-3xl">
+          The {followups === 1 ? "follow-up" : `${followups} follow-ups`} you set will be removed.
+        </Callout>
+      )}
       <WizardFooter back={{ href: stepHref(campaignId, "template"), label: "Template" }}>
         <Button variant="primary" loading={busy} onClick={next}>
           Continue

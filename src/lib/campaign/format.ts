@@ -85,10 +85,42 @@ export function formatLocalDay(isoDay: string): string {
 
 export const MODE_LABEL = { draft: "Gmail drafts", send: "Send automatically" } as const;
 
+/**
+ * Why a follow-up chain stopped, for the engine's cancel/fail codes (Tasks 17-19), lower case so
+ * it reads after "Stopped: ". Reply-check outcomes (`replied`, `bounced`) are written as the code.
+ */
+export function followupStopReason(error: string | null): string | null {
+  if (!error) return null;
+  if (error === "replied" || error.startsWith("contact_status:replied")) return "replied";
+  if (error === "bounced" || error.startsWith("contact_status:bounced")) return "bounced";
+  if (error.startsWith("suppressed") || error.startsWith("contact_status:unsubscribed")) {
+    return "unsubscribed or suppressed";
+  }
+  if (error === "thread_missing") return "the thread was deleted in Gmail";
+  if (error === "step_removed") return "follow-up removed";
+  if (error === "thread_mailbox_changed") return "the first email went from another mailbox";
+  if (error === "followup_attachments") return "the follow-up template has files";
+  if (error === "followup_draft_mode") return "the campaign makes Gmail drafts";
+  if (error === "race_newer_touch") return "contacted again since";
+  if (error === "predecessor_status:unknown") return "an earlier email was not confirmed";
+  if (error.startsWith("predecessor_")) return "an earlier email was not sent";
+  if (error === "campaign_cancelled") return "campaign cancelled";
+  return null;
+}
+
+const FOLLOWUP_NOTES: Record<string, string> = {
+  replied: "Contact replied",
+  bounced: "Bounced",
+};
+
 /** Human text for the engine's message.error codes, for the campaign detail table. */
 export function messageNote(error: string | null): string {
   if (!error) return "";
   if (error === "campaign_cancelled") return "Campaign cancelled";
+  if (FOLLOWUP_NOTES[error]) return FOLLOWUP_NOTES[error];
+  // Suppression and contact-status codes keep their own wording below.
+  const stop = /^(contact_status:|suppressed)/.test(error) ? null : followupStopReason(error);
+  if (stop) return stop[0].toUpperCase() + stop.slice(1);
   // Historical rows only: the 90-day cooldown was replaced by a warning (Task 13).
   if (error === "cooldown") return "Emailed by the team in the last 90 days";
   if (error === "attachment_unavailable") {

@@ -12,7 +12,11 @@ import { Table, TableBody, TableCell, TableEmpty, TableHead, TableHeader, TableR
 import { requireUser } from "@/lib/auth/require";
 import { MODE_LABEL, messageNote, queuedNote, windowSummary } from "@/lib/campaign/format";
 import { formatDateTimeIST } from "@/lib/time/ist";
-import { getCampaign, recentMessages } from "@/lib/campaign/queries";
+import { contactProgress, followupAccess, getCampaign, myTemplateOptions, recentMessages } from "@/lib/campaign/queries";
+import { followupSummary } from "@/lib/campaign/followup-editor";
+import { FollowupAccessNotice } from "@/components/campaigns/followups-section";
+import { FollowupProgressTable } from "@/components/campaigns/followup-progress-table";
+import { FollowupsPanel } from "./followups-panel";
 import type { MessageStatus } from "@/lib/db/types";
 import { CampaignControls } from "./campaign-controls";
 import { liveSendingEnabled } from "@/lib/gmail/client";
@@ -27,7 +31,17 @@ export default async function CampaignPage({ params }: { params: Promise<{ id: s
   const camp = await getCampaign(user.id, id);
   if (!camp) notFound();
   if (camp.status === "draft") redirect(`/campaigns/new?id=${camp.id}`);
-  const messages = await recentMessages(user.id, camp.id);
+  const [messages, templates, access, progress] = await Promise.all([
+    recentMessages(user.id, camp.id),
+    // The campaign owner's templates: follow-ups may only use theirs (R28).
+    myTemplateOptions(user.id, camp.owner_id),
+    followupAccess(user.id, camp.mailbox_id),
+    camp.mode === "send" ? contactProgress(user.id, camp.id) : Promise.resolve([]),
+  ]);
+  const canReconnect = camp.owner_id === user.id;
+  const delays = camp.followups.map((f) => f.delayDays);
+  const savedFollowups = camp.followups.map((f) => ({ delayDays: f.delayDays, templateId: f.templateId }));
+  const showProgress = camp.mode === "send" && (camp.followups.length > 0 || progress.some((r) => r.messages.some((m) => m.step_no > 0)));
 
   const n = (s: MessageStatus) => camp.counts[s] ?? 0;
   const total = STATUS_ORDER.reduce((sum, s) => sum + n(s), 0);
@@ -65,6 +79,11 @@ export default async function CampaignPage({ params }: { params: Promise<{ id: s
         </Callout>
       )}
 
+      {/* Sending itself is on hold: say so whatever the follow-ups (they show their own notice when set). */}
+      {live && camp.followups.length === 0 && (access === "needs_reconnect" || access === "not_connected") && (
+        <FollowupAccessNotice access={access} email={camp.mailbox.email} canReconnect={canReconnect} />
+      )}
+
       <section aria-label="Progress" className="flex flex-col gap-4">
         <StatGroup>
           <Stat
@@ -77,6 +96,18 @@ export default async function CampaignPage({ params }: { params: Promise<{ id: s
         </StatGroup>
         {total > 0 && <Meter value={done} max={total} label="Campaign progress" />}
       </section>
+
+      <FollowupsPanel
+        campaignId={camp.id}
+        status={camp.status}
+        mode={camp.mode}
+        saved={savedFollowups}
+        templates={templates}
+        firstSubject={camp.template?.subject ?? null}
+        access={access}
+        mailboxEmail={camp.mailbox.email}
+        canReconnect={canReconnect}
+      />
 
       <div className="grid gap-8 lg:grid-cols-3">
         <section aria-labelledby="by-status" className="flex flex-col gap-3">
@@ -116,6 +147,14 @@ export default async function CampaignPage({ params }: { params: Promise<{ id: s
                 )}
               </dd>
             </div>
+            {camp.mode === "send" && (
+              <div className="flex justify-between gap-4">
+                <dt className="text-muted">Follow-ups</dt>
+                <dd className="text-right text-text">
+                  {followupSummary(camp.followups.map((f) => ({ delayDays: f.delayDays, templateName: f.templateName })))}
+                </dd>
+              </div>
+            )}
             <div className="flex justify-between gap-4">
               <dt className="text-muted">Contacts</dt>
               <dd className="tabular font-mono text-text">{camp.contacts}</dd>
@@ -163,7 +202,9 @@ export default async function CampaignPage({ params }: { params: Promise<{ id: s
                     <TableCell mono className="text-xs whitespace-nowrap text-muted max-md:hidden">
                       {formatDateTimeIST(m.sent_at ?? m.due_at)}
                     </TableCell>
-                    <TableCell className="max-w-56 truncate text-xs text-muted max-lg:hidden">{messageNote(m.error)}</TableCell>
+                    <TableCell className="max-w-56 truncate text-xs text-muted max-lg:hidden">
+                      {[m.step_no > 0 ? `Follow-up ${m.step_no}` : "", messageNote(m.error)].filter(Boolean).join(": ")}
+                    </TableCell>
                   </TableRow>
                 ))
               )}
@@ -171,6 +212,8 @@ export default async function CampaignPage({ params }: { params: Promise<{ id: s
           </Table>
         </section>
       </div>
+
+      {showProgress && <FollowupProgressTable rows={progress} delays={delays} mode={camp.mode} total={camp.contacts} />}
     </>
   );
 }

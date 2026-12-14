@@ -10,10 +10,12 @@ import { TokenDecryptError, decryptToken, tokenAad } from "./token-crypto";
  *  bounce: a message from mailer-daemon or postmaster.
  *  missing: Gmail answered 404 (thread deleted).
  *  error: timeout, 5xx, auth or config failure, anything else. Task 19 must fail closed (defer).
- *  insufficient_scope: an OAuth mailbox that never granted gmail.readonly (no network call made).
+ *  insufficient_scope: an OAuth mailbox without gmail.readonly, either in its stored scopes (no
+ *    network call made) or in Google's refresh answer. Only a missing readonly maps here.
  *  auth (Task 19 fix 1): an OAuth mailbox whose own grant is broken (the refresh returned
- *    invalid_grant, admin_policy_enforced, ..., or the stored token failed to decrypt): a
- *    mailbox-scoped GmailAuthError other than insufficient_scope. Carries the OAuth code only, so
+ *    invalid_grant, admin_policy_enforced, ..., or the stored token failed to decrypt): any
+ *    mailbox-scoped GmailAuthError. That includes oauthError "insufficient_scope" when the refresh
+ *    lacks gmail.send (Task 19 fix 2), which cannot send at all. Carries the OAuth code only, so
  *    the engine can park the mailbox for reconnect. App-wide auth failures stay "error".
  */
 export type ReplyCheckOutcome = "none" | "reply" | "bounce" | "missing" | "error" | "insufficient_scope" | "auth";

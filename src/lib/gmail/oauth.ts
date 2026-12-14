@@ -8,7 +8,7 @@ const TOKEN_URL = "https://oauth2.googleapis.com/token";
 const REVOKE_URL = "https://oauth2.googleapis.com/revoke";
 export const SEND_SCOPE = "https://www.googleapis.com/auth/gmail.send";
 export const COMPOSE_SCOPE = "https://www.googleapis.com/auth/gmail.compose";
-/** Optional: used only to import the rep's Gmail signature (sendAs settings). Never required. */
+/** Optional for first touches: imports the rep's Gmail signature (sendAs settings) and is needed for follow-ups (the reply check reads the thread). */
 export const READONLY_SCOPE = "https://www.googleapis.com/auth/gmail.readonly";
 const AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
 const TIMEOUT_MS = 10_000;

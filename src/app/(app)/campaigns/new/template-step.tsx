@@ -4,6 +4,7 @@ import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { FilePen, FileText, Plus } from "lucide-react";
+import { FollowupsSection } from "@/components/campaigns/followups-section";
 import { LintPanel } from "@/components/templates/lint-panel";
 import { TemplatePreview, type PreviewContact } from "@/components/templates/template-preview";
 import { Button } from "@/components/ui/button";
@@ -12,7 +13,10 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { Field } from "@/components/ui/field";
 import { ICON } from "@/components/ui/icon";
 import { Select } from "@/components/ui/select";
+import { followupInput, initialFollowupDraft, type FollowupAccess } from "@/lib/campaign/followup-editor";
+import type { FollowupStepInput } from "@/lib/campaign/followup-rules";
 import type { TemplateOption } from "@/lib/campaign/queries";
+import type { CampaignMode } from "@/lib/db/types";
 import { lintTemplate } from "@/lib/template/lint";
 import { validateTemplate } from "@/lib/template/validate";
 import { saveTemplateStepAction } from "../actions";
@@ -24,26 +28,48 @@ export function TemplateStep({
   selectedId,
   contacts,
   sender,
+  followups,
 }: {
   campaignId: string;
   templates: TemplateOption[];
   selectedId: string | null;
   contacts: PreviewContact[];
   sender: { name: string; email: string; signature: { text: string; html: string } | null };
+  /** Task 20: the optional follow-ups, set next to the template. */
+  followups: {
+    mode: CampaignMode;
+    saved: FollowupStepInput[];
+    access: FollowupAccess;
+    mailboxEmail: string;
+    canReconnect: boolean;
+  };
 }) {
   const router = useRouter();
   const [templateId, setTemplateId] = React.useState(selectedId ?? templates[0]?.id ?? "");
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
+  const [draft, setDraft] = React.useState(() => initialFollowupDraft(followups.saved, templates));
+  const [followupError, setFollowupError] = React.useState<string | null>(null);
   const tpl = templates.find((t) => t.id === templateId);
   const back = { href: stepHref(campaignId, "contacts"), label: "Contacts" };
 
   async function next() {
     if (!tpl) return;
+    // Draft mode hides follow-ups; untouched and never set means nothing to save.
+    let steps: FollowupStepInput[] | null = null;
+    if (followups.mode === "send" && (draft.enabled || followups.saved.length > 0)) {
+      const input = followupInput(draft);
+      if (!input.ok) {
+        setFollowupError(input.reason);
+        return;
+      }
+      steps = input.steps;
+    }
     setBusy(true);
     setError(null);
+    setFollowupError(null);
     try {
-      const res = await saveTemplateStepAction(campaignId, tpl.id);
+      const res = await saveTemplateStepAction(campaignId, tpl.id, steps);
       if (!res.ok) setError(res.error);
       else router.push(stepHref(campaignId, "mode"));
     } catch {
@@ -93,7 +119,7 @@ export function TemplateStep({
       )}
       <div className="grid gap-8 xl:grid-cols-2">
         <div className="flex min-w-0 flex-col gap-6">
-          <Field label="Template" hint="Phase 1 campaigns send one email per contact.">
+          <Field label="Template" hint="The first email each contact gets.">
             <Select
               value={templateId}
               onValueChange={setTemplateId}
@@ -128,6 +154,22 @@ export function TemplateStep({
             attachments={tpl.attachments}
           />
         )}
+      </div>
+      <div className="max-w-3xl">
+        <FollowupsSection
+          templates={templates}
+          value={draft}
+          onChange={(d) => {
+            setDraft(d);
+            setFollowupError(null);
+          }}
+          firstSubject={tpl?.subject ?? null}
+          mode={followups.mode}
+          access={followups.access}
+          mailboxEmail={followups.mailboxEmail}
+          canReconnect={followups.canReconnect}
+          error={followupError}
+        />
       </div>
       <WizardFooter back={back}>
         <Button variant="primary" disabled={!tpl || blocking.length > 0} loading={busy} onClick={next}>
