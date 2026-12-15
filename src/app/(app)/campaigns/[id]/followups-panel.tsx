@@ -114,12 +114,10 @@ export function FollowupsPanel({
       // Follow-ups use the campaign owner's templates (R28), so only the owner writes one here.
       onCreateTemplate={canReconnect ? saveTemplateAction : undefined}
       embedded
+      // Unreachable from the campaign page, which shows no follow-ups card once a campaign is
+      // stopped (simple UI Task 3). Kept so the panel stays read-only wherever it is rendered.
+      locked={status === "cancelled" ? "This campaign was cancelled, so its follow-ups cannot change." : null}
       error={error}
-      locked={
-        status === "cancelled"
-          ? "This campaign was cancelled, so its follow-ups cannot change."
-          : null
-      }
       footer={
         mode === "send" &&
         status !== "cancelled" &&

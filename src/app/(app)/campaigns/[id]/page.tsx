@@ -88,7 +88,9 @@ export default async function CampaignPage({ params }: { params: Promise<{ id: s
   const now = new Date();
 
   const n = (s: MessageStatus) => camp.counts[s] ?? 0;
-  const total = STATUS_ORDER.reduce((sum, s) => sum + n(s), 0);
+  const all = STATUS_ORDER.reduce((sum, s) => sum + n(s), 0);
+  // The bar counts what the sentence counts: cancelled emails leave the total until the campaign is stopped.
+  const total = camp.status === "cancelled" ? all : all - n("cancelled");
   const done = n("sent") + n("drafted");
   const needsLook = n("failed") + n("unknown");
   const live = camp.status === "scheduled" || camp.status === "running" || camp.status === "paused";
@@ -161,10 +163,10 @@ export default async function CampaignPage({ params }: { params: Promise<{ id: s
         </Callout>
       )}
 
-      {camp.mode === "draft" ? (
+      {camp.status === "cancelled" ? null : camp.mode === "draft" ? (
         <p className="text-sm text-muted">{FOLLOWUPS_DRAFT_MODE}</p>
       ) : (
-        camp.status !== "cancelled" && (
+        (
           <section
             aria-labelledby="followups-card"
             className="flex flex-col gap-3 rounded-md bg-surface-1 p-6 shadow-raised"
@@ -209,7 +211,7 @@ export default async function CampaignPage({ params }: { params: Promise<{ id: s
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {total === 0 ? (
+                  {all === 0 ? (
                     <TableEmpty columns={2}>
                       <span className="text-sm text-muted">No emails yet.</span>
                     </TableEmpty>

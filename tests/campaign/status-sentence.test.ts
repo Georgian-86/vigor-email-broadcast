@@ -25,10 +25,58 @@ describe("campaignStatusSentence", () => {
   });
 
   it("running inside sending hours", () => {
-    expect(campaignStatusSentence(base, counts, "ok", INSIDE)).toEqual({
+    expect(campaignStatusSentence(base, { sent: 3, queued: 3 }, "ok", INSIDE)).toEqual({
       text: "Sending now. 3 of 6 emails sent. The rest go out about 1 every 30 seconds.",
       tone: "info",
     });
+  });
+
+  it("fix round 1: a failed email is never 'the rest'; only the waiting ones are", () => {
+    expect(campaignStatusSentence(base, counts, "ok", INSIDE).text).toBe(
+      "Sending now. 3 of 6 emails sent. The other 2 go out about 1 every 30 seconds.",
+    );
+    expect(campaignStatusSentence(base, { sent: 3, sending: 1, queued: 1 }, "ok", INSIDE).text).toBe(
+      "Sending now. 3 of 5 emails sent. The rest go out about 1 every 30 seconds.",
+    );
+  });
+
+  it("fix round 1: running with failed and cancelled: cancelled leaves the total, nothing waiting means no pace", () => {
+    expect(campaignStatusSentence(base, { sent: 3, failed: 1, cancelled: 2, queued: 1 }, "ok", INSIDE).text).toBe(
+      "Sending now. 3 of 5 emails sent. The other 1 goes out about 1 every 30 seconds.",
+    );
+    expect(campaignStatusSentence(base, { sent: 3, failed: 1, cancelled: 2 }, "ok", INSIDE).text).toBe(
+      "Sending now. 3 of 4 emails sent.",
+    );
+    expect(campaignStatusSentence(base, { sent: 3, cancelled: 1, queued: 2 }, "ok", OUTSIDE).text).toBe(
+      "Taking a break until tomorrow at 9:00 AM. 3 of 5 emails sent so far.",
+    );
+    expect(campaignStatusSentence({ ...base, status: "paused" }, { sent: 3, cancelled: 1, queued: 2 }, "ok", INSIDE).text).toBe(
+      "Paused. 3 of 5 emails sent. Press Resume sending to carry on.",
+    );
+    expect(campaignStatusSentence({ ...base, status: "completed" }, { sent: 3, cancelled: 1 }, "ok", INSIDE).text).toBe(
+      "Finished. All 3 emails were sent.",
+    );
+  });
+
+  it("fix round 1: draft mode leaves cancelled out the same way", () => {
+    const d = { ...base, mode: "draft" as const };
+    expect(campaignStatusSentence(d, { drafted: 2, cancelled: 1, queued: 1 }, "ok", INSIDE).text).toBe(
+      "Making Gmail drafts. 2 of 3 drafts made.",
+    );
+    expect(campaignStatusSentence({ ...d, status: "completed" }, { drafted: 2, cancelled: 1 }, "ok", INSIDE).text).toBe(
+      "Finished. All 2 drafts are in your Gmail Drafts folder.",
+    );
+  });
+
+  it("fix round 1: stopped counts only waiting and cancelled as won't be sent, and flags unconfirmed", () => {
+    const c = { ...base, status: "cancelled" as const };
+    expect(campaignStatusSentence(c, { sent: 3, failed: 1, unknown: 2, cancelled: 2, queued: 1 }, "ok", INSIDE).text).toBe(
+      "Stopped. 3 of 9 emails were sent. 3 won't be sent. 2 weren't confirmed. Check your Sent folder.",
+    );
+    expect(campaignStatusSentence(c, { sent: 3, unknown: 1, cancelled: 2 }, "ok", INSIDE).text).toBe(
+      "Stopped. 3 of 6 emails were sent. 2 won't be sent. 1 wasn't confirmed. Check your Sent folder.",
+    );
+    expect(campaignStatusSentence(c, { sent: 3, failed: 1 }, "ok", INSIDE).text).toBe("Stopped. 3 of 4 emails were sent.");
   });
 
   it("the gap comes from the mailbox, not a constant", () => {

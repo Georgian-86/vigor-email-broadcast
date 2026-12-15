@@ -274,7 +274,7 @@ for (const theme of THEMES) {
       await expect(page.locator("main header").getByText("Sending", { exact: true })).toBeVisible();
       // One sentence and one bar lead the page; the pace comes from the mailbox's gap.
       const status = page.getByRole("region", { name: "Status", exact: true });
-      await expect(status).toContainText("Sending now. 3 of 6 emails sent. The rest go out about 1 every 30 seconds.");
+      await expect(status).toContainText("Sending now. 3 of 6 emails sent. The other 2 go out about 1 every 30 seconds.");
       await expect(status.getByRole("meter", { name: "Campaign progress" })).toBeVisible();
       await expect(status).toContainText("1 needs a look");
       // Needs a look is open: the person, a status word and a plain reason, no error code.

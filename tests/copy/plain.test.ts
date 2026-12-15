@@ -140,8 +140,12 @@ describe("Task 3: campaign page copy", () => {
     expect(failureReason("unknown", "gmail_ambiguous:no_status")).toBe("Gmail didn't confirm it. Check your Sent folder.");
     // A stale `sending` row turned `unknown` by the sweeper has no error code: still "check Sent".
     expect(failureReason("unknown", null)).toBe("Gmail didn't confirm it. Check your Sent folder.");
-    expect(failureReason("failed", "gmail_503:backendError")).toBe("Gmail didn't confirm it. Check your Sent folder.");
-    expect(failureReason("failed", "timeout after send")).toBe("Gmail didn't confirm it. Check your Sent folder.");
+    // Fix round 1: a failed email was never handed over, so it never reads "check Sent". Only
+    // 400/403/404-type refusals read "rejected"; rate limits and 5xx read "didn't go out".
+    expect(failureReason("failed", "gmail_503:backendError")).toBe("It didn't go out.");
+    expect(failureReason("failed", "gmail_429:rateLimitExceeded")).toBe("It didn't go out.");
+    expect(failureReason("failed", "gmail_404:notFound")).toBe("Gmail rejected this email.");
+    expect(failureReason("failed", "timeout after send")).toBe("It didn't go out.");
     expect(failureReason("failed", "attachment_unavailable")).toBe("A file on the email couldn't be read.");
     expect(failureReason("failed", "gmail_rate_limited")).toBe("It didn't go out.");
     expect(failureReason("failed", null)).toBe("It didn't go out.");

@@ -160,7 +160,7 @@ export const NEXT_STEP = {
 /**
  * Why an email in "Needs a look" did not go out, from the engine's message.error code (plan Task 3).
  * An `unknown` email may have reached Gmail (at-most-once), so it always reads "check Sent", never
- * "didn't go out". The raw code is shown only as a title in the details table.
+ * "didn't go out"; a `failed` one never reached it, so it never reads "check Sent". The raw code is shown only as a title in the details table.
  */
 export const FAILURE_REASON = {
   rejected: "Gmail rejected this email.",
@@ -173,8 +173,9 @@ export function failureReason(status: MessageStatus, error: string | null): stri
   if (status === "unknown") return FAILURE_REASON.unconfirmed;
   const e = error ?? "";
   if (e.startsWith("attachment_")) return FAILURE_REASON.attachment;
-  if (/^gmail_4\d\d:/.test(e)) return FAILURE_REASON.rejected;
-  if (/^gmail_(5\d\d|ambiguous)/.test(e) || e.includes("timeout")) return FAILURE_REASON.unconfirmed;
+  // A 4xx refusal (not 429, a rate limit) is Gmail saying no to this email. Everything else
+  // failed (rate limits after retries, 5xx, render errors) simply didn't go out.
+  if (/^gmail_4\d\d:/.test(e) && !e.startsWith("gmail_429")) return FAILURE_REASON.rejected;
   return FAILURE_REASON.other;
 }
 
@@ -194,8 +195,8 @@ export const DRAFTS_STAY = {
 } as const;
 
 export const FOLLOWUPS_DRAFT_MODE = "Follow-ups only work when Vigor sends for you.";
-/** A follow-up step that has gone out keeps its email (R28 template lock). */
-export const FOLLOWUP_LOCK = "Follow-ups that have started can't change their email.";
+/** Saving follow-ups changes only the ones not sent yet (owner ruling, Task 3 fix round 1). */
+export const FOLLOWUP_LOCK = "Follow-ups already sent stay as they were. Changes apply to the ones not sent yet.";
 
 const joinAnd = (parts: string[]) =>
   parts.length <= 1 ? parts.join("") : `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`;

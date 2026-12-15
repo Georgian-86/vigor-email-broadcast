@@ -295,8 +295,8 @@ test("per-contact progress reads 'Stopped: replied' and the next follow-up, in I
   await page.goto(`/campaigns/${seeded.withFollowups}`);
   const card = page.getByRole("region", { name: "Follow-ups" });
   await expect(card).toContainText("Follow-ups: day 1 (Quick nudge) and day 3 (Quick nudge). They stop when someone replies.");
-  // Ines got follow-up 1: started follow-ups keep their email.
-  await expect(card).toContainText("Follow-ups that have started can't change their email.");
+  // Ines got follow-up 1: what was sent stays, changes apply to the rest.
+  await expect(card).toContainText("Follow-ups already sent stay as they were. Changes apply to the ones not sent yet.");
   await expect(page.getByRole("region", { name: "Status", exact: true })).toContainText("1 replied");
   await page.getByText("Show details").click();
   const progress = page.getByRole("region", { name: "Each person" });

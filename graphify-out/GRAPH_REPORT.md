@@ -1,7 +1,7 @@
 # Graph Report - vigor-email-broadcast  (2026-12-15)
 
 ## Corpus Check
-- 331 files · ~246,606 words
+- 331 files · ~247,322 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 9 file(s) not represented in the graph (top: .csv 4, (none) 2, .example 1)
 
@@ -11,7 +11,7 @@
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `e4e5c562`
+- Built from commit: `ff39763f`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -141,12 +141,12 @@
 ## Surprising Connections (you probably didn't know these)
 - `Task 7: Admin pages, sidebar and voice rules (Mailboxes, Do-not-email list, quota card, docs)` --references--> `WARMUP_HELP()`  [INFERRED]
   docs/superpowers/plans/2026-12-15-simple-ui.md → src/lib/copy/plain.ts
+- `6. Security` --references--> `GmailSendError`  [INFERRED]
+  docs/02-architecture.md → src/lib/gmail/client.ts
 - `Task 7: Gmail client + MIME builder` --references--> `NotAllowedMailbox`  [INFERRED]
   docs/superpowers/plans/2026-12-05-phase1-mvp-send.md → src/lib/gmail/client.ts
 - `Task 4: Engine + tick route + Test connection` --references--> `SkipReason`  [INFERRED]
   docs/superpowers/plans/2026-12-06-gmail-oauth-connect.md → src/lib/engine/tick.ts
-- `6. Security` --references--> `GmailSendError`  [INFERRED]
-  docs/02-architecture.md → src/lib/gmail/client.ts
 - `Task 1: Migration 0008 — auth mode, OAuth status, private token table` --references--> `MailboxAuthMode`  [INFERRED]
   docs/superpowers/plans/2026-12-06-gmail-oauth-connect.md → src/lib/db/types.ts
 
@@ -569,7 +569,7 @@ Cohesion: 0.50
 Nodes (4): cleanHref(), convert(), isElement(), isText()
 
 ## Knowledge Gaps
-- **14 isolated node(s):** `RFC-822`, `RFC-822`, `RFC-822`, `RFC-822`, `RFC-5321` (+9 more)
+- **14 isolated node(s):** `RFC-5322`, `RFC-822`, `RFC-5322`, `RFC-9110`, `RFC-8058` (+9 more)
   These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 829 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
 - **9 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
 
@@ -577,15 +577,15 @@ Nodes (4): cleanHref(), convert(), isElement(), isText()
 _Questions this graph is uniquely positioned to answer:_
 
 - **Why does `vitest` connect `vitest` to `pacing.ts`, `format.ts`, `unsubscribe.spec.ts`, `devDependencies`, `mime.ts`, `followups.ts`, `campaigns/[id]/page.tsx`, `client.ts`, `render.ts`, `tick.int.test.ts`, `pg`, `dailyCap`, `mx.ts`, `upload.ts`, `auth/callback/route.ts`, `inventory.tsx`, `followup-view.int.test.ts`, `client.test.ts`, `Tick (every 5 s since 0010; idle ticks exit after one cheap query)`, `sniff.test.ts`, `import.test.ts`, `oauth-callback.int.test.ts`, `pg`, `actions.int.test.ts`, `preview.ts`, `attachments/limits.ts`, `followup-editor.ts`, `signature.ts`, `email-preview.tsx`, `connect.ts`, `Meter`, `withUser`, `contrast.test.ts`, `require.ts`, `campaigns/actions.ts`, `copy.ts`, `prepare`, `db/followups.int.test.ts`, `attachments.int.test.ts`, `cache.ts`, `status-sentence.ts`, `next-step-card.tsx`, `supabase-store.test.ts`, `Button`, `schedule.int.test.ts`, `db/server.ts`, `template-editor.tsx`, `preview.int.test.ts`, `(app)/page.tsx`, `route.int.test.ts`, `add-contacts.int.test.ts`, `ist.ts`, `template-form.tsx`, `my-gmail.ts`, `htmlPolicyViolations`?**
-  _High betweenness centrality (0.144) - this node is a cross-community bridge._
+  _High betweenness centrality (0.153) - this node is a cross-community bridge._
 - **Are the 3 inferred relationships involving `withService()` (e.g. with `3. Data model (Postgres)` and `Global Constraints`) actually correct?**
   _`withService()` has 3 INFERRED edges - model-reasoned connections that need verification._
-- **What connects `RFC-822`, `RFC-822`, `RFC-822` to the rest of the system?**
+- **What connects `RFC-5322`, `RFC-822`, `RFC-5322` to the rest of the system?**
   _14 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `pacing.ts` be split into smaller, more focused modules?**
   _Cohesion score 0.13768115942028986 - nodes in this community are weakly interconnected._
 - **Why does `pg` connect `pg` to `dependencies`, `devDependencies`, `followups.ts`, `tick.ts`, `tick.int.test.ts`, `templates/actions.ts`, `upload.ts`, `followup-view.int.test.ts`, `campaign.spec.ts`, `oauth-callback.int.test.ts`, `pg`, `schedule.ts`, `actions.int.test.ts`, `admin.spec.ts`, `signature.ts`, `withUser`, `followups.spec.ts`, `db/followups.int.test.ts`, `attachments.int.test.ts`, `schedule.int.test.ts`, `db/server.ts`, `attachments.spec.ts`, `route.int.test.ts`, `@playwright/test`, `add-contacts.int.test.ts`?**
-  _High betweenness centrality (0.083) - this node is a cross-community bridge._
+  _High betweenness centrality (0.081) - this node is a cross-community bridge._
 - **Are the 3 inferred relationships involving `withUser()` (e.g. with `1. Stack` and `Global Constraints`) actually correct?**
   _`withUser()` has 3 INFERRED edges - model-reasoned connections that need verification._
 - **Should `unsubscribe.spec.ts` be split into smaller, more focused modules?**

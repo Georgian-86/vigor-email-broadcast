@@ -72,7 +72,12 @@ export function campaignStatusSentence(
   const drafts = c.mode === "draft";
   const done = n(counts, drafts ? "drafted" : "sent");
   const messages = Object.values(counts).reduce<number>((a, b) => a + (b ?? 0), 0);
-  const total = messages || c.contacts || 0;
+  // Cancelled emails will never go out, so they leave the total everywhere but the stopped
+  // sentence, which accounts for them (fix round 1).
+  const live = messages - n(counts, "cancelled");
+  const total = messages ? live : c.contacts || 0;
+  /** Still to go out: only these are "the rest". Failed and unconfirmed never are. */
+  const waiting = n(counts, "queued") + n(counts, "sending");
   const emails = (k: number) => `${k} ${plural(k, "email", "emails")}`;
   const draftsOf = (k: number) => `${k} ${plural(k, "draft", "drafts")}`;
   /** "3 of 6 emails sent" / "2 of 5 drafts made". */
@@ -108,10 +113,13 @@ export function campaignStatusSentence(
         return {
           text: drafts
             ? `Making Gmail drafts. ${progress}.`
-            : c.mailbox.max_gap_s > 0
-              ? `Sending now. ${progress}. The rest go out about 1 every ${sendGapSeconds(c.mailbox)} seconds.`
-              : // The mailbox is not visible to this viewer: no pace rather than a made-up one.
-                `Sending now. ${progress}.`,
+            : // No pace when nothing waits, or when the mailbox is not visible to this viewer
+              // (its gap reads 0): no pace rather than a made-up one.
+              waiting > 0 && c.mailbox.max_gap_s > 0
+              ? `Sending now. ${progress}. ${
+                  waiting === total - done ? "The rest go" : `The other ${waiting} ${plural(waiting, "goes", "go")}`
+                } out about 1 every ${sendGapSeconds(c.mailbox)} seconds.`
+              : `Sending now. ${progress}.`,
           tone: "info",
         };
       }
@@ -145,14 +153,19 @@ export function campaignStatusSentence(
       return { text, tone: "success" };
     }
     case "cancelled": {
+      // Every message counts here, cancelled ones included.
+      const all = messages || total;
       if (drafts) {
-        return { text: `Stopped. ${done} of ${draftsOf(total)} ${plural(total, "was", "were")} made.`, tone: "neutral" };
+        return { text: `Stopped. ${done} of ${draftsOf(all)} ${plural(all, "was", "were")} made.`, tone: "neutral" };
       }
-      const rest = Math.max(0, total - done);
-      return {
-        text: `Stopped. ${done} of ${emails(total)} ${plural(total, "was", "were")} sent. The other ${rest} won't be sent.`,
-        tone: "neutral",
-      };
+      // Only waiting and cancelled ones "won't be sent"; failed ones already didn't, and
+      // unconfirmed ones may have reached Gmail (at-most-once).
+      const wont = waiting + n(counts, "cancelled");
+      const unknown = n(counts, "unknown");
+      const parts = [`Stopped. ${done} of ${emails(all)} ${plural(all, "was", "were")} sent.`];
+      if (wont > 0) parts.push(wont === all - done ? `The other ${wont} won't be sent.` : `${wont} won't be sent.`);
+      if (unknown > 0) parts.push(`${unknown} ${plural(unknown, "wasn't", "weren't")} confirmed. Check your Sent folder.`);
+      return { text: parts.join(" "), tone: "neutral" };
     }
     default:
       return {
