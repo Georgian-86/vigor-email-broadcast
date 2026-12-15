@@ -5,6 +5,7 @@ import Link from "next/link";
 import { ArrowLeft, CircleCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Callout } from "@/components/ui/callout";
+import { SampleSheetLink } from "@/components/contacts/sample-sheet-link";
 import { Dropzone, type DropzoneState } from "@/components/ui/dropzone";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Field } from "@/components/ui/field";
@@ -49,7 +50,7 @@ export function ImportFlow({ campaignId }: { campaignId?: string }) {
   const [error, setError] = React.useState<string | null>(null);
   const [saved, setSaved] = React.useState<ConfirmResult | null>(null);
 
-  const steps: Step[] = (["Upload", "Map columns", "Review"] as const).map((label, i) => {
+  const steps: Step[] = (["Upload", "Match columns", "Check and save"] as const).map((label, i) => {
     const at = { upload: 0, map: 1, review: 2, done: 3 }[stage];
     return { label, state: i < at ? "complete" : i === at ? "current" : "upcoming" };
   });
@@ -131,18 +132,22 @@ export function ImportFlow({ campaignId }: { campaignId?: string }) {
       )}
 
       {stage === "upload" && (
-        <Dropzone
-          state={drop}
-          onFile={onFile}
-          accept=".csv,.xlsx"
-          acceptLabel="CSV or XLSX"
-          maxBytes={MAX_IMPORT_BYTES}
-          className="max-w-xl"
-        />
+        <div className="flex max-w-xl flex-col gap-2">
+          <Dropzone
+            state={drop}
+            onFile={onFile}
+            accept=".csv,.xlsx"
+            acceptLabel="CSV or XLSX"
+            maxBytes={MAX_IMPORT_BYTES}
+          />
+          <p className="flex flex-wrap items-center gap-x-1 text-sm text-muted">
+            Need a starting point? <SampleSheetLink />
+          </p>
+        </div>
       )}
 
       {stage === "map" && upload && (
-        <section aria-label="Map columns" className="flex flex-col gap-6">
+        <section aria-label="Match columns" className="flex flex-col gap-6">
           <div className="grid max-w-3xl gap-6 sm:grid-cols-2">
             {FIELDS.map((f) => (
               <Field key={f.key} label={f.label} hint={f.hint} optional={f.key !== "email"}>
@@ -200,7 +205,7 @@ export function ImportFlow({ campaignId }: { campaignId?: string }) {
       )}
 
       {stage === "review" && preview && (
-        <section aria-label="Review" className="flex flex-col gap-6">
+        <section aria-label="Check and save" className="flex flex-col gap-6">
           <p className="text-sm text-muted">
             <span className="tabular font-mono text-text">{preview.new.length}</span> of{" "}
             <span className="tabular font-mono text-text">

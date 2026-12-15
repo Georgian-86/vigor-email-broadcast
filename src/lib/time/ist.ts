@@ -43,3 +43,18 @@ export function formatWhenIST(d: Date | string, now: Date): string {
   const at = asDate(d);
   return `${formatDayIST(at, now)} at ${formatInTimeZone(at, APP_TIME_ZONE, "h:mm a")}`;
 }
+
+/**
+ * How long ago `d` was, in IST calendar days: "today", "yesterday", "3 days ago", or past 30 days
+ * the date ("14 Nov", "20 Dec 2025" when not the current IST year). A future time reads "today".
+ */
+export function formatAgoIST(d: Date | string, now: Date): string {
+  const at = asDate(d);
+  // IST has no DST, so whole IST dates differ by whole multiples of 24 h.
+  const days = Math.round((Date.parse(ymd(now)) - Date.parse(ymd(at))) / 86_400_000);
+  if (days <= 0) return "today";
+  if (days === 1) return "yesterday";
+  if (days <= 30) return `${days} days ago`;
+  const sameYear = ymd(at).slice(0, 4) === ymd(now).slice(0, 4);
+  return formatInTimeZone(at, APP_TIME_ZONE, sameYear ? "d MMM" : "d MMM yyyy");
+}

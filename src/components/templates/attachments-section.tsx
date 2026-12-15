@@ -127,16 +127,17 @@ export function AttachmentsSection({
     <section aria-labelledby="attachments-heading" className="flex flex-col gap-3">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h2 id="attachments-heading" className="flex items-baseline gap-2 text-sm font-medium text-text">
-          Attachments <span className="text-xs font-normal text-faint">Optional</span>
+          Files <span className="text-xs font-normal text-faint">(optional)</span>
         </h2>
         <p className="tabular text-xs text-muted" aria-live="polite">
           {formatMB(used)} of {formatMB(ATTACHMENT_LIMITS.maxTotalBytes)}
         </p>
       </div>
       <Meter value={used} max={ATTACHMENT_LIMITS.maxTotalBytes} label="Attachment budget used" />
-      <p className="text-xs text-faint">
-        Up to {ATTACHMENT_LIMITS.maxFiles} files (PDF, PNG, JPEG or Word .docx), {formatMB(ATTACHMENT_LIMITS.maxFileBytes)} each,{" "}
-        {formatMB(ATTACHMENT_LIMITS.maxTotalBytes)} in total. Every email sent with this template carries them.
+      {/* Simple UI Task 6: the follow-up rule (0013 ruling 1) is said here, where files are added. */}
+      <p className="text-xs text-muted">
+        Up to {ATTACHMENT_LIMITS.maxFiles} files, {formatMB(ATTACHMENT_LIMITS.maxFileBytes)} each. An email with files
+        can&rsquo;t be used as a follow-up.
       </p>
 
       {list.length > 0 && (
@@ -183,7 +184,7 @@ export function AttachmentsSection({
       )}
 
       {error && (
-        <Callout tone="danger" title="Attachment not added">
+        <Callout tone="danger" title="File not added">
           {error}
         </Callout>
       )}
@@ -194,7 +195,7 @@ export function AttachmentsSection({
       )}
 
       {!templateId ? (
-        <p className="text-xs text-faint">Save the template first, then add attachments.</p>
+        <p className="text-xs text-faint">Save the email first, then add files.</p>
       ) : locked ? null : (
         <div>
           <input
@@ -208,7 +209,7 @@ export function AttachmentsSection({
             onChange={(e) => onFile(e.target.files?.[0])}
           />
           <Button variant="ghost" icon={<Plus {...ICON} />} disabled={!canAdd} onClick={() => input.current?.click()}>
-            {full ? `${ATTACHMENT_LIMITS.maxFiles} of ${ATTACHMENT_LIMITS.maxFiles} files attached` : "Add attachment"}
+            {full ? `${ATTACHMENT_LIMITS.maxFiles} of ${ATTACHMENT_LIMITS.maxFiles} files attached` : "Add a file"}
           </Button>
         </div>
       )}

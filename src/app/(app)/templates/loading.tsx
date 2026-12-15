@@ -13,13 +13,12 @@ export default function Loading() {
           <TableRow>
             <TableHead>Name</TableHead>
             <TableHead className="max-md:hidden">Subject</TableHead>
-            <TableHead className="max-sm:hidden">Format</TableHead>
-            <TableHead numeric className="max-sm:hidden">Campaigns</TableHead>
+            <TableHead className="max-sm:hidden">Used in</TableHead>
             <TableHead className="max-md:hidden">Created</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
-          <TableSkeletonRows columns={5} />
+          <TableSkeletonRows columns={4} />
         </TableBody>
       </Table>
     </>

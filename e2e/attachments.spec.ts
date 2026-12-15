@@ -129,7 +129,7 @@ async function settle(page: Page) {
 
 test("attach a small PDF in the template editor: listed with its size and the budget", async ({ page }) => {
   await page.goto(`/templates/${seeded.template}`);
-  const section = page.getByRole("region", { name: "Attachments" });
+  const section = page.getByRole("region", { name: "Files (optional)" });
   await expect(section).toBeVisible();
   await expect(section.getByText("0 MB of 17 MB")).toBeVisible();
   await expect(section.getByText("Attachments on a first email lower inbox placement")).toHaveCount(0);
@@ -170,7 +170,7 @@ test("a renamed executable is refused and nothing is attached", async ({ page })
     mimeType: "application/pdf",
     buffer: Buffer.concat([Buffer.from("MZ"), Buffer.alloc(400, 0x90)]),
   });
-  await expect(page.getByRole("region", { name: "Attachments" }).getByRole("alert")).toContainText(
+  await expect(page.getByRole("region", { name: "Files (optional)" }).getByRole("alert")).toContainText(
     "Only PDF, PNG, JPEG and Word (.docx) files can be attached.",
   );
   await expect(page.getByRole("list", { name: "Attached files" }).getByRole("listitem")).toHaveCount(1);
@@ -189,15 +189,15 @@ test("the wizard review step lists the attachments with the deliverability warni
 
 test("a locked template lists its attachment but cannot add or remove", async ({ page }) => {
   await page.goto(`/templates/${seeded.lockedTemplate}`);
-  const section = page.getByRole("region", { name: "Attachments" });
+  const section = page.getByRole("region", { name: "Files (optional)" });
   await expect(section.getByText("Pricing 2027.pdf")).toBeVisible();
   await expect(section.getByRole("button", { name: "Remove Pricing 2027.pdf" })).toBeDisabled();
-  await expect(section.getByRole("button", { name: "Add attachment" })).toHaveCount(0);
+  await expect(section.getByRole("button", { name: "Add a file" })).toHaveCount(0);
 });
 
 test("removing an attachment updates the list and the budget", async ({ page }) => {
   await page.goto(`/templates/${seeded.template}`);
-  const section = page.getByRole("region", { name: "Attachments" });
+  const section = page.getByRole("region", { name: "Files (optional)" });
   await section.getByRole("button", { name: "Remove Vigor launch deck.pdf" }).click();
   await expect(section.getByRole("list", { name: "Attached files" })).toHaveCount(0);
   await expect(section.getByText("0 MB of 17 MB")).toBeVisible();

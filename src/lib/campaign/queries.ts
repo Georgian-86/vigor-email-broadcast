@@ -38,30 +38,6 @@ export type CampaignListRow = {
   cancelled: number;
 };
 
-/** The actor's own campaigns, most recent first. */
-export function listCampaigns(userId: string): Promise<CampaignListRow[]> {
-  return withUser(userId, async (c) => {
-    const { rows } = await c.query<CampaignListRow>(
-      `select ca.id, ca.name, ca.status, ca.mode, ca.created_at, ca.start_at, ca.timezone,
-              (ca.window_start = '00:00' and ca.window_end = '24:00' and ca.send_days @> '{1,2,3,4,5,6,7}') as send_now,
-              mb.email as mailbox_email,
-              (select count(*)::int from campaign_contacts cc where cc.campaign_id = ca.id) as contacts,
-              coalesce(m.total, 0) as messages, coalesce(m.done, 0) as done, coalesce(m.cancelled, 0) as cancelled
-         from campaigns ca
-         join mailboxes mb on mb.id = ca.mailbox_id
-         left join lateral (
-           select count(*)::int as total, count(*) filter (where ms.status in ('sent', 'drafted'))::int as done,
-                  count(*) filter (where ms.status = 'cancelled')::int as cancelled
-             from messages ms join campaign_contacts cc on cc.id = ms.campaign_contact_id
-            where cc.campaign_id = ca.id) m on true
-        where ca.owner_id = $1
-        order by ca.created_at desc`,
-      [userId],
-    );
-    return rows;
-  });
-}
-
 export type MailboxOption = Pick<Mailbox, "id" | "email" | "status" | "max_daily" | "warmup_started_on">;
 
 /** Mailboxes the actor may send from: their own. */
@@ -468,45 +444,14 @@ export type HomeSummary = {
   delegated: { id: string; email: string }[];
 };
 
-const HOME_LIVE_LIMIT = 5;
-/** Worst first: the Home card asks about the mailbox that needs the most help. */
-const ACCESS_RANK: Record<FollowupAccess, number> = { needs_reconnect: 0, not_connected: 1, no_readonly: 2, ok: 3 };
+/** A campaign with what its status sentence needs (window, mailbox gaps, message counts by status). */
+type CampaignRowRaw = Omit<HomeCampaignRow, "access" | "daily" | "counts"> & {
+  mailbox_id: string;
+  counts: { status: MessageStatus; n: number }[];
+};
 
-/**
- * Everything the Home page shows, read-only. Rows come from withUser (RLS); today's send counts and
- * the OAuth grant's scopes are service-only, so those two reads use the service role, limited to
- * the user's own mailboxes and returning numbers and booleans only (as repQuota and followupAccess do).
- */
-export async function homeSummary(userId: string, now: Date = new Date()): Promise<HomeSummary> {
-  const mine = await withUser(userId, async (c) => {
-    const mailboxes = await c.query<
-      MailboxPacingInput & Pick<Mailbox, "id" | "email" | "auth_mode" | "oauth_status"> & { created_at: Date }
-    >(
-      `select id, email, auth_mode, oauth_status, status, max_daily, warmup_started_on::text as warmup_started_on, created_at
-         from mailboxes where owner_id = $1 order by created_at`,
-      [userId],
-    );
-    const profile = await c.query<{ full_name: string | null }>("select full_name from profiles where id = $1", [userId]);
-    const contacts = await c.query<{ n: number }>("select count(*)::int as n from contacts");
-    const templates = await c.query<{ n: number }>("select count(*)::int as n from templates where owner_id = $1", [
-      userId,
-    ]);
-    const drafts = await c.query<HomeSummary["drafts"][number]>(
-      `select ca.id, ca.name,
-              (select count(*)::int from campaign_contacts cc where cc.campaign_id = ca.id) as contacts,
-              exists (select 1 from campaign_steps s where s.campaign_id = ca.id and s.step_no = 0) as "hasTemplate"
-         from campaigns ca
-        where ca.owner_id = $1 and ca.status = 'draft'
-        order by ca.created_at desc, ca.id`,
-      [userId],
-    );
-    const live = await c.query<
-      Omit<HomeCampaignRow, "access" | "daily" | "counts"> & {
-        mailbox_id: string;
-        counts: { status: MessageStatus; n: number }[];
-      }
-    >(
-      `select ca.id, ca.name, ca.status, ca.mode, ca.created_at, ca.start_at, ca.timezone, ca.mailbox_id,
+/** The select for campaign rows (Home and the campaigns list); callers add where/order/limit. */
+const CAMPAIGN_ROW_SELECT = `select ca.id, ca.name, ca.status, ca.mode, ca.created_at, ca.start_at, ca.timezone, ca.mailbox_id,
               to_char(ca.window_start, 'HH24:MI') as window_start, to_char(ca.window_end, 'HH24:MI') as window_end,
               ca.send_days,
               (ca.window_start = '00:00' and ca.window_end = '24:00' and ca.send_days @> '{1,2,3,4,5,6,7}') as send_now,
@@ -523,7 +468,107 @@ export async function homeSummary(userId: string, now: Date = new Date()): Promi
            select count(*)::int as total, count(*) filter (where ms.status in ('sent', 'drafted'))::int as done,
                   count(*) filter (where ms.status = 'cancelled')::int as cancelled
              from messages ms join campaign_contacts cc on cc.id = ms.campaign_contact_id
-            where cc.campaign_id = ca.id) m on true
+            where cc.campaign_id = ca.id) m on true`;
+
+type OwnMailbox = MailboxPacingInput & Pick<Mailbox, "id" | "email" | "auth_mode" | "oauth_status"> & { created_at: Date };
+const OWN_MAILBOXES_SQL = `select id, email, auth_mode, oauth_status, status, max_daily, warmup_started_on::text as warmup_started_on, created_at
+         from mailboxes where owner_id = $1 order by created_at`;
+type MailboxState = { access: FollowupAccess; sent: number; cap: number };
+
+/**
+ * Each of the user's own mailboxes: whether it can send (same rules as followupAccess), today's
+ * sends and its cap today. Today's count and the OAuth grant's scopes are service-only, so that read
+ * uses the service role, limited to these mailbox ids and returning numbers and booleans only.
+ */
+async function mailboxStates(mailboxes: OwnMailbox[], now: Date): Promise<Map<string, MailboxState>> {
+  const ids = mailboxes.map((m) => m.id);
+  // Service-only reads, for the user's own mailbox ids only: today's count and two booleans.
+  const service = ids.length
+    ? await withService(async (c) => {
+        const { rows } = await c.query<{ id: string; sent: number; has_token: boolean; readonly: boolean }>(
+          `select mb.id, sent_today(mb.id, 'UTC') as sent,
+                  t.mailbox_id is not null as has_token, coalesce($2 = any(t.scopes), false) as readonly
+             from mailboxes mb left join private.mailbox_oauth_tokens t on t.mailbox_id = mb.id
+            where mb.id = any($1::uuid[])`,
+          [ids, READONLY_SCOPE],
+        );
+        return new Map(rows.map((r) => [r.id, r]));
+      })
+    : new Map<string, { sent: number; has_token: boolean; readonly: boolean }>();
+
+  return new Map(
+    mailboxes.map((m) => {
+      const s = service.get(m.id);
+      let access: FollowupAccess = "ok";
+      if (m.auth_mode === "oauth") {
+        if (m.oauth_status === "needs_reconnect") access = "needs_reconnect";
+        else if (!s?.has_token || m.oauth_status !== "connected") access = "not_connected";
+        else access = s.readonly ? "ok" : "no_readonly";
+      }
+      return [m.id, { access, sent: s?.sent ?? 0, cap: dailyCap(m, now) }] as const;
+    }),
+  );
+}
+
+/** A raw campaign row with its message counts keyed by status and its mailbox's state. */
+function withMailboxState({ mailbox_id, counts, ...row }: CampaignRowRaw, perMailbox: Map<string, MailboxState>): HomeCampaignRow {
+  // A teammate's mailbox never appears here: campaigns are filtered to the owner's own.
+  const mb = perMailbox.get(mailbox_id) ?? { access: "ok" as const, sent: 0, cap: 0 };
+  return {
+    ...row,
+    counts: Object.fromEntries(counts.map((x) => [x.status, x.n])),
+    access: mb.access,
+    daily: { sent: mb.sent, cap: mb.cap },
+  };
+}
+
+/**
+ * The campaigns list (simple UI Task 6): every campaign of the user's, most recent first, with what
+ * its CampaignRow sentence needs. Read-only, the same reads as homeSummary's rows.
+ */
+export async function listCampaignRows(userId: string, now: Date = new Date()): Promise<HomeCampaignRow[]> {
+  const mine = await withUser(userId, async (c) => {
+    const mailboxes = await c.query<OwnMailbox>(OWN_MAILBOXES_SQL, [userId]);
+    const rows = await c.query<CampaignRowRaw>(
+      `${CAMPAIGN_ROW_SELECT}
+        where ca.owner_id = $1
+        order by ca.created_at desc, ca.id`,
+      [userId],
+    );
+    return { mailboxes: mailboxes.rows, rows: rows.rows };
+  });
+  const perMailbox = await mailboxStates(mine.mailboxes, now);
+  return mine.rows.map((row) => withMailboxState(row, perMailbox));
+}
+
+const HOME_LIVE_LIMIT = 5;
+/** Worst first: the Home card asks about the mailbox that needs the most help. */
+const ACCESS_RANK: Record<FollowupAccess, number> = { needs_reconnect: 0, not_connected: 1, no_readonly: 2, ok: 3 };
+
+/**
+ * Everything the Home page shows, read-only. Rows come from withUser (RLS); today's send counts and
+ * the OAuth grant's scopes are service-only, so those two reads use the service role, limited to
+ * the user's own mailboxes and returning numbers and booleans only (as repQuota and followupAccess do).
+ */
+export async function homeSummary(userId: string, now: Date = new Date()): Promise<HomeSummary> {
+  const mine = await withUser(userId, async (c) => {
+    const mailboxes = await c.query<OwnMailbox>(OWN_MAILBOXES_SQL, [userId]);
+    const profile = await c.query<{ full_name: string | null }>("select full_name from profiles where id = $1", [userId]);
+    const contacts = await c.query<{ n: number }>("select count(*)::int as n from contacts");
+    const templates = await c.query<{ n: number }>("select count(*)::int as n from templates where owner_id = $1", [
+      userId,
+    ]);
+    const drafts = await c.query<HomeSummary["drafts"][number]>(
+      `select ca.id, ca.name,
+              (select count(*)::int from campaign_contacts cc where cc.campaign_id = ca.id) as contacts,
+              exists (select 1 from campaign_steps s where s.campaign_id = ca.id and s.step_no = 0) as "hasTemplate"
+         from campaigns ca
+        where ca.owner_id = $1 and ca.status = 'draft'
+        order by ca.created_at desc, ca.id`,
+      [userId],
+    );
+    const live = await c.query<CampaignRowRaw>(
+      `${CAMPAIGN_ROW_SELECT}
         where ca.owner_id = $1 and ca.status in ('scheduled', 'running', 'paused')
         order by ca.created_at desc, ca.id
         limit $2`,
@@ -549,33 +594,7 @@ export async function homeSummary(userId: string, now: Date = new Date()): Promi
     };
   });
 
-  const ids = mine.mailboxes.map((m) => m.id);
-  // Service-only reads, for the user's own mailbox ids only: today's count and two booleans.
-  const service = ids.length
-    ? await withService(async (c) => {
-        const { rows } = await c.query<{ id: string; sent: number; has_token: boolean; readonly: boolean }>(
-          `select mb.id, sent_today(mb.id, 'UTC') as sent,
-                  t.mailbox_id is not null as has_token, coalesce($2 = any(t.scopes), false) as readonly
-             from mailboxes mb left join private.mailbox_oauth_tokens t on t.mailbox_id = mb.id
-            where mb.id = any($1::uuid[])`,
-          [ids, READONLY_SCOPE],
-        );
-        return new Map(rows.map((r) => [r.id, r]));
-      })
-    : new Map<string, { sent: number; has_token: boolean; readonly: boolean }>();
-
-  const perMailbox = new Map(
-    mine.mailboxes.map((m) => {
-      const s = service.get(m.id);
-      let access: FollowupAccess = "ok";
-      if (m.auth_mode === "oauth") {
-        if (m.oauth_status === "needs_reconnect") access = "needs_reconnect";
-        else if (!s?.has_token || m.oauth_status !== "connected") access = "not_connected";
-        else access = s.readonly ? "ok" : "no_readonly";
-      }
-      return [m.id, { access, sent: s?.sent ?? 0, cap: dailyCap(m, now) }] as const;
-    }),
-  );
+  const perMailbox = await mailboxStates(mine.mailboxes, now);
 
   const all = [...perMailbox.values()];
   const warming = mine.mailboxes.find((m) => m.status === "warming");
@@ -588,16 +607,7 @@ export async function homeSummary(userId: string, now: Date = new Date()): Promi
     contacts: mine.contacts,
     templates: mine.templates,
     drafts: mine.drafts,
-    live: mine.live.map(({ mailbox_id, counts, ...row }) => {
-      // A teammate's mailbox never appears here: campaigns are filtered to the owner's own.
-      const mb = perMailbox.get(mailbox_id) ?? { access: "ok" as const, sent: 0, cap: 0 };
-      return {
-        ...row,
-        counts: Object.fromEntries(counts.map((x) => [x.status, x.n])),
-        access: mb.access,
-        daily: { sent: mb.sent, cap: mb.cap },
-      };
-    }),
+    live: mine.live.map((row) => withMailboxState(row, perMailbox)),
     sentToday: all.reduce((n, m) => n + m.sent, 0),
     capToday: all.reduce((n, m) => n + m.cap, 0),
     repliesLast7d: mine.replies,

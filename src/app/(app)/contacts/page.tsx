@@ -1,12 +1,14 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { Upload, Users } from "lucide-react";
-import { formatDateIST } from "@/lib/time/ist";
+import { SampleSheetLink } from "@/components/contacts/sample-sheet-link";
+import { formatAgoIST, formatDateIST } from "@/lib/time/ist";
 import { PageHeader } from "@/components/shell/page-header";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { ICON } from "@/components/ui/icon";
 import { Input } from "@/components/ui/input";
+import { StatusBadge } from "@/components/ui/status-badge";
 import { Table, TableBody, TableCell, TableEmpty, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { requireUser } from "@/lib/auth/require";
 import { CONTACTS_PAGE_SIZE, listContacts } from "@/lib/contacts/queries";
@@ -27,24 +29,26 @@ export default async function ContactsPage({
   const href = (p: number) => `/contacts?${new URLSearchParams({ ...(q ? { q } : {}), page: String(p) })}`;
   // Review M5: a page past the end goes to the last page instead of reading as "No contacts yet".
   if (page > pages) redirect(href(pages));
-  const importButton = (
+  const addButton = (
     <Button asChild variant="primary">
       <Link href="/contacts/import">
         <Upload {...ICON} />
-        Import contacts
+        Add contacts
       </Link>
     </Button>
   );
+  const now = new Date();
   const empty = total === 0 && !q;
 
   return (
     <>
       <PageHeader
         title="Contacts"
-        description="Everyone your team has imported. Each address is shared across the team, so nobody emails the same person twice."
-        actions={empty ? undefined : importButton}
+        description="Everyone your team can email. Vigor makes sure two people never email the same person."
+        actions={empty ? undefined : addButton}
       />
       {!empty && (
+        // A plain GET form: Enter in the box searches; the button stays for mouse and touch.
         <form role="search" method="get" className="flex max-w-md gap-2">
           <Input name="q" defaultValue={q} placeholder="Search by email, name or company" aria-label="Search contacts" />
           <Button type="submit">Search</Button>
@@ -53,53 +57,61 @@ export default async function ContactsPage({
       <Table stack>
         <TableHeader>
           <TableRow>
-            <TableHead>Email</TableHead>
             <TableHead>Name</TableHead>
-            <TableHead>Company</TableHead>
-            <TableHead className="max-lg:hidden">Added</TableHead>
-            <TableHead>Last contacted</TableHead>
+            <TableHead>Email</TableHead>
+            <TableHead>Last emailed</TableHead>
+            <TableHead>Status</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
           {rows.length === 0 ? (
-            <TableEmpty columns={5}>
+            <TableEmpty columns={4}>
               <EmptyState
                 icon={<Users {...ICON} />}
                 title={q ? "No matches" : "No contacts yet"}
                 description={
                   q
                     ? "Try a shorter search, or part of an email address or company."
-                    : "Import a CSV or XLSX of prospects. Each address is checked against your team's history and the suppression list."
+                    : "Upload a spreadsheet with an email column. Names and company are optional but make emails feel personal."
                 }
-                action={q ? undefined : importButton}
+                action={
+                  q ? undefined : (
+                    <div className="flex flex-col items-center gap-2">
+                      {addButton}
+                      <SampleSheetLink />
+                    </div>
+                  )
+                }
               />
             </TableEmpty>
           ) : (
             rows.map((r) => {
               const name = [r.first_name, r.last_name].filter(Boolean).join(" ");
               return (
-                <TableRow key={r.id}>
-                  <TableCell mono className="max-w-72 truncate">
+                // "Added" is not a column any more (simple UI Task 6): its date is the row's hover title.
+                <TableRow key={r.id} title={`Added ${formatDateIST(r.created_at)}`}>
+                  <TableCell primary className="max-w-64">
+                    <span className={name ? "block truncate text-text" : "block truncate text-faint"}>
+                      {name || "No name"}
+                    </span>
+                    {r.company && <span className="block truncate text-xs text-muted">{r.company}</span>}
+                  </TableCell>
+                  <TableCell label="Email" mono className="max-w-72 truncate">
                     {r.email}
                   </TableCell>
-                  <TableCell label="Name" className="max-w-48 truncate">
-                    {name || <span className="text-faint">—</span>}
-                  </TableCell>
-                  <TableCell label="Company" className="max-w-48 truncate text-muted">
-                    {r.company || <span className="text-faint">—</span>}
-                  </TableCell>
-                  <TableCell label="Added" hideOnMobile mono className="text-xs whitespace-nowrap text-muted max-lg:hidden">
-                    {formatDateIST(r.created_at)}
-                  </TableCell>
-                  <TableCell label="Last contacted" className="text-sm whitespace-nowrap">
+                  <TableCell label="Last emailed" className="text-sm whitespace-nowrap">
                     {r.last_contacted_at ? (
-                      <>
-                        <span className="tabular font-mono text-xs">{formatDateIST(r.last_contacted_at)}</span>
+                      <span title={formatDateIST(r.last_contacted_at)}>
+                        {capitalize(formatAgoIST(r.last_contacted_at, now))}
                         {r.last_contacted_by_name && <span className="text-muted"> by {r.last_contacted_by_name}</span>}
-                      </>
+                      </span>
                     ) : (
                       <span className="text-faint">Never</span>
                     )}
+                  </TableCell>
+                  {/* Only worth a word when something has happened: "Not emailed yet" is the quiet default. */}
+                  <TableCell label="Status" hideOnMobile={r.status === "new"}>
+                    {r.status !== "new" && <StatusBadge kind="contact" status={r.status} />}
                   </TableCell>
                 </TableRow>
               );
@@ -129,3 +141,6 @@ export default async function ContactsPage({
     </>
   );
 }
+
+const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+

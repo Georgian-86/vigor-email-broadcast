@@ -72,12 +72,12 @@ test.afterAll(async () => {
 
 test.use({ viewport: { width: 1440, height: 900 } });
 
-test("sidebar -> Contacts renders the list (no 404), with search and the import button", async ({ page }) => {
+test("sidebar -> Contacts renders the list (no 404), with search and the Add contacts button", async ({ page }) => {
   await page.goto("/");
   await page.getByRole("complementary").getByRole("link", { name: "Contacts" }).click();
   await expect(page).toHaveURL(/\/contacts$/);
   await expect(page.getByRole("heading", { name: "Contacts", level: 1 })).toBeVisible();
-  await expect(page.getByRole("link", { name: "Import contacts" })).toHaveAttribute("href", "/contacts/import");
+  await expect(page.getByRole("link", { name: "Add contacts" })).toHaveAttribute("href", "/contacts/import");
 
   await page.getByRole("searchbox", { name: "Search contacts" }).or(page.getByLabel("Search contacts")).fill("e2e.contacts");
   await page.getByRole("button", { name: "Search" }).click();
@@ -87,14 +87,19 @@ test("sidebar -> Contacts renders the list (no 404), with search and the import 
   await expect(amara).toContainText("Brightwell Media");
   await expect(amara).toContainText("Never");
   const kenji = page.getByRole("row", { name: new RegExp(B.replace(/\./g, "\\.")) });
-  await expect(kenji).toContainText("10 Dec 2026 by Jonas Berg");
+  // "Last emailed" reads relative ("5 days ago by Jonas Berg"); the exact date is its title.
+  await expect(kenji.getByTitle("10 Dec 2026")).toContainText(/^(\d+ days ago|\d+ Dec( 2026)?) by Jonas Berg$/);
+  // Status shows only once something has happened.
+  await expect(kenji).toContainText("Emailed");
+  await expect(amara).not.toContainText("Not emailed yet");
 
   // Review M5: a page past the end lands on the last page, not an empty "No contacts yet".
   await page.goto("/contacts?q=e2e.contacts&page=99");
   await expect(page).toHaveURL(/page=1/);
   await expect(page.getByRole("row", { name: new RegExp(A.replace(/\./g, "\\.")) })).toBeVisible();
 
+  // Enter in the box searches too.
   await page.getByLabel("Search contacts").fill("no-such-contact-xyz");
-  await page.getByRole("button", { name: "Search" }).click();
+  await page.getByLabel("Search contacts").press("Enter");
   await expect(page.getByText("No matches")).toBeVisible();
 });

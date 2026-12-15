@@ -210,7 +210,7 @@ for (const theme of THEMES) {
       await useTheme(page, theme);
       await page.goto(`/templates/${seeded.template}`);
       await expect(page.getByRole("heading", { name: "Agency intro", level: 1 })).toBeVisible();
-      const checks = page.getByRole("region", { name: "Deliverability checks" });
+      const checks = page.getByRole("region", { name: "Spam check" });
       await expect(checks).toContainText("things to check before sending");
       await expect(checks).toContainText('"click here"');
       await expect(checks).toContainText("{{first_name}} has no fallback");
@@ -233,11 +233,13 @@ for (const theme of THEMES) {
     test("a template used by a live campaign is read-only (R28)", async ({ page }) => {
       await useTheme(page, theme);
       await page.goto(`/templates/${seeded.liveTemplate}`);
-      await expect(page.getByText("Used by 1 live campaign. Duplicate it to make changes.")).toBeVisible();
+      await expect(page.getByText("A sending campaign uses this email")).toBeVisible();
+      await expect(page.getByText("To keep emails consistent, it can't change until that campaign finishes. Make a copy to edit.")).toBeVisible();
       await expect(page.getByLabel("Subject")).toHaveAttribute("readonly", "");
-      await expect(page.getByLabel("Plain-text version")).toHaveAttribute("readonly", "");
-      await expect(page.getByRole("button", { name: "Save template" })).toHaveCount(0);
-      await expect(page.getByRole("button", { name: "Duplicate" })).toBeVisible();
+      await expect(page.getByLabel("Message", { exact: true })).toHaveAttribute("readonly", "");
+      await expect(page.getByRole("button", { name: "Save", exact: true })).toHaveCount(0);
+      await expect(page.getByRole("group", { name: "Insert" })).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "Make a copy" })).toBeVisible();
       await settle(page);
       await shot(page, `template-editor-locked-${theme}`);
     });
@@ -246,10 +248,17 @@ for (const theme of THEMES) {
       await useTheme(page, theme);
       await page.goto("/templates");
       await expect(page.getByRole("link", { name: "Agency intro" })).toBeVisible();
+      await expect(page.getByRole("row", { name: /Agency intro/ })).toContainText(/\d+ campaigns?|Not used yet/);
+      await expect(page.getByRole("row", { name: /Agency intro/ })).toContainText("Has formatting");
+      await expect(page.getByRole("link", { name: "Write a new email" })).toHaveAttribute("data-variant", "primary");
       await settle(page);
       await shot(page, `templates-list-${theme}`, false);
       await page.goto("/campaigns");
-      await expect(page.getByRole("row", { name: /Q1 studio outreach.*Sending/ })).toContainText("3 / 6");
+      // One row per campaign: name, status word, the status sentence and its progress bar.
+      const row = page.getByRole("listitem").filter({ has: page.getByRole("link", { name: /Q1 studio outreach.*Sending/ }) });
+      await expect(row).toContainText("3 of 6 emails sent");
+      await expect(row.getByRole("meter", { name: "Q1 studio outreach progress" })).toBeVisible();
+      await expect(page.getByText("Times are India time (IST).")).toBeVisible();
       await settle(page);
       await shot(page, `campaigns-list-${theme}`, false);
     });
@@ -385,14 +394,15 @@ test.describe("end to end", () => {
 
   test("writing a template blocks tracking markup and saves", async ({ page }) => {
     await page.goto("/templates/new");
-    await page.getByLabel("Name").fill("Studio intro");
+    await page.getByLabel("Name — only you see this").fill("Studio intro");
     await page.getByLabel("Subject").fill("Launch faster at {{company|your studio}}");
-    await page.getByLabel("Plain-text version").fill(
+    await page.getByLabel("Message", { exact: true }).fill(
       "Hi {{first_name|there}},\n\nWe build launch sites for studios like {{company|yours}}. Open to a short call?\n\nMaya",
     );
-    await page.getByRole("button", { name: "Add an HTML version" }).click();
+    await page.getByText("Add formatting (optional)").click();
+    await page.getByRole("button", { name: "Add a formatted version" }).click();
     await page
-      .getByLabel("HTML version", { exact: false })
+      .getByLabel("Formatted version")
       .fill(
         '<p style="background:u&#114;l(https://t.example/p.gif)">Hi {{first_name|there}}</p>' +
           '<img src="https://t.example/open.gif"><a href="java&#x09;script:alert(1)">site</a>',
@@ -403,22 +413,40 @@ test.describe("end to end", () => {
     await expect(blocking).toContainText('The link "javascript:alert(1)"');
     await settle(page);
     await shot(page, "template-editor-violation-dark", false); // viewport: the sticky sidebar breaks full-page shots
-    await page.getByRole("button", { name: "Save template" }).click();
+    await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(page).toHaveURL(/\/templates\/new$/); // blocked client-side
-    await page.getByRole("button", { name: "Remove HTML version" }).click();
-    await expect(page.getByRole("status").filter({ hasText: "No deliverability problems found." })).toBeVisible();
-    await page.getByRole("button", { name: "Save template" }).click();
+    await page.getByRole("button", { name: "Remove formatting" }).click();
+    await expect(page.getByRole("status").filter({ hasText: "Looks good. Nothing here should land it in spam." })).toBeVisible();
+    await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(page).toHaveURL(/\/templates\/[0-9a-f-]{36}$/);
     await expect(page.getByRole("heading", { name: "Studio intro", level: 1 })).toBeVisible();
   });
 
   test("a locked template is duplicated into an editable copy", async ({ page }) => {
     await page.goto(`/templates/${seeded.liveTemplate}`);
-    await page.getByRole("button", { name: "Duplicate" }).click();
+    await page.getByRole("button", { name: "Make a copy" }).click();
     await expect(page).not.toHaveURL(new RegExp(seeded.liveTemplate));
     await expect(page.getByRole("heading", { name: "Q1 studio note (copy)", level: 1 })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Save template" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Save", exact: true })).toBeVisible();
     await expect(page.getByLabel("Subject")).not.toHaveAttribute("readonly", "");
+  });
+
+  test("Insert chips put a placeholder with its fallback at the cursor in the Message", async ({ page }) => {
+    await page.goto("/templates/new");
+    const message = page.getByLabel("Message", { exact: true });
+    // Never touched: the chip adds at the end, and the cursor lands after it.
+    await page.getByRole("button", { name: "Insert First name" }).click();
+    await expect(message).toHaveValue("{{first_name|there}}");
+    await expect(message).toBeFocused();
+    await page.keyboard.type(", hello from");
+    await page.getByRole("button", { name: "Insert Company" }).click();
+    await expect(message).toHaveValue("{{first_name|there}}, hello from {{company|your team}}");
+    // Their fallbacks keep the spam check quiet about blanks.
+    await expect(page.getByRole("region", { name: "Spam check" })).not.toContainText("has no fallback");
+    // Inside an existing placeholder: it goes after it, never splitting it.
+    await message.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(5, 5));
+    await page.getByRole("button", { name: "Insert Last name" }).click();
+    await expect(message).toHaveValue("{{first_name|there}} {{last_name}}, hello from {{company|your team}}");
   });
 
   test("the wizard schedules a campaign; pause, resume and cancel work", async ({ page }) => {
@@ -588,7 +616,7 @@ test.describe("end to end", () => {
       expect(Math.abs(m.due_at.getTime() - camp.rows[0].start_at.getTime())).toBeLessThan(5000);
     }
     await page.goto("/campaigns");
-    await expect(page.getByRole("row", { name: /Harbor studios, now/ })).toBeVisible();
+    await expect(page.getByRole("link", { name: /Harbor studios, now/ })).toHaveAttribute("href", `/campaigns/${id}`);
 
     // Leave the contacts free for the specs that follow.
     await page.goto(`/campaigns/${id}`);
@@ -714,8 +742,14 @@ test.describe("end to end", () => {
     );
     await page.goto(`/campaigns/${seeded.live}`);
     await page.getByRole("link", { name: "Add people" }).click();
-    await expect(page).toHaveURL(new RegExp(`/campaigns/${seeded.live}/add$`));
-    await expect(page.getByRole("heading", { name: "Add contacts to Q1 studio outreach" })).toBeVisible();
+    // The first visit to /add compiles the route in `next dev`, which can take longer than the default
+    // 5 s on a cold server (this was the long-standing failure here); the URL check itself is unchanged.
+    await expect(page).toHaveURL(new RegExp(`/campaigns/${seeded.live}/add$`), { timeout: 30_000 });
+    await expect(page.getByRole("heading", { name: "Add people to Q1 studio outreach" })).toBeVisible();
+    // Nothing picked yet: the button says what to do.
+    await expect(page.getByRole("button", { name: "Add 0 people" })).toBeDisabled();
+    await expect(page.getByText("Pick at least one person.")).toBeVisible();
+    await expect(page.getByRole("link", { name: "Upload a list" })).toHaveAttribute("href", `/contacts/import?campaign=${seeded.live}`);
     // Queued elsewhere: not offered. Already in this campaign: offered for a new round.
     await expect(page.getByText(SET_B[4])).toHaveCount(0);
     await expect(page.getByRole("row", { name: new RegExp(`${SET_B[0].replace(/\./g, "\\.")}.*Already in this campaign|Already in this campaign.*${SET_B[0].replace(/\./g, "\\.")}`) })).toBeVisible();
@@ -737,7 +771,7 @@ test.describe("end to end", () => {
     await settle(page);
     await shot(page, "campaign-add-contacts-dark");
 
-    await page.getByRole("button", { name: "Add 3 contacts" }).click();
+    await page.getByRole("button", { name: "Add 3 people" }).click();
     await expect(page).toHaveURL(new RegExp(`/campaigns/${seeded.live}$`));
     const rows = await pool.query<{ email: string; round: number; status: string }>(
       `select co.email, cc.round, m.status from campaign_contacts cc join contacts co on co.id = cc.contact_id

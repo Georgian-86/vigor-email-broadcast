@@ -20,7 +20,7 @@ export default async function TemplatesPage() {
     <Button asChild variant="primary">
       <Link href="/templates/new">
         <Plus {...ICON} />
-        New template
+        Write a new email
       </Link>
     </Button>
   );
@@ -28,7 +28,7 @@ export default async function TemplatesPage() {
     <>
       <PageHeader
         title="Templates"
-        description="The emails your campaigns send. Each has a plain-text version and an optional HTML version."
+        description="The emails you send. Write one once and use it in any campaign."
         actions={templates.length > 0 ? newButton : undefined}
       />
       <Table stack>
@@ -36,18 +36,17 @@ export default async function TemplatesPage() {
           <TableRow>
             <TableHead>Name</TableHead>
             <TableHead>Subject</TableHead>
-            <TableHead>Format</TableHead>
-            <TableHead numeric>Campaigns</TableHead>
+            <TableHead>Used in</TableHead>
             <TableHead>Created</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
           {templates.length === 0 ? (
-            <TableEmpty columns={5}>
+            <TableEmpty columns={4}>
               <EmptyState
                 icon={<FileText {...ICON} />}
-                title="No templates yet"
-                description="Write the email once, with placeholders like {{first_name}}, and every campaign can reuse it."
+                title="No emails yet"
+                description="Write it once with blanks like {{first_name}}. Vigor fills them in for each person."
                 action={newButton}
               />
             </TableEmpty>
@@ -68,16 +67,19 @@ export default async function TemplatesPage() {
                         Follow-up
                       </Badge>
                     )}
+                    {/* A quiet tag, only when there is formatting (HTML) to know about. */}
+                    {t.has_html && <Badge>Has formatting</Badge>}
                   </div>
                 </TableCell>
                 <TableCell label="Subject" className="max-w-96 truncate text-muted">
                   {t.subject}
                 </TableCell>
-                <TableCell label="Format">
-                  <Badge>{t.has_html ? "Text and HTML" : "Plain text"}</Badge>
-                </TableCell>
-                <TableCell label="Campaigns" numeric>
-                  {t.campaigns}
+                <TableCell label="Used in" className="text-sm whitespace-nowrap text-muted">
+                  {t.campaigns === 0 ? (
+                    <span className="text-faint">Not used yet</span>
+                  ) : (
+                    `${t.campaigns} ${t.campaigns === 1 ? "campaign" : "campaigns"}`
+                  )}
                 </TableCell>
                 <TableCell label="Created" hideOnMobile mono className="text-muted">
                   {formatDateIST(t.created_at)}

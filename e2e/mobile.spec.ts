@@ -142,7 +142,7 @@ async function seed() {
     [userId, TEMPLATES[0], "A launch idea for {{company|your studio}}", "Hi {{first_name|there}},\n\nA short note about launch sites.\n\nMaya"],
   );
   seeded.template = t.rows[0].id;
-  // Not used by any campaign, so its editor shows Save (a locked one shows Duplicate).
+  // Not used by any campaign, so its editor shows Save (a locked one shows Make a copy).
   const editable = await pool.query<{ id: string }>("insert into templates (owner_id, name, subject, body_text) values ($1, $2, $3, $4) returning id", [
     userId,
     TEMPLATES[1],
@@ -231,13 +231,13 @@ const PAGES: Check[] = [
     url: () => `/campaigns/new?id=${seeded.draft}&step=review`,
     primary: btn(/^(Start sending|Schedule|Save)/),
   },
-  { name: "add people", url: () => `/campaigns/${seeded.running}/add`, primary: btn(/^Add \d+/) },
-  // Tasks 6 and 7 reword these pages; either name passes here.
-  { name: "contacts", url: () => "/contacts", primary: link(/^(Add contacts|Import contacts)$/), shot: "contacts" },
+  { name: "add people", url: () => `/campaigns/${seeded.running}/add`, primary: btn(/^Add \d+ (person|people)$/) },
+  { name: "contacts", url: () => "/contacts", primary: link("Add contacts"), shot: "contacts" },
   { name: "import", url: () => "/contacts/import", primary: null },
-  { name: "templates", url: () => "/templates", primary: link(/^(Write a new email|New template)$/), shot: "templates" },
-  { name: "template editor", url: () => `/templates/${seeded.editable}`, primary: btn(/^Save/) },
-  { name: "template editor, locked", url: () => `/templates/${seeded.template}`, primary: btn(/^(Make a copy|Duplicate)$/) },
+  { name: "templates", url: () => "/templates", primary: link("Write a new email"), shot: "templates" },
+  { name: "template editor", url: () => `/templates/${seeded.editable}`, primary: btn("Save") },
+  { name: "template editor, locked", url: () => `/templates/${seeded.template}`, primary: btn("Make a copy") },
+  // Task 7 rewords the admin pages; either name passes here until then.
   {
     name: "mailboxes",
     url: () => "/admin/mailboxes",
@@ -300,10 +300,10 @@ for (const theme of THEMES)
 // Empty states first, before anything is seeded for the dev user.
 const EMPTY: Check[] = [
   { name: "empty home", url: () => "/", primary: null },
-  { name: "empty campaigns", url: () => "/campaigns", primary: null },
+  { name: "empty campaigns", url: () => "/campaigns", primary: link("New campaign") },
   { name: "new campaign without a Gmail", url: () => "/campaigns/new", primary: null },
-  { name: "empty contacts", url: () => "/contacts", primary: null },
-  { name: "empty templates", url: () => "/templates", primary: null },
+  { name: "empty contacts", url: () => "/contacts", primary: link("Add contacts") },
+  { name: "empty templates", url: () => "/templates", primary: link("Write a new email") },
 ];
 for (const theme of THEMES)
   for (const c of EMPTY)
@@ -343,10 +343,13 @@ test.describe("with data", () => {
     expect(await smallTouchTargets(page)).toEqual([]);
   });
 
-  test("campaigns list: progress and start show on a phone", async ({ page }) => {
+  test("campaigns list: progress and how it is going show on a phone", async ({ page }) => {
     await page.goto("/campaigns");
-    const row = page.getByRole("row", { name: new RegExp(CAMPAIGNS[1]) });
+    // Each campaign is one link: name, status word, the status sentence (start time and mode fold
+    // into it, simple UI Task 6) and the progress bar.
+    const row = page.getByRole("link", { name: new RegExp(CAMPAIGNS[1]) });
     await expect(row.getByRole("meter")).toBeVisible();
-    await expect(row.locator('td[data-label="Starts"]')).toBeVisible();
+    await expect(row).toContainText(/Sending now\. \d+ of \d+ emails sent/);
+    await expect(row).toBeInViewport();
   });
 });

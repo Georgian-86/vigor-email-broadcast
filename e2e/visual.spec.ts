@@ -79,6 +79,52 @@ for (const theme of THEMES) {
         await settle(page);
         await shot(page, `home-${vp}-${theme}`);
       });
+
+      // Simple UI Task 6: empty lists say what the page is for and offer the one next step.
+      const EMPTY = [
+        {
+          page: "campaigns",
+          url: "/campaigns",
+          title: "No campaigns yet",
+          body: "A campaign sends one email to the people you choose, a few at a time, from your Gmail.",
+          primary: "New campaign",
+        },
+        {
+          page: "contacts",
+          url: "/contacts",
+          title: "No contacts yet",
+          body: "Upload a spreadsheet with an email column. Names and company are optional but make emails feel personal.",
+          primary: "Add contacts",
+        },
+        {
+          page: "templates",
+          url: "/templates",
+          title: "No emails yet",
+          body: "Write it once with blanks like {{first_name}}. Vigor fills them in for each person.",
+          primary: "Write a new email",
+        },
+      ];
+      for (const e of EMPTY)
+        test(`${e.page} empty state`, async ({ page }) => {
+          await useTheme(page, theme);
+          await page.goto(e.url);
+          const main = page.getByRole("main");
+          await expect(main.getByRole("heading", { name: e.title })).toBeVisible();
+          await expect(main.getByText(e.body)).toBeVisible();
+          // Exactly one accent button, in the first screen.
+          const primary = main.getByRole("link", { name: e.primary });
+          await expect(primary).toHaveCount(1);
+          await expect(primary).toHaveAttribute("data-variant", "primary");
+          await expect(primary).toBeInViewport({ ratio: 1 });
+          await expect(main.locator('[data-variant="primary"]')).toHaveCount(1);
+          if (e.page === "contacts")
+            await expect(main.getByRole("link", { name: "Download a sample sheet" })).toHaveAttribute(
+              "href",
+              "/sample-contacts.csv",
+            );
+          await settle(page);
+          await shot(page, `${e.page}-empty-${vp}-${theme}`);
+        });
     });
   }
 

@@ -5,7 +5,7 @@ import { listTemplateAttachments } from "@/lib/attachments/upload";
 import { getTemplate, previewContacts, senderFor } from "@/lib/template/queries";
 import { TemplateForm } from "./template-form";
 
-export const metadata = { title: "Template" };
+export const metadata = { title: "Email" };
 
 const UUID = /^[\da-f]{8}(?:\x2d[\da-f]{4}){3}\x2d[\da-f]{12}$/i;
 
@@ -40,8 +40,8 @@ export default async function TemplatePage({
   return (
     <>
       <PageHeader
-        title={template ? template.name : "New template"}
-        description="Write the plain-text version first; it is what most prospects read. Placeholders like {{first_name|there}} fill in from each contact, and the preview uses three of your team's contacts."
+        title={template ? template.name : "New email"}
+        description="Write the email the way you'd type it in Gmail."
       />
       <TemplateForm
         template={

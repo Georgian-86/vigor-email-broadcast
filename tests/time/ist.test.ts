@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   APP_TIME_ZONE,
+  formatAgoIST,
   formatDateIST,
   formatDateTimeIST,
   formatDayIST,
@@ -73,5 +74,26 @@ describe("formatWhenIST / formatDayIST: plain sentences in IST", () => {
     const nye = new Date("2026-12-31T10:00:00Z");
     expect(formatWhenIST(new Date("2027-01-01T04:30:00Z"), nye)).toBe("tomorrow at 10:00 AM");
     expect(formatWhenIST(new Date("2027-01-02T04:30:00Z"), nye)).toBe("Sat 2 Jan 2027 at 10:00 AM");
+  });
+});
+
+describe("formatAgoIST (simple UI Task 6: contacts 'Last emailed')", () => {
+  // 15 Dec 2026, 14:30 IST.
+  const now = new Date("2026-12-15T09:00:00Z");
+  it("counts IST calendar days", () => {
+    expect(formatAgoIST(new Date("2026-12-15T00:00:00Z"), now)).toBe("today");
+    // 23:59 IST on 14 Dec is yesterday, though under 24 hours ago.
+    expect(formatAgoIST(new Date("2026-12-14T18:29:00Z"), now)).toBe("yesterday");
+    // 00:10 IST on 15 Dec is today, though it is 14 Dec in UTC.
+    expect(formatAgoIST(new Date("2026-12-14T18:40:00Z"), now)).toBe("today");
+    expect(formatAgoIST(new Date("2026-12-13T09:00:00Z"), now)).toBe("2 days ago");
+    expect(formatAgoIST(new Date("2026-11-15T09:00:00Z"), now)).toBe("30 days ago");
+  });
+  it("gives the date past 30 days, with the year only when it differs", () => {
+    expect(formatAgoIST(new Date("2026-11-14T09:00:00Z"), now)).toBe("14 Nov");
+    expect(formatAgoIST(new Date("2025-12-20T09:00:00Z"), now)).toBe("20 Dec 2025");
+  });
+  it("treats a future time as today", () => {
+    expect(formatAgoIST(new Date("2026-12-16T09:00:00Z"), now)).toBe("today");
   });
 });

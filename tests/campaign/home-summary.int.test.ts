@@ -1,6 +1,6 @@
 import type { Pool } from "pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { followupAccess, homeSummary, listCampaigns } from "@/lib/campaign/queries";
+import { followupAccess, homeSummary, listCampaignRows } from "@/lib/campaign/queries";
 import { READONLY_SCOPE } from "@/lib/gmail/oauth";
 import { repQuota } from "@/lib/quota";
 import { closeDb, createMailbox, createUser, resetDb } from "../helpers/db";
@@ -225,7 +225,42 @@ describe("cancelled counts for the progress bars (Task 3 fix round 1 follow-up)"
     await message(running, mailbox, "queued");
     const row = (await homeSummary(rep)).live.find((c) => c.id === running)!;
     expect([row.messages, row.done, row.cancelled]).toEqual([3, 1, 1]);
-    const listed = (await listCampaigns(rep)).find((c) => c.id === running)!;
+    const listed = (await listCampaignRows(rep)).find((c) => c.id === running)!;
     expect([listed.messages, listed.done, listed.cancelled]).toEqual([3, 1, 1]);
+  });
+});
+
+describe("listCampaignRows (simple UI Task 6: the campaigns list's rows)", () => {
+  it("lists every status of the user's own campaigns, newest first, with counts, access and today's quota", async () => {
+    const [tpl] = await q<{ id: string }>(
+      "insert into templates (owner_id, name, subject, body_text) values ($1, 'Intro', 'Hi', 'Hello') returning id",
+      [rep],
+    );
+    const ids: string[] = [];
+    for (const status of ["draft", "scheduled", "running", "paused", "completed", "cancelled"]) {
+      ids.push(await campaign(rep, mailbox, `C ${status}`, status, { template: tpl.id }));
+      await q("update campaigns set created_at = now() - make_interval(mins => $2) where id = $1", [ids.at(-1), 100 - ids.length]);
+    }
+    await message(ids[2], mailbox, "sent", { sentAgo: "1 minute" });
+    await message(ids[2], mailbox, "queued");
+    const theirs = await campaign(other, otherMailbox, "Theirs", "running", { template: tpl.id });
+
+    const rows = await listCampaignRows(rep);
+    expect(rows.map((r) => r.status)).toEqual(["cancelled", "completed", "paused", "running", "scheduled", "draft"]);
+    expect(rows.some((r) => r.id === theirs)).toBe(false);
+    const running = rows.find((r) => r.id === ids[2])!;
+    expect(running.counts).toEqual({ sent: 1, queued: 1 });
+    expect([running.messages, running.done, running.contacts]).toEqual([2, 1, 2]);
+    expect(running.min_gap_s).toBeGreaterThan(0);
+    expect(running.window_start).toMatch(/^\d\d:\d\d$/);
+    // Delegated (createMailbox default) mailboxes are always able to send.
+    expect(running.access).toBe("ok");
+    // Same numbers as homeSummary's row for the same campaign.
+    const home = (await homeSummary(rep)).live.find((c) => c.id === ids[2])!;
+    expect(running).toEqual(home);
+  });
+
+  it("a user without campaigns gets an empty list", async () => {
+    expect(await listCampaignRows(other)).toEqual([]);
   });
 });

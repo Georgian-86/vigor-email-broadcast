@@ -10,11 +10,12 @@ import {
   FileText,
   Pause,
   Play,
+  Reply,
   Send,
   type LucideIcon,
 } from "lucide-react";
-import type { CampaignStatus, MessageStatus } from "@/lib/db/types";
-import { CAMPAIGN_STATUS, MESSAGE_STATUS } from "@/lib/copy/plain";
+import type { CampaignStatus, ContactStatus, MessageStatus } from "@/lib/db/types";
+import { CAMPAIGN_STATUS, CONTACT_STATUS, MESSAGE_STATUS } from "@/lib/copy/plain";
 import { Badge, type BadgeTone } from "./badge";
 import { Tooltip } from "./tooltip";
 
@@ -41,6 +42,15 @@ const CAMPAIGN: Record<CampaignStatus, Spec> = {
   cancelled: { label: CAMPAIGN_STATUS.cancelled, tone: "neutral", Icon: Ban },
 };
 
+/** A contact's team-wide state (contacts list, simple UI Task 6). */
+const CONTACT: Record<ContactStatus, Spec> = {
+  new: { label: CONTACT_STATUS.new, tone: "neutral", Icon: Clock },
+  contacted: { label: CONTACT_STATUS.contacted, tone: "info", Icon: Send },
+  replied: { label: CONTACT_STATUS.replied, tone: "success", Icon: Reply },
+  bounced: { label: CONTACT_STATUS.bounced, tone: "danger", Icon: CircleAlert },
+  unsubscribed: { label: CONTACT_STATUS.unsubscribed, tone: "neutral", Icon: Ban },
+};
+
 /** Statuses that need explaining: a rep has to act on these, so the badge carries the help text. */
 const HELP_STATUSES: ReadonlySet<MessageStatus> = new Set(["unknown", "failed"]);
 
@@ -52,10 +62,12 @@ export type StatusBadgeProps =
       help?: boolean;
       className?: string;
     }
-  | { kind: "campaign"; status: CampaignStatus; className?: string };
+  | { kind: "campaign"; status: CampaignStatus; className?: string }
+  | { kind: "contact"; status: ContactStatus; className?: string };
 
 export function StatusBadge(props: StatusBadgeProps) {
-  const spec = props.kind === "message" ? MESSAGE[props.status] : CAMPAIGN[props.status];
+  const spec =
+    props.kind === "message" ? MESSAGE[props.status] : props.kind === "contact" ? CONTACT[props.status] : CAMPAIGN[props.status];
   const { Icon } = spec;
   const badge = (
     <Badge tone={spec.tone} className={props.className} icon={<Icon size={14} strokeWidth={1.75} aria-hidden />}>

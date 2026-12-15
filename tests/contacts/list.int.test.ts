@@ -46,6 +46,17 @@ describe("listContacts", () => {
     expect(rows[1].created_at).toBeInstanceOf(Date);
   });
 
+  it("carries each contact's status for the list's Status column (simple UI Task 6)", async () => {
+    const id = await addContact("replied@acme.com");
+    await addContact("fresh@acme.com");
+    await pool.query("update contacts set status = 'replied' where id = $1", [id]);
+    const { rows } = await listContacts(rita, 1, "");
+    expect(Object.fromEntries(rows.map((r) => [r.email, r.status]))).toEqual({
+      "replied@acme.com": "replied",
+      "fresh@acme.com": "new",
+    });
+  });
+
   it("RLS: runs as the user, so an account without a profile sees nothing", async () => {
     await addContact("a@acme.com");
     expect((await listContacts(rita, 1, "")).total).toBe(1);

@@ -116,7 +116,7 @@ export function AddContactsForm({
           <Button asChild variant="ghost" size="sm">
             <Link href={`/contacts/import?campaign=${campaignId}`}>
               <Upload {...ICON} />
-              Upload a CSV
+              Upload a list
             </Link>
           </Button>
         }
@@ -124,15 +124,23 @@ export function AddContactsForm({
       <RecentContactsPanel contactIds={recentSelected} />
       <UnknownAck count={unknownSelected.length} ack={ack} onAck={setAck} />
       <WizardFooter back={{ href: back, label: "Back to campaign" }}>
-        <Button
-          variant="primary"
-          icon={<UserPlus {...ICON} />}
-          disabled={selected.size === 0 || blocked}
-          loading={busy}
-          onClick={add}
-        >
-          Add {selected.size} {selected.size === 1 ? "contact" : "contacts"}
-        </Button>
+        <div className="flex flex-col items-end gap-1 max-sm:items-stretch">
+          <Button
+            variant="primary"
+            icon={<UserPlus {...ICON} />}
+            disabled={selected.size === 0 || blocked}
+            aria-describedby={selected.size === 0 ? "add-people-hint" : undefined}
+            loading={busy}
+            onClick={add}
+          >
+            Add {selected.size} {selected.size === 1 ? "person" : "people"}
+          </Button>
+          {selected.size === 0 && (
+            <p id="add-people-hint" className="text-xs text-muted">
+              Pick at least one person.
+            </p>
+          )}
+        </div>
       </WizardFooter>
     </section>
   );

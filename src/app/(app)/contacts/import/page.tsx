@@ -5,7 +5,7 @@ import { ImportFlow } from "./import-flow";
 // Server actions on this page share its budget; the MX check is capped well inside it.
 export const maxDuration = 60;
 
-export const metadata = { title: "Import contacts" };
+export const metadata = { title: "Add contacts" };
 
 export default async function ImportContactsPage({
   searchParams,
@@ -17,8 +17,8 @@ export default async function ImportContactsPage({
   return (
     <>
       <PageHeader
-        title="Import contacts"
-        description="Upload a CSV or XLSX of prospects. We check each address against your team's history and the suppression list before anything is saved."
+        title="Add contacts"
+        description="Upload a .csv or .xlsx file. We skip anyone on the do-not-email list or already emailed by your team."
       />
       <ImportFlow campaignId={campaign} />
     </>

@@ -3,20 +3,23 @@
 import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Copy, Plus, Send, X } from "lucide-react";
+import { Copy, Info, Plus, Send, X } from "lucide-react";
 import { AttachmentsSection } from "@/components/templates/attachments-section";
 import { LintPanel } from "@/components/templates/lint-panel";
 import { TemplatePreview, type PreviewContact } from "@/components/templates/template-preview";
 import { Button } from "@/components/ui/button";
 import { Callout } from "@/components/ui/callout";
+import { Disclosure } from "@/components/ui/disclosure";
 import { Dropzone, type DropzoneState } from "@/components/ui/dropzone";
 import { Field } from "@/components/ui/field";
 import { ICON } from "@/components/ui/icon";
 import { Input } from "@/components/ui/input";
 import { TemplateEditor } from "@/components/ui/template-editor";
+import { Tooltip } from "@/components/ui/tooltip";
 import type { TemplateAttachment } from "@/lib/attachments/upload";
 import { useToast } from "@/components/ui/toast";
 import { htmlPolicyViolations } from "@/lib/template/html-policy";
+import { INSERT_CHIPS, insertPlaceholder, type InsertKey } from "@/lib/template/insert";
 import { lintTemplate } from "@/lib/template/lint";
 import { TEMPLATE_LIMITS, utf8Bytes, validateTemplate, type TemplateField, type TemplateFieldErrors } from "@/lib/template/validate";
 import { duplicateTemplateAction, saveTemplateAction } from "../actions";
@@ -24,6 +27,18 @@ import { duplicateTemplateAction, saveTemplateAction } from "../actions";
 type Draft = { id: string; name: string; subject: string; body_text: string; body_html: string | null };
 
 const kb = (bytes: number) => (bytes < 1024 ? `${bytes} B` : `${(bytes / 1024).toFixed(1)} KB`);
+
+/** Size counters show only once a body is 75% of the way to the 20 KB cap (simple UI Task 6). */
+const LONG_AT = 0.75;
+const longNote = (bytes: number) =>
+  bytes >= TEMPLATE_LIMITS.bodyBytes * LONG_AT ? `This email is getting long (${kb(bytes)} of 20 KB).` : undefined;
+const join = (...parts: (string | undefined)[]) => parts.filter(Boolean).join(" ");
+
+/** The formatting tooltip: the full allowed list the editor's one line stands for (html-policy.ts). */
+const FORMATTING_HELP =
+  "Allowed: paragraphs, line breaks, bold, italics, underline, lists, headings, quotes, div, span, tables and links. " +
+  "No images, styles or classes, because they can track opens. Links need https://, http:// or mailto:. " +
+  "Plain text alone usually lands better.";
 
 /** Rough plain-text version of uploaded HTML, as a starting point the rep then edits. */
 function htmlToText(html: string): string {
@@ -69,6 +84,27 @@ export function TemplateForm({
   const [drop, setDrop] = React.useState<DropzoneState>({ status: "idle" });
   const [duplicating, setDuplicating] = React.useState(false);
   const locked = liveCampaigns > 0;
+  const message = React.useRef<HTMLTextAreaElement>(null);
+  /** Before the Message box has been used, a chip adds at the end rather than at position 0. */
+  const messageUsed = React.useRef(false);
+  const [caret, setCaret] = React.useState<number | null>(null);
+
+  // After an Insert chip: focus the Message box with the cursor just after the new placeholder.
+  React.useLayoutEffect(() => {
+    if (caret == null || !message.current) return;
+    message.current.focus();
+    message.current.setSelectionRange(caret, caret);
+    setCaret(null);
+  }, [caret]);
+
+  function insert(key: InsertKey) {
+    const el = message.current;
+    const at = el && messageUsed.current ? { start: el.selectionStart, end: el.selectionEnd } : text.length;
+    const next = insertPlaceholder(text, at, key);
+    messageUsed.current = true;
+    setText(next.text);
+    setCaret(next.cursor);
+  }
 
   const bodyHtml = withHtml ? html : null;
   const v = validateTemplate({ name, subject, body_text: text, body_html: bodyHtml });
@@ -112,8 +148,8 @@ export function TemplateForm({
         status: "done",
         fileName: file.name,
         detail: isHtml
-          ? "Loaded into the HTML version. Check the plain-text version below."
-          : "Loaded into the plain-text version.",
+          ? "Loaded into the formatted version. Check the message below."
+          : "Loaded into the message.",
       });
     } catch {
       setDrop({ status: "error", message: "We could not read that file. Save it as .txt, .md or .html and try again." });
@@ -133,7 +169,7 @@ export function TemplateForm({
       toast({ title: "Copy created", description: "Edit the copy, then pick it in your next campaign.", tone: "success" });
       router.push(`/templates/${res.id}`);
     } catch {
-      setError("We could not duplicate the template. Try again in a moment.");
+      setError("We could not make a copy. Try again in a moment.");
     } finally {
       setDuplicating(false);
     }
@@ -153,12 +189,12 @@ export function TemplateForm({
         setError(res.error ?? "Some fields need attention. Fix them and save again.");
         return;
       }
-      toast({ title: "Template saved", tone: "success" });
+      toast({ title: "Saved", tone: "success" });
       if (!template && returnTo) router.push(returnTo);
       else if (!template) router.replace(`/templates/${res.id}`);
       else router.refresh();
     } catch {
-      setError("We could not save the template. Try again in a moment.");
+      setError("We could not save the email. Try again in a moment.");
     } finally {
       setBusy(false);
     }
@@ -166,7 +202,7 @@ export function TemplateForm({
 
   return (
     <div className="grid grid-cols-1 gap-8 xl:grid-cols-2">
-      <form onSubmit={save} noValidate className="flex min-w-0 flex-col gap-6" aria-label="Template">
+      <form onSubmit={save} noValidate className="flex min-w-0 flex-col gap-6" aria-label="Email">
         {error && (
           <Callout tone="danger" title="Not saved">
             {error}
@@ -175,10 +211,13 @@ export function TemplateForm({
         {locked && (
           <Callout
             tone="warning"
-            title={`Used by ${liveCampaigns} live ${liveCampaigns === 1 ? "campaign" : "campaigns"}. Duplicate it to make changes.`}
+            title={
+              liveCampaigns === 1 ? "A sending campaign uses this email" : `${liveCampaigns} sending campaigns use this email`
+            }
           >
-            Emails that are already queued are sent exactly as written here, so this template stays read-only
-            until those campaigns finish or are cancelled.
+            {liveCampaigns === 1
+              ? "To keep emails consistent, it can't change until that campaign finishes. Make a copy to edit."
+              : "To keep emails consistent, it can't change until those campaigns finish. Make a copy to edit."}
           </Callout>
         )}
         {!template && (
@@ -191,12 +230,13 @@ export function TemplateForm({
             tooLargeHint="Templates are capped at 20 KB once saved."
           />
         )}
-        <Field label="Name" hint="Only you see this, in lists and the campaign wizard." error={errorFor("name")}>
-          <Input value={name} onChange={(e) => setName(e.target.value)} onBlur={blur("name")} maxLength={200} readOnly={locked} />
-        </Field>
         <Field
           label="Subject"
-          hint={`${subject.trim().length} of ${TEMPLATE_LIMITS.subject} characters. Placeholders and {spintax|variants} work here too.`}
+          hint={
+            subject.trim().length >= TEMPLATE_LIMITS.subject * LONG_AT
+              ? `This subject is getting long (${subject.trim().length} of ${TEMPLATE_LIMITS.subject} characters).`
+              : undefined
+          }
           error={errorFor("subject")}
         >
           <Input
@@ -207,37 +247,88 @@ export function TemplateForm({
             readOnly={locked}
           />
         </Field>
-        <Field
-          label="Plain-text version"
-          hint={`${kb(utf8Bytes(text))} of 20 KB. Sent with every email; most prospects read this one.`}
-          error={errorFor("body_text")}
-        >
-          <TemplateEditor value={text} onValueChange={setText} onBlur={blur("body_text")} rows={10} readOnly={locked} />
+        <div className="flex flex-col gap-2">
+          {!locked && (
+            <div role="group" aria-label="Insert" className="flex flex-wrap items-center gap-2">
+              <span className="text-xs text-muted" aria-hidden>
+                Insert
+              </span>
+              {INSERT_CHIPS.map((c) => (
+                <Button
+                  key={c.key}
+                  variant="secondary"
+                  size="sm"
+                  icon={<Plus {...ICON} />}
+                  aria-label={`Insert ${c.label}`}
+                  title={c.token}
+                  onClick={() => insert(c.key)}
+                >
+                  {c.label}
+                </Button>
+              ))}
+            </div>
+          )}
+          <Field label="Message" hint={join("This is what people read.", longNote(utf8Bytes(text)))} error={errorFor("body_text")}>
+            <TemplateEditor
+              ref={message}
+              value={text}
+              onValueChange={(v) => {
+                messageUsed.current = true;
+                setText(v);
+              }}
+              onFocus={() => {
+                messageUsed.current = true;
+              }}
+              onBlur={blur("body_text")}
+              rows={10}
+              readOnly={locked}
+            />
+          </Field>
+        </div>
+        <Field label="Name — only you see this" error={errorFor("name")}>
+          <Input value={name} onChange={(e) => setName(e.target.value)} onBlur={blur("name")} maxLength={200} readOnly={locked} />
         </Field>
 
-        {withHtml ? (
-          <div className="flex flex-col gap-2">
-            <Field
-              label="HTML version"
-              optional
-              hint={`${kb(utf8Bytes(html))} of 20 KB. Simple formatting only: p, br, b, strong, i, em, u, lists, headings, blockquote, div, span, tables and links. No images, styles or classes, because they can track opens. Links need https://, http:// or mailto:. Plain text alone usually lands better.`}
-              error={errorFor("body_html")}
-            >
-              <TemplateEditor value={html} onValueChange={setHtml} onBlur={blur("body_html")} rows={8} readOnly={locked} />
-            </Field>
-            <div hidden={locked}>
-              <Button variant="ghost" size="sm" icon={<X {...ICON} />} onClick={() => setWithHtml(false)}>
-                Remove HTML version
-              </Button>
+        {(!locked || withHtml) && (
+          <Disclosure summary="Add formatting (optional)" defaultOpen={withHtml}>
+            <div className="flex flex-col gap-3">
+              <p className="flex flex-wrap items-center gap-1.5 text-xs text-muted">
+                Simple formatting only: bold, italics, lists and links.
+                <Tooltip content={FORMATTING_HELP}>
+                  <span
+                    tabIndex={0}
+                    role="img"
+                    aria-label="What formatting is allowed"
+                    className="focus-ring inline-flex cursor-help rounded-sm text-faint"
+                  >
+                    <Info {...ICON} size={14} aria-hidden />
+                  </span>
+                </Tooltip>
+              </p>
+              {withHtml ? (
+                <>
+                  <Field
+                    label="Formatted version"
+                    hint={longNote(utf8Bytes(html))}
+                    error={errorFor("body_html")}
+                  >
+                    <TemplateEditor value={html} onValueChange={setHtml} onBlur={blur("body_html")} rows={8} readOnly={locked} />
+                  </Field>
+                  <div hidden={locked}>
+                    <Button variant="ghost" size="sm" icon={<X {...ICON} />} onClick={() => setWithHtml(false)}>
+                      Remove formatting
+                    </Button>
+                  </div>
+                </>
+              ) : (
+                <div>
+                  <Button variant="ghost" icon={<Plus {...ICON} />} onClick={() => setWithHtml(true)}>
+                    Add a formatted version
+                  </Button>
+                </div>
+              )}
             </div>
-          </div>
-        ) : locked ? null : (
-          <div className="flex flex-col gap-1">
-            <Button variant="ghost" icon={<Plus {...ICON} />} onClick={() => setWithHtml(true)}>
-              Add an HTML version
-            </Button>
-            <p className="text-xs text-faint">Optional. Plain text alone is usually best for cold email.</p>
-          </div>
+          </Disclosure>
         )}
 
         <AttachmentsSection templateId={template?.id ?? null} initial={attachments} locked={locked} />
@@ -246,11 +337,11 @@ export function TemplateForm({
         <div data-sticky-actions className="flex flex-wrap items-center gap-2 max-sm:sticky max-sm:bottom-0 max-sm:z-10 max-sm:-mx-4 max-sm:border-t max-sm:border-border max-sm:bg-bg max-sm:px-4 max-sm:pt-4 max-sm:pb-safe">
           {locked ? (
             <Button variant="primary" icon={<Copy {...ICON} />} loading={duplicating} onClick={duplicate}>
-              Duplicate
+              Make a copy
             </Button>
           ) : (
             <Button type="submit" variant="primary" loading={busy}>
-              Save template
+              Save
             </Button>
           )}
           {template && (
@@ -265,9 +356,11 @@ export function TemplateForm({
       </form>
 
       <div className="flex min-w-0 flex-col gap-6 xl:sticky xl:top-8 xl:self-start">
-        <section aria-label="Deliverability checks" className="flex flex-col gap-3">
-          <h2 className="text-base font-medium text-text">Checks</h2>
-          <LintPanel issues={issues} blocking={blocking} />
+        <section aria-labelledby="spam-check-title" className="flex flex-col gap-3">
+          <h2 id="spam-check-title" className="text-base font-medium text-text">
+            Spam check
+          </h2>
+          <LintPanel issues={issues} blocking={blocking} okText="Looks good. Nothing here should land it in spam." />
         </section>
         <TemplatePreview
           subject={subject}

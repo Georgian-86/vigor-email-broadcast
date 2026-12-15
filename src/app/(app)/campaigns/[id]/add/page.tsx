@@ -5,7 +5,7 @@ import { ELIGIBLE_LIMIT, listAddableContacts } from "@/lib/campaign/draft";
 import { getCampaign } from "@/lib/campaign/queries";
 import { AddContactsForm } from "./add-contacts-form";
 
-export const metadata = { title: "Add contacts" };
+export const metadata = { title: "Add people" };
 
 /** Task 13: add more contacts to an existing campaign (drafts use the wizard's contacts step). */
 export default async function AddContactsPage({ params }: { params: Promise<{ id: string }> }) {
@@ -20,8 +20,8 @@ export default async function AddContactsPage({ params }: { params: Promise<{ id
   return (
     <>
       <PageHeader
-        title={`Add contacts to ${camp.name}`}
-        description="They get the campaign's template and are sent from the same mailbox, with the same pacing and window. Contacts already in it get a fresh email of their own."
+        title={`Add people to ${camp.name}`}
+        description="They get the same email, from the same Gmail, at the same pace."
       />
       <AddContactsForm
         campaignId={camp.id}

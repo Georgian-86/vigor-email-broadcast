@@ -1,4 +1,5 @@
 import { withService, withUser } from "@/lib/db/server";
+import type { ContactStatus } from "@/lib/db/types";
 
 export const CONTACTS_PAGE_SIZE = 50;
 
@@ -8,6 +9,8 @@ export interface ContactListRow {
   first_name: string | null;
   last_name: string | null;
   company: string | null;
+  /** Team-wide state of the address (not emailed yet, emailed, replied, bounced, unsubscribed). */
+  status: ContactStatus;
   created_at: Date;
   /** sent_at of the latest message with status 'sent' to this contact, from any rep's campaign. */
   last_contacted_at: Date | null;
@@ -34,7 +37,7 @@ export async function listContacts(
       await c.query<{ n: number }>(`select count(*)::int as n from contacts c where ${where}`, [like])
     ).rows[0].n;
     const { rows } = await c.query<Omit<ContactListRow, "last_contacted_at" | "last_contacted_by_name">>(
-      `select c.id, c.email, c.first_name, c.last_name, c.company, c.created_at
+      `select c.id, c.email, c.first_name, c.last_name, c.company, c.status, c.created_at
          from contacts c where ${where}
         order by c.created_at desc, c.email limit $2 offset $3`,
       [like, CONTACTS_PAGE_SIZE, offset],
