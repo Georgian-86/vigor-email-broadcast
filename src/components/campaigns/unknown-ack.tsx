@@ -1,6 +1,7 @@
 "use client";
 
 import { Callout } from "@/components/ui/callout";
+import { UNKNOWN_ACK } from "@/lib/copy/plain";
 
 /**
  * Task 13: selected contacts whose latest email Gmail never confirmed ('unknown') can only be
@@ -11,11 +12,8 @@ import { Callout } from "@/components/ui/callout";
 export function UnknownAck({ count, ack, onAck }: { count: number; ack: boolean; onAck: (on: boolean) => void }) {
   if (count === 0) return null;
   return (
-    <Callout
-      tone="warning"
-      title={`Gmail never confirmed the last email to ${count === 1 ? "1 selected contact" : `${count} selected contacts`}`}
-    >
-      <p>Check Sent in Gmail first: it may already have been delivered.</p>
+    <Callout tone="warning" title={UNKNOWN_ACK.title(count)}>
+      <p>{UNKNOWN_ACK.body}</p>
       <label className="mt-2 flex cursor-pointer items-center gap-2 text-text">
         <input
           type="checkbox"
@@ -23,10 +21,10 @@ export function UnknownAck({ count, ack, onAck }: { count: number; ack: boolean;
           checked={ack}
           onChange={(e) => onAck(e.target.checked)}
         />
-        I understand this may already have been delivered
+        {UNKNOWN_ACK.checkbox}
       </label>
     </Callout>
   );
 }
 
-export const UNKNOWN_TAG = { label: "Delivery unconfirmed", tone: "warning" as const };
+export const UNKNOWN_TAG = { label: UNKNOWN_ACK.tag, tone: "warning" as const };

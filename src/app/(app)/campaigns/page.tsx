@@ -4,7 +4,7 @@ import { PageHeader } from "@/components/shell/page-header";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { ICON } from "@/components/ui/icon";
-import { Meter } from "@/components/ui/meter";
+import { Meter, campaignProgressState } from "@/components/ui/meter";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { Table, TableBody, TableCell, TableEmpty, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { requireUser } from "@/lib/auth/require";
@@ -74,7 +74,14 @@ export default async function CampaignsPage() {
                   <TableCell className="w-56 max-sm:hidden">
                     {c.messages > 0 ? (
                       <div className="flex items-center gap-3">
-                        <Meter value={c.done} max={c.messages} label={`${c.name} progress`} className="w-24" />
+                        <Meter
+                          value={c.done}
+                          max={c.messages}
+                          label={`${c.name} progress`}
+                          tone="progress"
+                          state={campaignProgressState(c.status)}
+                          className="w-24"
+                        />
                         <span className="tabular font-mono text-xs text-muted">
                           {c.done} / {c.messages}
                         </span>

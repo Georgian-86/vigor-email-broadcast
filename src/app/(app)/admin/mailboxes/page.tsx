@@ -1,6 +1,7 @@
 import { CircleCheck, CircleDashed, Inbox, TriangleAlert } from "lucide-react";
 import { PageHeader } from "@/components/shell/page-header";
 import { Callout } from "@/components/ui/callout";
+import { TEST_MODE } from "@/lib/copy/plain";
 import { EmptyState } from "@/components/ui/empty-state";
 import { ICON } from "@/components/ui/icon";
 import { Table, TableBody, TableCell, TableEmpty, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -36,8 +37,8 @@ export default async function MailboxesPage() {
         actions={mailboxes.length > 0 ? add : undefined}
       />
       {!sendingEnabled && (
-        <Callout tone="info" title="Sending is off in this environment">
-          Connection tests build and check the message but do not reach Gmail. Only production delivers.
+        <Callout tone="info" title={TEST_MODE.title}>
+          {TEST_MODE.body} Connection tests build and check the message but don&apos;t reach Gmail.
         </Callout>
       )}
       <Table>

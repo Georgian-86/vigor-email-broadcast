@@ -14,40 +14,61 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import type { CampaignStatus, MessageStatus } from "@/lib/db/types";
+import { CAMPAIGN_STATUS, MESSAGE_STATUS } from "@/lib/copy/plain";
 import { Badge, type BadgeTone } from "./badge";
+import { Tooltip } from "./tooltip";
 
 type Spec = { label: string; tone: BadgeTone; Icon: LucideIcon };
 
 // Color is never the only signal: every status pairs a tone with an icon and a word.
+// The words come from the plain-language copy module; internal status names never show.
 const MESSAGE: Record<MessageStatus, Spec> = {
-  queued: { label: "Queued", tone: "neutral", Icon: Clock },
-  sending: { label: "Sending", tone: "info", Icon: Send },
-  sent: { label: "Sent", tone: "success", Icon: Check },
-  drafted: { label: "Drafted", tone: "info", Icon: FileText },
-  failed: { label: "Failed", tone: "danger", Icon: CircleAlert },
-  cancelled: { label: "Cancelled", tone: "neutral", Icon: Ban },
-  unknown: { label: "Unknown", tone: "warning", Icon: CircleHelp },
+  queued: { label: MESSAGE_STATUS.queued.label, tone: "neutral", Icon: Clock },
+  sending: { label: MESSAGE_STATUS.sending.label, tone: "info", Icon: Send },
+  sent: { label: MESSAGE_STATUS.sent.label, tone: "success", Icon: Check },
+  drafted: { label: MESSAGE_STATUS.drafted.label, tone: "info", Icon: FileText },
+  failed: { label: MESSAGE_STATUS.failed.label, tone: "danger", Icon: CircleAlert },
+  cancelled: { label: MESSAGE_STATUS.cancelled.label, tone: "neutral", Icon: Ban },
+  unknown: { label: MESSAGE_STATUS.unknown.label, tone: "warning", Icon: CircleHelp },
 };
 
 const CAMPAIGN: Record<CampaignStatus, Spec> = {
-  draft: { label: "Draft", tone: "neutral", Icon: FilePen },
-  scheduled: { label: "Scheduled", tone: "info", Icon: CalendarClock },
-  running: { label: "Running", tone: "success", Icon: Play },
-  paused: { label: "Paused", tone: "warning", Icon: Pause },
-  completed: { label: "Completed", tone: "neutral", Icon: CheckCheck },
-  cancelled: { label: "Cancelled", tone: "neutral", Icon: Ban },
+  draft: { label: CAMPAIGN_STATUS.draft, tone: "neutral", Icon: FilePen },
+  scheduled: { label: CAMPAIGN_STATUS.scheduled, tone: "info", Icon: CalendarClock },
+  running: { label: CAMPAIGN_STATUS.running, tone: "success", Icon: Play },
+  paused: { label: CAMPAIGN_STATUS.paused, tone: "warning", Icon: Pause },
+  completed: { label: CAMPAIGN_STATUS.completed, tone: "neutral", Icon: CheckCheck },
+  cancelled: { label: CAMPAIGN_STATUS.cancelled, tone: "neutral", Icon: Ban },
 };
 
+/** Statuses that need explaining: a rep has to act on these, so the badge carries the help text. */
+const HELP_STATUSES: ReadonlySet<MessageStatus> = new Set(["unknown", "failed"]);
+
 export type StatusBadgeProps =
-  | { kind: "message"; status: MessageStatus; className?: string }
+  | {
+      kind: "message";
+      status: MessageStatus;
+      /** Show the plain-language help as a tooltip on "Check Gmail" and "Didn't send". Default true. */
+      help?: boolean;
+      className?: string;
+    }
   | { kind: "campaign"; status: CampaignStatus; className?: string };
 
 export function StatusBadge(props: StatusBadgeProps) {
   const spec = props.kind === "message" ? MESSAGE[props.status] : CAMPAIGN[props.status];
   const { Icon } = spec;
-  return (
+  const badge = (
     <Badge tone={spec.tone} className={props.className} icon={<Icon size={14} strokeWidth={1.75} aria-hidden />}>
       {spec.label}
     </Badge>
+  );
+  if (props.kind !== "message" || props.help === false || !HELP_STATUSES.has(props.status)) return badge;
+  // Focusable so keyboard and screen-reader users reach the help too; Radix links it by aria-describedby.
+  return (
+    <Tooltip content={MESSAGE_STATUS[props.status].help}>
+      <span tabIndex={0} className="focus-ring inline-flex cursor-help rounded-sm">
+        {badge}
+      </span>
+    </Tooltip>
   );
 }

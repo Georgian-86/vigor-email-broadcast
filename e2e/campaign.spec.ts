@@ -241,7 +241,7 @@ for (const theme of THEMES) {
       await settle(page);
       await shot(page, `templates-list-${theme}`, false);
       await page.goto("/campaigns");
-      await expect(page.getByRole("row", { name: /Q1 studio outreach.*Running/ })).toContainText("3 / 6");
+      await expect(page.getByRole("row", { name: /Q1 studio outreach.*Sending/ })).toContainText("3 / 6");
       await settle(page);
       await shot(page, `campaigns-list-${theme}`, false);
     });
@@ -253,7 +253,7 @@ for (const theme of THEMES) {
         await expect(page.locator('[aria-current="step"]')).toContainText(new RegExp(s, "i"));
         if (s === "contacts") await expect(page.getByText(/^5 of \d+ selected$/)).toBeVisible();
         if (s === "review") {
-          await expect(page.getByText("Sending is off in this environment")).toBeVisible();
+          await expect(page.getByText("Test mode: no real emails go out here")).toBeVisible();
           // I2: one figure for the start day. The draft starts 4 Jan 2027, past the warm-up ramp.
           const cap = page.locator("dl, div").filter({ has: page.getByText("Cap on start day", { exact: true }) }).last();
           await expect(cap).toContainText("100");
@@ -271,8 +271,8 @@ for (const theme of THEMES) {
       await page.goto(`/campaigns/${seeded.live}`);
       await expect(page.getByRole("heading", { name: "Q1 studio outreach" })).toBeVisible();
       await expect(page.getByRole("row", { name: /IST/ }).first()).toBeVisible(); // times are always IST
-      await expect(page.locator("main header").getByText("Running", { exact: true })).toBeVisible();
-      await expect(page.getByRole("row", { name: /Failed 1/ })).toBeVisible();
+      await expect(page.locator("main header").getByText("Sending", { exact: true })).toBeVisible();
+      await expect(page.getByRole("row", { name: /Didn.t send 1/ })).toBeVisible();
       await expect(page.getByText("Gmail refused the message")).toBeVisible();
       await settle(page);
       await shot(page, `campaign-detail-${theme}`);
@@ -395,7 +395,7 @@ test.describe("end to end", () => {
 
     // Review
     await expect(page.locator('[aria-current="step"]')).toContainText("Review");
-    await expect(page.getByText("Sending is off in this environment")).toBeVisible();
+    await expect(page.getByText("Test mode: no real emails go out here")).toBeVisible();
     const stats = page.getByRole("region", { name: "Review" });
     // Starts 1 Feb 2027, after the ramp: the cap shown is that day's, the same one the ETA uses (I2).
     await expect(stats.getByText("Warm-up finished by then")).toBeVisible();
@@ -428,7 +428,7 @@ test.describe("end to end", () => {
     await expect(page.locator("main header").getByText("Scheduled", { exact: true })).toBeVisible();
     await page.getByRole("button", { name: "Cancel campaign" }).click();
     await page.getByRole("alertdialog").getByRole("button", { name: "Cancel campaign" }).click();
-    await expect(page.locator("main header").getByText("Cancelled", { exact: true })).toBeVisible();
+    await expect(page.locator("main header").getByText("Stopped", { exact: true })).toBeVisible();
     await expect
       .poll(async () =>
         (
@@ -513,7 +513,7 @@ test.describe("end to end", () => {
     await page.goto(`/campaigns/${id}`);
     await page.getByRole("button", { name: "Cancel campaign" }).click();
     await page.getByRole("alertdialog").getByRole("button", { name: "Cancel campaign" }).click();
-    await expect(page.locator("main header").getByText("Cancelled", { exact: true })).toBeVisible();
+    await expect(page.locator("main header").getByText("Stopped", { exact: true })).toBeVisible();
   });
 
   test("review lists contacts that would render with a blank", async ({ page }) => {

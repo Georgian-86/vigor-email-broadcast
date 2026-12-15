@@ -261,7 +261,7 @@ test("wizard → review: follow-ups are optional, default to days 1, 3, 7 and 9,
   // Leave the contacts free.
   await page.getByRole("button", { name: "Cancel campaign" }).click();
   await page.getByRole("alertdialog").getByRole("button", { name: "Cancel campaign" }).click();
-  await expect(page.locator("main header").getByText("Cancelled", { exact: true })).toBeVisible();
+  await expect(page.locator("main header").getByText("Stopped", { exact: true })).toBeVisible();
   await expect(page.getByText("This campaign was cancelled, so its follow-ups cannot change.")).toBeVisible();
 });
 

@@ -97,7 +97,7 @@ for (const theme of THEMES) {
       await expect(page.getByRole("heading", { name: "Mailboxes", level: 1 })).toBeVisible();
       await expect(page.getByRole("row", { name: new RegExp(`${MAYA_BOX}.*Warming up`) })).toContainText("/ 40");
       await expect(page.getByRole("row", { name: new RegExp(`${RAVI_BOX}.*Active`) })).toContainText("/ 100");
-      await expect(page.getByText("Sending is off in this environment")).toBeVisible();
+      await expect(page.getByText("Test mode: no real emails go out here")).toBeVisible();
       // Carry-over 2: the sidebar shows the signed-in rep's own sent-today against today's cap.
       const quota = page.getByRole("region", { name: "Sending quota" });
       await expect(quota).toContainText("Sent today");

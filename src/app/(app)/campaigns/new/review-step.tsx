@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { AttachmentList } from "@/components/templates/template-preview";
 import { Callout } from "@/components/ui/callout";
+import { TEST_MODE } from "@/lib/copy/plain";
 import { Stat, StatGroup } from "@/components/ui/stat";
 import { ATTACHMENT_WARNING } from "@/lib/attachments/limits";
 import { estimateSchedule } from "@/lib/campaign/eta";
@@ -164,9 +165,8 @@ export function ReviewStep({
 
       <div className="flex max-w-3xl flex-col gap-3">
         {!sendingEnabled && (
-          <Callout tone="info" title="Sending is off in this environment">
-            Messages will be recorded as {camp.mode === "draft" ? "drafted" : "sent"} on schedule, but nothing is
-            delivered to Gmail. Only production delivers.
+          <Callout tone="info" title={TEST_MODE.title}>
+            {TEST_MODE.body}
           </Callout>
         )}
         {camp.template && camp.template.attachments.length > 0 && (

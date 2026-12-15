@@ -3,9 +3,10 @@ import { notFound, redirect } from "next/navigation";
 import { Inbox } from "lucide-react";
 import { PageHeader } from "@/components/shell/page-header";
 import { Callout } from "@/components/ui/callout";
+import { TEST_MODE } from "@/lib/copy/plain";
 import { EmptyState } from "@/components/ui/empty-state";
 import { ICON } from "@/components/ui/icon";
-import { Meter } from "@/components/ui/meter";
+import { Meter, campaignProgressState } from "@/components/ui/meter";
 import { Stat, StatGroup } from "@/components/ui/stat";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { Table, TableBody, TableCell, TableEmpty, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -77,9 +78,8 @@ export default async function CampaignPage({ params }: { params: Promise<{ id: s
       />
 
       {live && !sendingEnabled && (
-        <Callout tone="info" title="Sending is off in this environment">
-          Messages are recorded as {camp.mode === "draft" ? "drafted" : "sent"} on schedule, but nothing reaches Gmail.
-          Only production delivers.
+        <Callout tone="info" title={TEST_MODE.title}>
+          {TEST_MODE.body}
         </Callout>
       )}
       {camp.attachmentFailures > 0 && (
@@ -111,7 +111,15 @@ export default async function CampaignPage({ params }: { params: Promise<{ id: s
           <Stat label="Queued" value={String(n("queued") + n("sending"))} sub={queuedNote(camp, now)} />
           <Stat label="Needs attention" value={String(attention)} sub={attention ? "Failed or unconfirmed" : "None so far"} />
         </StatGroup>
-        {total > 0 && <Meter value={done} max={total} label="Campaign progress" />}
+        {total > 0 && (
+          <Meter
+            value={done}
+            max={total}
+            label="Campaign progress"
+            tone="progress"
+            state={campaignProgressState(camp.status)}
+          />
+        )}
       </section>
 
       <FollowupsPanel

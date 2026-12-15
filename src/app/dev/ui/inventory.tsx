@@ -278,6 +278,18 @@ export function UiInventory() {
             <Meter className="max-w-xs" value={31} max={70} label="Sent today" paused />
             <span className="tabular font-mono text-sm text-muted">31 / 70</span>
           </Row>
+          <Row label="Progress, sending">
+            <Meter className="max-w-xs" value={12} max={17} label="Campaign progress" tone="progress" state="active" />
+            <span className="tabular font-mono text-sm text-muted">12 / 17</span>
+          </Row>
+          <Row label="Progress, finished">
+            <Meter className="max-w-xs" value={17} max={17} label="Campaign progress" tone="progress" state="done" />
+            <span className="tabular font-mono text-sm text-muted">17 / 17</span>
+          </Row>
+          <Row label="Progress, stopped">
+            <Meter className="max-w-xs" value={9} max={17} label="Campaign progress" tone="progress" state="stopped" />
+            <span className="tabular font-mono text-sm text-muted">9 / 17</span>
+          </Row>
         </Panel>
       </Section>
 
