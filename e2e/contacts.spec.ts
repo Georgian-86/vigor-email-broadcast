@@ -85,6 +85,8 @@ test("sidebar -> Contacts renders the list (no 404), with search and the Add con
   const amara = page.getByRole("row", { name: new RegExp(A.replace(/\./g, "\\.")) });
   await expect(amara).toContainText("Amara Okafor");
   await expect(amara).toContainText("Brightwell Media");
+  // The added date sits on the company line, visible without hover.
+  await expect(amara).toContainText("Added today");
   await expect(amara).toContainText("Never");
   const kenji = page.getByRole("row", { name: new RegExp(B.replace(/\./g, "\\.")) });
   // "Last emailed" reads relative ("5 days ago by Jonas Berg"); the exact date is its title.

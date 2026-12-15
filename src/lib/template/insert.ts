@@ -2,14 +2,17 @@ import { highlightSegments } from "./highlight";
 
 /**
  * The template editor's "Insert" chips (simple UI Task 6). Each puts a placeholder at the cursor,
- * with a friendly fallback where a blank would read badly, so the existing lint stays quiet.
+ * always in the fallback form: every one of these fields is optional at import (only email is
+ * required), and a bare `{{field}}` with no value is an unresolved placeholder that blocks
+ * scheduling (checkRender). First name and company get a friendly fallback; last name gets an
+ * empty one (`{{last_name|}}`), because no word reads well in its place.
  */
 export type InsertKey = "first_name" | "company" | "last_name";
 
 export const INSERT_CHIPS: { key: InsertKey; label: string; token: string }[] = [
   { key: "first_name", label: "First name", token: "{{first_name|there}}" },
   { key: "company", label: "Company", token: "{{company|your team}}" },
-  { key: "last_name", label: "Last name", token: "{{last_name}}" },
+  { key: "last_name", label: "Last name", token: "{{last_name|}}" },
 ];
 
 const TOKEN: Record<InsertKey, string> = Object.fromEntries(INSERT_CHIPS.map((c) => [c.key, c.token])) as Record<

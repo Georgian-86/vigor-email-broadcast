@@ -221,7 +221,7 @@ describe("finalizeAttachment", () => {
 describe("fromDb (0012 trigger refusals)", () => {
   it("maps template_locked to its own copy constant, not a rewritten count (review M7)", () => {
     expect(() => fromDb(new Error("template_locked"))).toThrow(
-      expect.objectContaining({ code: "locked", message: "Used by a live campaign. Duplicate it to make changes." }),
+      expect.objectContaining({ code: "locked", message: "Used by a live campaign. Make a copy to edit it." }),
     );
     expect(() => fromDb(new Error("other"))).toThrow("other");
   });

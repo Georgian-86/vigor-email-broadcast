@@ -233,8 +233,10 @@ for (const theme of THEMES) {
     test("a template used by a live campaign is read-only (R28)", async ({ page }) => {
       await useTheme(page, theme);
       await page.goto(`/templates/${seeded.liveTemplate}`);
-      await expect(page.getByText("A sending campaign uses this email")).toBeVisible();
-      await expect(page.getByText("To keep emails consistent, it can't change until that campaign finishes. Make a copy to edit.")).toBeVisible();
+      await expect(page.getByText("A live campaign uses this email")).toBeVisible();
+      await expect(
+        page.getByText("To keep emails consistent, it can't change until that campaign finishes or is stopped. Make a copy to edit."),
+      ).toBeVisible();
       await expect(page.getByLabel("Subject")).toHaveAttribute("readonly", "");
       await expect(page.getByLabel("Message", { exact: true })).toHaveAttribute("readonly", "");
       await expect(page.getByRole("button", { name: "Save", exact: true })).toHaveCount(0);
@@ -446,7 +448,9 @@ test.describe("end to end", () => {
     // Inside an existing placeholder: it goes after it, never splitting it.
     await message.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(5, 5));
     await page.getByRole("button", { name: "Insert Last name" }).click();
-    await expect(message).toHaveValue("{{first_name|there}} {{last_name}}, hello from {{company|your team}}");
+    await expect(message).toHaveValue("{{first_name|there}} {{last_name|}}, hello from {{company|your team}}");
+    // Every chip has a fallback, so a contact without the field never blocks scheduling.
+    await expect(page.getByRole("region", { name: "Spam check" })).not.toContainText("has no fallback");
   });
 
   test("the wizard schedules a campaign; pause, resume and cancel work", async ({ page }) => {

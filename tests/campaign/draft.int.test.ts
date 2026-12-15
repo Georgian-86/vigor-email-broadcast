@@ -287,7 +287,7 @@ describe("templates in use are locked (R28)", () => {
     await inCampaign(id, status);
     const err = await saveTemplate(rep, { ...TPL, id, subject: "Changed" }).catch((e) => e);
     expect(err).toBeInstanceOf(TemplateLocked);
-    expect(err.message).toBe("Used by 1 live campaign. Duplicate it to make changes.");
+    expect(err.message).toBe("Used by 1 live campaign. Make a copy to edit it.");
     expect((await q<{ subject: string }>("select subject from templates where id = $1", [id]))[0].subject).toBe(TPL.subject);
   });
 

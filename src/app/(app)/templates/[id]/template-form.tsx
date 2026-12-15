@@ -212,12 +212,12 @@ export function TemplateForm({
           <Callout
             tone="warning"
             title={
-              liveCampaigns === 1 ? "A sending campaign uses this email" : `${liveCampaigns} sending campaigns use this email`
+              liveCampaigns === 1 ? "A live campaign uses this email" : `${liveCampaigns} live campaigns use this email`
             }
           >
             {liveCampaigns === 1
-              ? "To keep emails consistent, it can't change until that campaign finishes. Make a copy to edit."
-              : "To keep emails consistent, it can't change until those campaigns finish. Make a copy to edit."}
+              ? "To keep emails consistent, it can't change until that campaign finishes or is stopped. Make a copy to edit."
+              : "To keep emails consistent, it can't change until those campaigns finish or are stopped. Make a copy to edit."}
           </Callout>
         )}
         {!template && (

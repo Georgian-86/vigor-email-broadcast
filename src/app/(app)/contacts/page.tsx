@@ -88,13 +88,18 @@ export default async function ContactsPage({
             rows.map((r) => {
               const name = [r.first_name, r.last_name].filter(Boolean).join(" ");
               return (
-                // "Added" is not a column any more (simple UI Task 6): its date is the row's hover title.
-                <TableRow key={r.id} title={`Added ${formatDateIST(r.created_at)}`}>
+                <TableRow key={r.id}>
                   <TableCell primary className="max-w-64">
                     <span className={name ? "block truncate text-text" : "block truncate text-faint"}>
                       {name || "No name"}
                     </span>
-                    {r.company && <span className="block truncate text-xs text-muted">{r.company}</span>}
+                    {/* "Added" is not a column any more (simple UI Task 6): it shares the company's quiet line. */}
+                    <span className="block truncate text-xs text-muted">
+                      {r.company && <>{r.company} · </>}
+                      <span className="text-faint" title={formatDateIST(r.created_at)}>
+                        Added {formatAgoIST(r.created_at, now)}
+                      </span>
+                    </span>
                   </TableCell>
                   <TableCell label="Email" mono className="max-w-72 truncate">
                     {r.email}

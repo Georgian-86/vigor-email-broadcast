@@ -9,7 +9,7 @@ describe("insertPlaceholder", () => {
   it("inserts each chip's token at the cursor and moves the cursor after it", () => {
     expect(insertPlaceholder("Hi ,", 3, "first_name")).toEqual({ text: "Hi {{first_name|there}},", cursor: 23 });
     expect(insertPlaceholder("About ", 6, "company")).toEqual({ text: "About {{company|your team}}", cursor: 27 });
-    expect(insertPlaceholder("", 0, "last_name")).toEqual({ text: "{{last_name}}", cursor: 13 });
+    expect(insertPlaceholder("", 0, "last_name")).toEqual({ text: "{{last_name|}}", cursor: 14 });
   });
 
   it("adds a space when the token would touch a word", () => {
@@ -53,11 +53,16 @@ describe("insertPlaceholder", () => {
         }
   });
 
-  it("chips with a fallback render without a value; last name has none", () => {
+  it("every chip renders for a contact without that field: nothing is left unresolved (fix round 1)", () => {
     const first = insertPlaceholder("", 0, "first_name").text;
     expect(renderTemplate(first, {}, { seed: "s" })).toMatchObject({ output: "there", missing: [] });
     const company = insertPlaceholder("", 0, "company").text;
     expect(renderTemplate(company, {}, { seed: "s" })).toMatchObject({ output: "your team", missing: [] });
+    const last = insertPlaceholder("Hi Ana ,", 7, "last_name").text;
+    expect(last).toBe("Hi Ana {{last_name|}},");
+    expect(renderTemplate(last, { last_name: "" }, { seed: "s" })).toMatchObject({ output: "Hi Ana ,", missing: [] });
+    expect(renderTemplate(last, {}, { seed: "s" })).toMatchObject({ missing: [] });
+    for (const c of INSERT_CHIPS) expect(c.token).toMatch(/^\{\{[a-z_]+\|[^{}]*\}\}$/);
     expect(INSERT_CHIPS.map((c) => c.label)).toEqual(["First name", "Company", "Last name"]);
   });
 });
