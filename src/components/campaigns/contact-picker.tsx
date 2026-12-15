@@ -28,10 +28,13 @@ function Checkbox(props: React.InputHTMLAttributes<HTMLInputElement> & { indeter
   React.useEffect(() => {
     if (ref.current) ref.current.indeterminate = !!indeterminate;
   }, [indeterminate]);
-  // The label is the touch target: 44px on phones (simple UI Task 5). It stops the click so a row's
-  // own click-to-toggle does not undo it.
+  // On phones the label is a 44px touch target (simple UI Task 5); on desktop it adds no box. It
+  // stops the click so a row's own click-to-toggle does not undo it.
   return (
-    <label className="flex size-11 cursor-pointer items-center justify-center sm:size-8" onClick={(e) => e.stopPropagation()}>
+    <label
+      className="cursor-pointer max-sm:flex max-sm:size-11 max-sm:items-center max-sm:justify-center sm:contents"
+      onClick={(e) => e.stopPropagation()}
+    >
       <input ref={ref} type="checkbox" className="focus-ring size-4 cursor-pointer rounded-sm accent-accent" {...rest} />
     </label>
   );
@@ -107,7 +110,7 @@ export function ContactPicker({
       <Table>
         <TableHeader>
           <TableRow>
-            <TableHead className="w-10 px-2">
+            <TableHead className="w-10 max-sm:px-2">
               <Checkbox
                 aria-label={allFiltered ? "Clear the listed contacts" : "Select the listed contacts"}
                 checked={allFiltered}
@@ -132,7 +135,7 @@ export function ContactPicker({
               const on = selected.has(c.id);
               return (
                 <TableRow key={c.id} selected={on} onClick={() => toggle(c.id)} className="cursor-pointer">
-                  <TableCell className="w-10 px-2">
+                  <TableCell className="w-10 max-sm:px-2">
                     <Checkbox
                       aria-label={`Select ${c.email}`}
                       checked={on}

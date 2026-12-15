@@ -54,8 +54,8 @@ export default async function ContactsPage({
         <TableHeader>
           <TableRow>
             <TableHead>Email</TableHead>
-            <TableHead className="max-sm:hidden">Name</TableHead>
-            <TableHead className="max-md:hidden">Company</TableHead>
+            <TableHead>Name</TableHead>
+            <TableHead>Company</TableHead>
             <TableHead className="max-lg:hidden">Added</TableHead>
             <TableHead>Last contacted</TableHead>
           </TableRow>
@@ -82,10 +82,10 @@ export default async function ContactsPage({
                   <TableCell mono className="max-w-72 truncate">
                     {r.email}
                   </TableCell>
-                  <TableCell label="Name" className="max-w-48 truncate max-sm:hidden">
+                  <TableCell label="Name" className="max-w-48 truncate">
                     {name || <span className="text-faint">—</span>}
                   </TableCell>
-                  <TableCell label="Company" className="max-w-48 truncate text-muted max-md:hidden">
+                  <TableCell label="Company" className="max-w-48 truncate text-muted">
                     {r.company || <span className="text-faint">—</span>}
                   </TableCell>
                   <TableCell label="Added" hideOnMobile mono className="text-xs whitespace-nowrap text-muted max-lg:hidden">

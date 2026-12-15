@@ -35,10 +35,10 @@ export default async function TemplatesPage() {
         <TableHeader>
           <TableRow>
             <TableHead>Name</TableHead>
-            <TableHead className="max-md:hidden">Subject</TableHead>
-            <TableHead className="max-sm:hidden">Format</TableHead>
-            <TableHead numeric className="max-sm:hidden">Campaigns</TableHead>
-            <TableHead className="max-md:hidden">Created</TableHead>
+            <TableHead>Subject</TableHead>
+            <TableHead>Format</TableHead>
+            <TableHead numeric>Campaigns</TableHead>
+            <TableHead>Created</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
@@ -70,16 +70,16 @@ export default async function TemplatesPage() {
                     )}
                   </div>
                 </TableCell>
-                <TableCell label="Subject" className="max-w-96 truncate text-muted max-md:hidden">
+                <TableCell label="Subject" className="max-w-96 truncate text-muted">
                   {t.subject}
                 </TableCell>
-                <TableCell label="Format" className="max-sm:hidden">
+                <TableCell label="Format">
                   <Badge>{t.has_html ? "Text and HTML" : "Plain text"}</Badge>
                 </TableCell>
-                <TableCell label="Campaigns" numeric className="max-sm:hidden">
+                <TableCell label="Campaigns" numeric>
                   {t.campaigns}
                 </TableCell>
-                <TableCell label="Created" hideOnMobile mono className="text-muted max-md:hidden">
+                <TableCell label="Created" hideOnMobile mono className="text-muted">
                   {formatDateIST(t.created_at)}
                 </TableCell>
               </TableRow>

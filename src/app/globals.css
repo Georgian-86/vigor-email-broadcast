@@ -274,6 +274,9 @@
     overflow-wrap: anywhere;
   }
   table[data-stack] > tbody > tr > td[data-label]::before {
+    /* `/ ""` gives the label empty alt text, so screen readers (which already have the column
+       header) don't hear it twice. Browsers without alt text for `content` (older Firefox) drop
+       the second declaration and keep the first: the label shows, and may be read twice. */
     content: attr(data-label);
     content: attr(data-label) / "";
     flex: none;
@@ -288,8 +291,13 @@
   }
   table[data-stack] > tbody > tr > td[data-primary],
   table[data-stack] > tbody > tr:not(:has(> td[data-primary])) > td:first-child {
+    order: -1;
     display: block;
     text-align: left;
+  }
+  table[data-stack] > tbody > tr > td[data-primary]::before,
+  table[data-stack] > tbody > tr:not(:has(> td[data-primary])) > td:first-child::before {
+    content: none;
   }
   table[data-stack] > tbody > tr > td[data-actions] {
     flex-wrap: wrap;

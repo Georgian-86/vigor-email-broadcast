@@ -60,6 +60,8 @@ function NavLink({ item, pathname, onNavigate }: { item: NavItem; pathname: stri
   const active = isActive(pathname, item.href);
   // Collapse to the icon rail is CSS-only (md:max-lg:), so server HTML and first paint are right.
   // The tooltip names the item where only the icon shows; elsewhere its content is display:none.
+  // max-md (not max-sm) on purpose: below md these links live in the phone/tablet menu sheet, so
+  // they are touch targets there (44px, simple UI Task 5); from md up the sidebar keeps 36px.
   return (
     <Tooltip content={item.label} side="right" contentClassName="max-md:hidden lg:hidden">
       <Link

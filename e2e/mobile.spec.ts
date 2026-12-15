@@ -2,6 +2,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { Pool } from "pg";
+import { makeUnsubToken } from "../src/lib/unsubscribe/token";
 import { noSideScroll, smallTouchTargets } from "./helpers";
 
 // Mobile that works (simple UI Task 5): every page in the audit list at 390 x 844, in both themes,
@@ -17,6 +18,14 @@ const OTHER = "mobile.ravi@vigorlaunchpad.example";
 const OTHER_BOX = "mobile.outreach.ravi@vigorlaunchpad.example";
 const THEMES = ["dark", "light"] as const;
 const MOBILE = { width: 390, height: 844 };
+// Must match UNSUBSCRIBE_SECRET in playwright.config.ts (as in unsubscribe.spec.ts). GET pages only.
+const UNSUB_TOKEN = makeUnsubToken("sam.rivera@northwind-studio.example", "e2e-unsubscribe-secret-0123456789abcdef");
+/**
+ * Pages whose Ruling 3 primary is not an accent (variant="primary") button yet. Task 7 makes "Add
+ * to the list" the do-not-email list's primary; remove the entry then. Every other page must
+ * already show its primary as the accent button.
+ */
+const PRIMARY_PENDING = new Set(["do-not-email list"]);
 
 const PEOPLE = [
   ["ines.vidal@mobile-larkfield.example", "Ines", "Vidal", "Larkfield Studio"],
@@ -246,7 +255,13 @@ const PAGES: Check[] = [
 async function checkPage(page: Page, c: Check, theme: string) {
   await page.goto(c.url());
   await settle(page);
-  if (c.primary) await expect(c.primary(page), `${c.name}: primary in the first viewport`).toBeInViewport();
+  if (c.primary) {
+    const primary = c.primary(page);
+    await expect(primary, `${c.name}: primary in the first viewport`).toBeInViewport();
+    // Button renders data-variant (button.tsx); the page's one primary is the accent button.
+    if (!PRIMARY_PENDING.has(c.name))
+      await expect(primary, `${c.name}: primary is the accent button`).toHaveAttribute("data-variant", "primary");
+  }
   if (c.open) await c.open(page);
   await noSideScroll(page);
   expect(await smallTouchTargets(page), `${c.name}: touch targets under 44 px`).toEqual([]);
@@ -268,12 +283,19 @@ test.afterAll(async () => {
   await pool.end();
 });
 
-for (const theme of THEMES) {
-  test(`${theme}: login`, async ({ page }) => {
-    await useTheme(page, theme);
-    await checkPage(page, { name: "login", url: () => "/login", primary: btn("Sign in with Google") }, theme);
-  });
-}
+// Public pages: no app shell, no data.
+const PUBLIC: Check[] = [
+  { name: "login", url: () => "/login", primary: btn("Sign in with Google") },
+  // GET /u/<token> redirects to its confirm page.
+  { name: "unsubscribe confirm", url: () => `/u/${UNSUB_TOKEN}`, primary: btn("Unsubscribe") },
+  { name: "unsubscribe done", url: () => `/u/${UNSUB_TOKEN}/done`, primary: null },
+];
+for (const theme of THEMES)
+  for (const c of PUBLIC)
+    test(`${theme}: ${c.name}`, async ({ page }) => {
+      await useTheme(page, theme);
+      await checkPage(page, c, theme);
+    });
 
 // Empty states first, before anything is seeded for the dev user.
 const EMPTY: Check[] = [

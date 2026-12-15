@@ -27,7 +27,7 @@ export function Unresolved({
         <span className="font-mono text-text">{`{{${field}|your team}}`}</span>, or go back and leave these contacts out.
         {total > rows.length && ` The first ${rows.length} are listed.`}
       </Callout>
-      <Table>
+      <Table stack>
         <TableHeader>
           <TableRow>
             <TableHead>Contact</TableHead>
@@ -40,7 +40,7 @@ export function Unresolved({
               <TableCell mono className="max-w-72 truncate">
                 {r.email}
               </TableCell>
-              <TableCell mono className="text-danger">
+              <TableCell label="Missing" mono className="text-danger">
                 {r.missing.map((m) => `{{${m}}}`).join(", ")}
               </TableCell>
             </TableRow>

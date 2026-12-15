@@ -57,9 +57,9 @@ export default async function SuppressionsPage({
         <TableHeader>
           <TableRow>
             <TableHead>Value</TableHead>
-            <TableHead className="max-sm:hidden">Type</TableHead>
+            <TableHead>Type</TableHead>
             <TableHead>Reason</TableHead>
-            <TableHead className="max-md:hidden">Added</TableHead>
+            <TableHead>Added</TableHead>
             <TableHead className="w-0">
               <span className="sr-only">Actions</span>
             </TableHead>
@@ -84,7 +84,7 @@ export default async function SuppressionsPage({
                 <TableCell mono className="max-w-72 truncate">
                   {r.value}
                 </TableCell>
-                <TableCell label="Type" className="text-muted max-sm:hidden">
+                <TableCell label="Type" className="text-muted">
                   {r.kind === "domain" ? "Domain" : "Email"}
                 </TableCell>
                 <TableCell label="Reason">
@@ -92,7 +92,7 @@ export default async function SuppressionsPage({
                     {REASON[r.reason]}
                   </Badge>
                 </TableCell>
-                <TableCell label="Added" mono className="text-xs whitespace-nowrap text-muted max-md:hidden">
+                <TableCell label="Added" mono className="text-xs whitespace-nowrap text-muted">
                   {formatDateIST(r.created_at)}
                 </TableCell>
                 <TableCell actions className="text-right">

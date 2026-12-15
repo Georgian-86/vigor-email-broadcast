@@ -167,7 +167,7 @@ export function ImportFlow({ campaignId }: { campaignId?: string }) {
           </div>
           <div className="flex flex-col gap-3">
             <h2 className="text-base text-text">First {upload.info.sample.length} rows of {upload.filename}</h2>
-            <Table>
+            <Table stack>
               <TableHeader>
                 <TableRow>
                   {upload.info.headers.map((h) => (
@@ -179,7 +179,7 @@ export function ImportFlow({ campaignId }: { campaignId?: string }) {
                 {upload.info.sample.map((r, i) => (
                   <TableRow key={i}>
                     {upload.info.headers.map((h) => (
-                      <TableCell key={h} className="max-w-64 truncate">
+                      <TableCell key={h} label={h} className="max-w-64 truncate">
                         {r[h]}
                       </TableCell>
                     ))}

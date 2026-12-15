@@ -241,7 +241,7 @@ export default async function CampaignPage({ params }: { params: Promise<{ id: s
                   <TableRow>
                     <TableHead>Person</TableHead>
                     <TableHead>Status</TableHead>
-                    <TableHead className="max-md:hidden">When</TableHead>
+                    <TableHead>When</TableHead>
                     <TableHead className="max-lg:hidden">Note</TableHead>
                   </TableRow>
                 </TableHeader>
@@ -267,7 +267,7 @@ export default async function CampaignPage({ params }: { params: Promise<{ id: s
                           <TableCell label="Status">
                             <StatusBadge kind="message" status={m.status} help={false} />
                           </TableCell>
-                          <TableCell label="When" mono className="text-xs whitespace-nowrap text-muted max-md:hidden">
+                          <TableCell label="When" mono className="text-xs whitespace-nowrap text-muted">
                             {formatDateTimeIST(m.sent_at ?? m.due_at)}
                           </TableCell>
                           {/* The raw code only as a hover title, for whoever debugs it. */}

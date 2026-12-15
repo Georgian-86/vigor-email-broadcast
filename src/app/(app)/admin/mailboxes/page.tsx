@@ -45,9 +45,9 @@ export default async function MailboxesPage() {
         <TableHeader>
           <TableRow>
             <TableHead>Mailbox</TableHead>
-            <TableHead className="max-md:hidden">Owner</TableHead>
+            <TableHead>Owner</TableHead>
             <TableHead>Status</TableHead>
-            <TableHead className="max-md:hidden">Auth</TableHead>
+            <TableHead>Auth</TableHead>
             <TableHead numeric>Today</TableHead>
             <TableHead className="w-0">
               <span className="sr-only">Actions</span>
@@ -72,13 +72,13 @@ export default async function MailboxesPage() {
                   <TableCell mono className="max-w-64 truncate">
                     {m.email}
                   </TableCell>
-                  <TableCell label="Owner" className="max-w-56 truncate text-muted max-md:hidden">
+                  <TableCell label="Owner" className="max-w-56 truncate text-muted">
                     {m.owner_email}
                   </TableCell>
                   <TableCell label="Status">
                     <Badge tone={s.tone}>{s.label}</Badge>
                   </TableCell>
-                  <TableCell label="Auth" className="max-md:hidden">
+                  <TableCell label="Auth">
                     {m.auth_mode === "dwd" ? (
                       <span className="text-muted">Delegation</span>
                     ) : m.oauth_status === "connected" ? (

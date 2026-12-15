@@ -38,8 +38,8 @@ export default async function CampaignsPage() {
           <TableRow>
             <TableHead>Campaign</TableHead>
             <TableHead>Status</TableHead>
-            <TableHead className="max-md:hidden">Mode</TableHead>
-            <TableHead className="max-sm:hidden">Progress</TableHead>
+            <TableHead>Mode</TableHead>
+            <TableHead>Progress</TableHead>
             <TableHead className="max-lg:hidden">Starts</TableHead>
           </TableRow>
         </TableHeader>
@@ -71,10 +71,10 @@ export default async function CampaignsPage() {
                   <TableCell label="Status">
                     <StatusBadge kind="campaign" status={c.status} />
                   </TableCell>
-                  <TableCell label="Mode" hideOnMobile className="text-muted max-md:hidden">
+                  <TableCell label="Mode" hideOnMobile className="text-muted">
                     {MODE_LABEL[c.mode]}
                   </TableCell>
-                  <TableCell label="Progress" className="w-56 max-sm:hidden">
+                  <TableCell label="Progress" className="w-56">
                     {c.messages > 0 ? (
                       <div className="flex items-center gap-3">
                         <Meter

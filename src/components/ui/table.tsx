@@ -8,7 +8,10 @@ import { Skeleton } from "./skeleton";
  *
  * `stack` (simple UI Task 5): below `md` each row becomes a card. The first cell (or the one
  * marked `primary`) is the row's title; every other cell shows its column name (`label`) in front
- * of its value; `hideOnMobile` cells are hidden. Pure CSS (`table[data-stack]` in globals.css), the
+ * of its value; `hideOnMobile` cells are hidden. On a stacked table `hideOnMobile` is the only way
+ * to hide a cell below `md`: the stack CSS is unlayered and overrides `max-sm:hidden` /
+ * `max-md:hidden` on cells, so don't use those there. `max-lg:hidden` still hides a column on
+ * tablets (md to lg), where the table is not stacked. Pure CSS (`table[data-stack]` in globals.css), the
  * same DOM. Every part carries its ARIA table role explicitly, so a stacked table (display:block
  * and grid) still reads as a table to screen readers.
  */

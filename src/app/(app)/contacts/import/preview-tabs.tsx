@@ -39,7 +39,7 @@ function Rows<T extends Row>({
     return <div className="rounded-md bg-surface-1 shadow-raised">{empty}</div>;
   return (
     <div className="flex flex-col gap-3">
-      <Table>
+      <Table stack>
         <TableHeader>
           <TableRow>
             <TableHead numeric className="w-16">
@@ -55,7 +55,7 @@ function Rows<T extends Row>({
         <TableBody>
           {rows.slice(0, SHOW_MAX).map((r) => (
             <TableRow key={r.row}>
-              <TableCell numeric className="text-muted">
+              <TableCell label="Row" numeric className="text-muted">
                 {r.row}
               </TableCell>
               {cells(r)}
@@ -109,7 +109,7 @@ export function PreviewTabs({ preview }: { preview: ImportPreview }) {
           ]}
           cells={(r) => (
             <>
-              <TableCell mono>
+              <TableCell primary mono>
                 <span className="flex flex-wrap items-center gap-2">
                   {r.email}
                   {r.recent && (
@@ -119,8 +119,8 @@ export function PreviewTabs({ preview }: { preview: ImportPreview }) {
                   )}
                 </span>
               </TableCell>
-              <TableCell>{name(r)}</TableCell>
-              <TableCell>{r.company ?? "—"}</TableCell>
+              <TableCell label="Name">{name(r)}</TableCell>
+              <TableCell label="Company">{r.company ?? "—"}</TableCell>
             </>
           )}
           empty={
@@ -139,8 +139,10 @@ export function PreviewTabs({ preview }: { preview: ImportPreview }) {
           columns={[{ label: "Email" }, { label: "Reason" }]}
           cells={(r) => (
             <>
-              <TableCell mono>{r.email}</TableCell>
-              <TableCell>
+              <TableCell primary mono>
+                {r.email}
+              </TableCell>
+              <TableCell label="Reason">
                 <Badge tone="warning">{SUPPRESSED_LABEL[r.reason]}</Badge>
               </TableCell>
             </>
@@ -161,8 +163,10 @@ export function PreviewTabs({ preview }: { preview: ImportPreview }) {
           columns={[{ label: "Email" }, { label: "Reason" }]}
           cells={(r) => (
             <>
-              <TableCell mono>{r.email || "—"}</TableCell>
-              <TableCell>
+              <TableCell primary mono>
+                {r.email || "—"}
+              </TableCell>
+              <TableCell label="Reason">
                 <Badge
                   tone={
                     r.reason === "invalid" || r.reason === "no_mx"
