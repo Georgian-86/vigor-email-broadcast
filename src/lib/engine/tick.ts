@@ -28,6 +28,7 @@ import {
   type ThreadReplyState,
 } from "@/lib/gmail/client";
 import { buildMimeMessage, MimeError } from "@/lib/gmail/mime";
+import { isVerifiedMessageId } from "@/lib/gmail/message-id";
 import { AttachmentIntegrityError, createAttachmentCache } from "@/lib/attachments/cache";
 import { blobPath, StoreNotFoundError, storeFromEnv } from "@/lib/attachments/store";
 import { COMPOSE_SCOPE, READONLY_SCOPE } from "@/lib/gmail/oauth";
@@ -308,6 +309,8 @@ interface MessageContext extends WindowConfig {
 
 /** Task 19: an earlier message of a follow-up's chain (same campaign_contacts row, lower step). */
 interface ChainRow {
+  /** Task 22: the row's own id; an rfc822_message_id whose local part is this id is still ours. */
+  id: string;
   step_no: number;
   status: string;
   sent_at: Date | null;
@@ -501,6 +504,8 @@ interface ReplyCheck {
   /** oauth_connected_at the sender's grant was loaded under (guards parkForReconnect and the scope fix). */
   oauthConnectedAt: Date | null;
   messageId: string;
+  /** Task 22: the follow-up's step; the rows before it are the ones whose Message-IDs are read back. */
+  stepNo: number;
   threadId: string;
   sender: Sender;
   contactId: string;
@@ -674,6 +679,13 @@ async function prepareWithAttachments(
  *   drops gmail.readonly from the stored scopes when Google no longer grants it, so the
  *   materialiser stops queueing follow-ups for that mailbox.
  * Updates are guarded on `status = 'queued'`: another tick may have claimed the row meanwhile.
+ *
+ * Task 22: Gmail replaces the Message-ID we set, so on "none" the Message-IDs Gmail really sent are
+ * written into the earlier steps' rows (matched on gmail_message_id, same transaction as
+ * reply_checked_at, before T1 reads the chain again). If an earlier step's id is still missing or
+ * ours afterwards (e.g. the rep deleted it from Sent), the follow-up is cancelled
+ * `followup_message_id_unverified`: a recipient would see it unthreaded, and it will not fix itself.
+ * Dry runs reach nobody and read nothing back, so they skip this.
  */
 async function checkReplies(
   check: ReplyCheck,
@@ -686,9 +698,10 @@ async function checkReplies(
   if (turn.remainingMs() < REPLY_CHECK_TIMEOUT_MS + SEND_TIMEOUT_MS) return { kind: "skip", reason: "deadline" };
   turn.replyChecks++;
   let state: ThreadReplyState;
+  const sentIds = new Map<string, string>();
   try {
     // No aliases: step 0 went out from the mailbox's own address; an alias reply counts as a reply.
-    state = await check.sender.threadReplyState(check.threadId);
+    state = await check.sender.threadReplyState(check.threadId, undefined, sentIds);
   } catch {
     state = "error"; // the contract says it never throws; fail closed if it does
   }
@@ -704,6 +717,17 @@ async function checkReplies(
       return { kind: "done" };
     }
     if (outcome === "none") {
+      if (!check.sender.dryRun && !(await storeSentMessageIds(c, check, sentIds))) {
+        const cancelled = await c.query(
+          "update messages set status = 'cancelled', error = $2 where id = $1 and status = 'queued'",
+          [id, FOLLOWUP_ID_UNVERIFIED],
+        );
+        if (cancelled.rowCount) {
+          await auditWith(c, "message.cancelled", "message", id, { error: FOLLOWUP_ID_UNVERIFIED });
+          result.cancelled++;
+        }
+        return { kind: "done" };
+      }
       await c.query("update messages set reply_checked_at = $2 where id = $1 and status = 'queued'", [id, now]);
       return null;
     }
@@ -771,6 +795,42 @@ async function checkReplies(
     }
     return { kind: "done" };
   });
+}
+
+/** Task 22: cancel / defer reason when an earlier step's real Message-ID is not known. */
+const FOLLOWUP_ID_UNVERIFIED = "followup_message_id_unverified";
+
+/**
+ * Task 22 (architect ruling): writes the Message-IDs Gmail really sent into this chain's earlier
+ * sent rows, taking an id only from the thread message whose Gmail id is that row's
+ * gmail_message_id, and only when it is verified (well formed and not the id we generated for the
+ * row). Returns true when every earlier step now has a verified id. Never logs header values.
+ */
+async function storeSentMessageIds(c: PoolClient, check: ReplyCheck, sentIds: ReadonlyMap<string, string>) {
+  const rows = (
+    await c.query<{ id: string; gmail_message_id: string | null; rfc822_message_id: string | null }>(
+      `select id, gmail_message_id, rfc822_message_id from messages
+        where campaign_contact_id = $1 and step_no < $2 order by step_no`,
+      [check.campaignContactId, check.stepNo],
+    )
+  ).rows;
+  let allVerified = rows.length > 0;
+  for (const row of rows) {
+    const real = row.gmail_message_id ? sentIds.get(row.gmail_message_id) : undefined;
+    if (isVerifiedMessageId(real, row.id)) {
+      if (real !== row.rfc822_message_id) {
+        await c.query(
+          `update messages set rfc822_message_id = $4
+            where id = $1 and status = 'sent' and campaign_contact_id = $2 and gmail_message_id = $3`,
+          [row.id, check.campaignContactId, row.gmail_message_id, real],
+        );
+      }
+      continue;
+    }
+    // Not in the thread (or malformed): an id read back on an earlier check still counts.
+    if (!isVerifiedMessageId(row.rfc822_message_id, row.id)) allVerified = false;
+  }
+  return allVerified;
 }
 
 /** Fresh transaction; error name only (messages can embed addresses or row values). */
@@ -963,14 +1023,16 @@ async function prepare(
   // Task 19: a follow-up goes into step 0's thread, only in send mode (ruling 8), only while its
   // step exists (ruling 7), only when step 0 and every earlier step were sent (ruling 4: an unknown,
   // failed, cancelled or drafted predecessor ends the chain), and never before it is due.
-  let thread: { threadId: string; subject: string; inReplyTo: string; references: string } | undefined;
+  let thread:
+    | { threadId: string; subject: string; inReplyTo: string; references: string; idsVerified: boolean }
+    | undefined;
   let firstTouchAt: Date | undefined;
   if (claimed.step_no > 0) {
     if (ctx.mode !== "send") return cancel("followup_draft_mode");
     if (ctx.step_id === null || ctx.delay_days === null) return cancel("step_removed");
     const chain = (
       await c.query<ChainRow>(
-        `select step_no, status, sent_at, mailbox_id, gmail_thread_id, rfc822_message_id, subject
+        `select id, step_no, status, sent_at, mailbox_id, gmail_thread_id, rfc822_message_id, subject
            from messages where campaign_contact_id = $1 and step_no < $2
           order by step_no`,
         [claimed.campaign_contact_id, claimed.step_no],
@@ -1001,6 +1063,8 @@ async function prepare(
       subject: /^re\s*(\[\d+\])?:/i.test(firstSubject) ? firstSubject : `Re: ${firstSubject}`,
       inReplyTo: prev.rfc822_message_id!,
       references: chain.map((m) => m.rfc822_message_id).join(" "),
+      // Task 22: every earlier id is one Gmail really sent (read back by the reply check).
+      idsVerified: chain.every((m) => isVerifiedMessageId(m.rfc822_message_id, m.id)),
     };
     firstTouchAt = first.sent_at;
   }
@@ -1156,11 +1220,19 @@ async function prepare(
       authMode: mb.auth_mode,
       oauthConnectedAt,
       messageId,
+      stepNo: claimed.step_no,
       threadId: thread.threadId,
       sender,
       contactId: ctx.contact_id,
       campaignContactId: claimed.campaign_contact_id,
     });
+  }
+
+  // Task 22: a fresh check (above) was reused, but an earlier step's id is still the one we
+  // generated, which no recipient ever saw: never send unthreaded and never fall back to it. Wait
+  // for the next check (which reads the real ids back, or cancels). Dry runs reach nobody.
+  if (thread && !thread.idsVerified && !sender.dryRun) {
+    return defer(FOLLOWUP_ID_UNVERIFIED, new Date(now.getTime() + REPLY_CHECK_FRESH_MS));
   }
 
   const rfc822 = `<${messageId}@${cfg.allowedDomain}>`;

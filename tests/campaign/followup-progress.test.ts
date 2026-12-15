@@ -84,6 +84,7 @@ describe("followupProgress", () => {
     ["thread_mailbox_changed", "Stopped: the first email went from another mailbox"],
     ["followup_attachments", "Stopped: the follow-up template has files"],
     ["followup_draft_mode", "Stopped: the campaign makes Gmail drafts"],
+    ["followup_message_id_unverified", "Stopped: an earlier email is missing from the Gmail thread"],
     ["race_newer_touch", "Stopped: emailed again by another campaign or round"],
     ["predecessor_status:unknown", "Stopped: an earlier email was not confirmed"],
     ["campaign_cancelled", "Stopped: campaign cancelled"],

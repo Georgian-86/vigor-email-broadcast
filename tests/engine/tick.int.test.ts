@@ -44,9 +44,14 @@ let mailboxEmail: string;
 
 type Call = { kind: "send" | "draft"; mailbox: string; raw: string; threadId?: string; media?: boolean };
 
+/** Task 22: the Message-ID Gmail "really" sent for one of our Gmail message ids, in the fakes. */
+const gmailRfc = (gmailId: string) => `<CAD-${gmailId}-x9f@mail.gmail.com>`;
+
 /**
  * Records every call; `fail` (if set) is thrown instead of returning ids. The reply check answers
- * `state.reply` (default "none") and is recorded in `checks`.
+ * `state.reply` (default "none") and is recorded in `checks`. Task 22: on "none" it fills the
+ * caller's map like Gmail's threads.get would: every sent message of that thread, by gmail id, with
+ * a Gmail-assigned Message-ID (gmailRfc), or `state.sentIds` when set.
  */
 function fakeSender(opts: { dryRun?: boolean } = {}) {
   const calls: Call[] = [];
@@ -55,6 +60,7 @@ function fakeSender(opts: { dryRun?: boolean } = {}) {
   const state: {
     fail?: () => Error;
     reply?: ThreadReplyState | ((threadId: string, mailbox: string) => ThreadReplyState | Promise<ThreadReplyState>);
+    sentIds?: (threadId: string) => Map<string, string> | Promise<Map<string, string>>;
   } = {};
   const senderFor = (mailbox: string): Sender => ({
     dryRun: opts.dryRun ?? false,
@@ -83,10 +89,24 @@ function fakeSender(opts: { dryRun?: boolean } = {}) {
       n++;
       return { id: `dr_${n}`, messageId: `gm_${n}`, threadId: `th_${n}` };
     },
-    async threadReplyState(threadId, aliases) {
+    async threadReplyState(threadId, aliases, sentIds) {
       checks.push({ mailbox, threadId, ...(aliases !== undefined ? { aliases } : {}) });
       const r = state.reply ?? "none";
-      return typeof r === "function" ? r(threadId, mailbox) : r;
+      const out = await (typeof r === "function" ? r(threadId, mailbox) : r);
+      if (out === "none" && sentIds) {
+        const found = state.sentIds
+          ? await state.sentIds(threadId)
+          : new Map(
+              (
+                await q<{ g: string }>(
+                  "select gmail_message_id as g from messages where gmail_thread_id = $1 and status = 'sent' and gmail_message_id is not null",
+                  [threadId],
+                )
+              ).map(({ g }) => [g, gmailRfc(g)]),
+            );
+        for (const [k, v] of found) sentIds.set(k, v);
+      }
+      return out;
     },
   });
   return { calls, checks, senderFor, state };
@@ -2258,8 +2278,10 @@ describe("Task 19: follow-ups (advice Task C)", () => {
       expect(f.calls[0]).toMatchObject({ kind: "send", mailbox: mailboxEmail, threadId: "th_s0" });
       const mime = decodeMime(f.calls[0].raw);
       expect(mime).toContain("Subject: Re: Hello Asha");
-      expect(mime).toContain(`In-Reply-To: ${s.prior[1].rfc822}`);
-      expect(mime).toContain(`References: ${s.s0Rfc} ${s.prior[0].rfc822} ${s.prior[1].rfc822}`);
+      // Task 22: the ids Gmail really sent (read back by the check), never the ones we generated.
+      expect(mime).toContain(`In-Reply-To: ${gmailRfc("gm_fu2")}`);
+      expect(mime).toContain(`References: ${gmailRfc("gm_s0")} ${gmailRfc("gm_fu1")} ${gmailRfc("gm_fu2")}`);
+      expect(mime).not.toContain(s.s0Rfc);
       expect(mime).toContain(`Message-ID: <${s.messageId}@vigor.test>`);
       // The follow-up template's body, rendered; its subject is ignored. No quoting, footer or headers.
       expect(mime).toContain("Just following up, Asha.");
@@ -2283,8 +2305,9 @@ describe("Task 19: follow-ups (advice Task C)", () => {
       const mime = decodeMime(f.calls[0].raw);
       expect(mime).toContain("Subject: RE: pricing for Acme");
       expect(mime).not.toMatch(/Subject: Re: RE:/i);
-      expect(mime).toContain(`In-Reply-To: ${s.s0Rfc}`);
-      expect(mime).toContain(`References: ${s.s0Rfc}`);
+      expect(mime).toContain(`In-Reply-To: ${gmailRfc("gm_s0")}`);
+      expect(mime).toContain(`References: ${gmailRfc("gm_s0")}`);
+      expect((await msg(s.s0)).rfc822_message_id).toBe(gmailRfc("gm_s0"));
     });
 
     it.each(["Re[2]: pricing", "RE : pricing", "re:pricing"])("%s already reads as a reply: no second Re:", async (subj) => {
@@ -2296,6 +2319,8 @@ describe("Task 19: follow-ups (advice Task C)", () => {
 
     it("a check under 60 s old is reused (no second Gmail call); an older one is repeated", async () => {
       const fresh = await seedFollowup();
+      // Task 22: that earlier check read step 0's real Message-ID back.
+      await pool.query("update messages set rfc822_message_id = $2 where id = $1", [fresh.s0, gmailRfc("gm_s0")]);
       await pool.query("update messages set reply_checked_at = now() - interval '30 seconds' where id = $1", [fresh.messageId]);
       const f = fakeSender();
       const r1 = await runTick(deps(f.senderFor));
@@ -2308,6 +2333,136 @@ describe("Task 19: follow-ups (advice Task C)", () => {
       const r2 = await runTick(deps(f.senderFor));
       expect(r2.sent).toBe(1);
       expect(f.checks).toHaveLength(1);
+    });
+  });
+
+  describe("Task 22: threading on the recipient's side (Gmail replaces our Message-ID)", () => {
+    it("the check's Message-IDs are stored on the earlier rows; In-Reply-To and References use them", async () => {
+      const s = await seedFollowup({ step: 2 });
+      const f = fakeSender();
+      f.state.sentIds = () =>
+        new Map([
+          ["gm_s0", "<CADs0+AbC=x_1@mail.gmail.com>"],
+          ["gm_fu1", "<CADfu1-y2@mail.gmail.com>"],
+          // Not a row of this chain: never written anywhere.
+          ["gm_unrelated", "<CADother@mail.gmail.com>"],
+        ]);
+      const r = await runTick(deps(f.senderFor));
+      expect(r).toMatchObject({ sent: 1, cancelled: 0, deferred: 0 });
+      const mime = decodeMime(f.calls[0].raw);
+      expect(mime).toContain("In-Reply-To: <CADfu1-y2@mail.gmail.com>");
+      expect(mime).toContain("References: <CADs0+AbC=x_1@mail.gmail.com> <CADfu1-y2@mail.gmail.com>");
+      expect(f.calls[0].threadId).toBe("th_s0");
+      expect((await msg(s.s0)).rfc822_message_id).toBe("<CADs0+AbC=x_1@mail.gmail.com>");
+      expect((await msg(s.prior[0].id)).rfc822_message_id).toBe("<CADfu1-y2@mail.gmail.com>");
+      const [{ n }] = await q<{ n: number }>(
+        "select count(*)::int as n from messages where rfc822_message_id = '<CADother@mail.gmail.com>'",
+      );
+      expect(n).toBe(0);
+      // The follow-up itself keeps the id we generated until the next step's check reads it back.
+      expect((await msg(s.messageId)).rfc822_message_id).toBe(`<${s.messageId}@vigor.test>`);
+      // No header value is logged or audited.
+      const evs = await q<{ payload: unknown }>("select payload from events");
+      expect(JSON.stringify(evs)).not.toContain("CAD");
+    });
+
+    it.each([
+      ["Gmail returns no Message-ID for step 0", () => new Map<string, string>()],
+      ["Gmail returns our own generated id", null],
+      ["Gmail returns a malformed id", () => new Map([["gm_s0", "<CAD s0@mail.gmail.com>"]])],
+    ] as const)("%s: the follow-up is cancelled followup_message_id_unverified, never sent", async (_, ids) => {
+      const s = await seedFollowup();
+      const f = fakeSender();
+      f.state.sentIds = ids ?? (() => new Map([["gm_s0", s.s0Rfc]]));
+      const r = await runTick(deps(f.senderFor));
+      expect(f.checks).toHaveLength(1);
+      expect(f.calls).toHaveLength(0);
+      expect(r).toMatchObject({ processed: 0, sent: 0, cancelled: 1, deferred: 0 });
+      expect(r.replyChecks.none).toBe(1);
+      expect(await msg(s.messageId)).toMatchObject({
+        status: "cancelled",
+        error: "followup_message_id_unverified",
+        claimed_at: null,
+        attempt: 0,
+        reply_checked_at: null,
+      });
+      expect((await msg(s.s0)).rfc822_message_id).toBe(s.s0Rfc);
+      const cancelled = await events("message.cancelled");
+      expect(cancelled.map((e) => e.payload)).toEqual([{ error: "followup_message_id_unverified" }]);
+      expect(await events("message.claimed")).toHaveLength(0);
+      // Not a reply: the contact and the chain row stay as they were; no mailbox back-off.
+      expect(await status("contacts", s.contactId)).toBe("contacted");
+      expect(await status("campaign_contacts", s.campaignContactId)).toBe("active");
+      const mb = (await q("select next_send_at from mailboxes where id = $1", [mailboxId]))[0];
+      expect(mb.next_send_at).toBeNull();
+    });
+
+    it("an earlier follow-up missing from the thread (deleted from Sent) cancels only this follow-up", async () => {
+      const s = await seedFollowup({ step: 2 });
+      // Step 1's stored id is still the one we generated for its row.
+      await pool.query("update messages set rfc822_message_id = $2 where id = $1", [
+        s.prior[0].id,
+        `<${s.prior[0].id}@vigor.test>`,
+      ]);
+      const other = await seedFollowup();
+      const f = fakeSender();
+      f.state.sentIds = (threadId) =>
+        new Map([["gm_s0", gmailRfc(`gm_s0-${threadId}`)]]); // gm_fu1 is gone from the thread
+      const r = await runTick(deps(f.senderFor));
+      expect((await msg(s.messageId)).status).toBe("cancelled");
+      expect((await msg(s.messageId)).error).toBe("followup_message_id_unverified");
+      // Step 0's real id was still stored (same transaction), and the other contact's follow-up is untouched.
+      expect((await msg(s.s0)).rfc822_message_id).toBe(gmailRfc("gm_s0-th_s0"));
+      expect(r.cancelled).toBe(1);
+      expect((await msg(other.messageId)).status).not.toBe("cancelled");
+    });
+
+    it("an id read back by an earlier check still counts when it is no longer in the thread", async () => {
+      const s = await seedFollowup();
+      await pool.query("update messages set rfc822_message_id = $2 where id = $1", [s.s0, "<CADkept@mail.gmail.com>"]);
+      const f = fakeSender();
+      f.state.sentIds = () => new Map();
+      const r = await runTick(deps(f.senderFor));
+      expect(r.sent).toBe(1);
+      expect(decodeMime(f.calls[0].raw)).toContain("In-Reply-To: <CADkept@mail.gmail.com>");
+    });
+
+    it("a fresh check with step 0's id still unverified: deferred 60 s, no check, never sent unthreaded", async () => {
+      const s = await seedFollowup();
+      await pool.query("update messages set reply_checked_at = now() - interval '30 seconds' where id = $1", [s.messageId]);
+      const f = fakeSender();
+      const t0 = new Date();
+      const r = await runTick(deps(f.senderFor, { now: () => t0 }));
+      expect(f.checks).toHaveLength(0);
+      expect(f.calls).toHaveLength(0);
+      expect(r).toMatchObject({ sent: 0, cancelled: 0, deferred: 1 });
+      const m = await msg(s.messageId);
+      expect(m).toMatchObject({ status: "queued", claimed_at: null, error: null });
+      expect((m.due_at as Date).getTime()).toBe(t0.getTime() + 60_000);
+      const deferred = await events("message.deferred");
+      expect(deferred.map((e) => e.payload.reason)).toEqual(["followup_message_id_unverified"]);
+
+      // Once the check is stale it runs again, reads the real id back, and the follow-up goes.
+      await pool.query("update mailboxes set next_send_at = null where id = $1", [mailboxId]);
+      await pool.query(
+        "update messages set due_at = now() - interval '1 second', reply_checked_at = now() - interval '61 seconds' where id = $1",
+        [s.messageId],
+      );
+      const r2 = await runTick(deps(f.senderFor));
+      expect(f.checks).toHaveLength(1);
+      expect(r2.sent).toBe(1);
+      expect(decodeMime(f.calls[0].raw)).toContain(`In-Reply-To: ${gmailRfc("gm_s0")}`);
+    });
+
+    it("a failed check (error) writes no ids and keeps the 15 min deferral", async () => {
+      const s = await seedFollowup();
+      const f = fakeSender();
+      f.state.reply = "error";
+      f.state.sentIds = () => new Map([["gm_s0", gmailRfc("gm_s0")]]);
+      const r = await runTick(deps(f.senderFor));
+      expect(r).toMatchObject({ sent: 0, deferred: 1, cancelled: 0 });
+      expect((await msg(s.s0)).rfc822_message_id).toBe(s.s0Rfc);
+      expect((await events("message.deferred"))[0].payload).toMatchObject({ reason: "reply_check_error" });
     });
 
     it("the reply check runs with no transaction lock held and nothing claimed", async () => {

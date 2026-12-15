@@ -42,9 +42,9 @@
     "semantic_hash": ""
   },
   "docs/02-architecture.md": {
-    "mtime": 1797277682.9472518,
-    "seen": 1797277699.9502294,
-    "ast_hash": "1d0b5b5e254ba1aadc7d21cd3f55f6fb",
+    "mtime": 1797315574.7818816,
+    "seen": 1797315679.9403565,
+    "ast_hash": "ff28d585622f88c70f38833d392d8a19",
     "semantic_hash": ""
   },
   "docs/superpowers/plans/2026-12-05-phase1-mvp-send.md": {
@@ -834,9 +834,9 @@
     "semantic_hash": ""
   },
   "src/lib/gmail/client.ts": {
-    "mtime": 1797213472.3102074,
-    "seen": 1797213899.0171785,
-    "ast_hash": "a340f42125c682252b4fe2f3b63a74ab",
+    "mtime": 1797315184.4032123,
+    "seen": 1797315679.9376266,
+    "ast_hash": "79e0a9f519a72a343c7e6d81fa0d72fb",
     "semantic_hash": ""
   },
   "src/lib/gmail/mime.ts": {
@@ -1008,15 +1008,15 @@
     "semantic_hash": ""
   },
   "src/lib/engine/tick.ts": {
-    "mtime": 1797215038.192332,
-    "seen": 1797215198.6903648,
-    "ast_hash": "f9e8acadca72b2f3a90d96d43cb3645b",
+    "mtime": 1797315543.2381947,
+    "seen": 1797315679.9376247,
+    "ast_hash": "3784254969a22494f353ade3c9f3525d",
     "semantic_hash": ""
   },
   "tests/engine/tick.int.test.ts": {
-    "mtime": 1797215078.7071,
-    "seen": 1797215198.6917136,
-    "ast_hash": "f7be4e25a26daeb695365fdd5eb4721f",
+    "mtime": 1797315525.0476952,
+    "seen": 1797315679.9394028,
+    "ast_hash": "3796f5f0f5cffadad9853233a5180291",
     "semantic_hash": ""
   },
   "e2e/campaign.spec.ts": {
@@ -1188,9 +1188,9 @@
     "semantic_hash": ""
   },
   "src/lib/campaign/format.ts": {
-    "mtime": 1797276911.1888037,
-    "seen": 1797277699.94691,
-    "ast_hash": "f5c07b2b0c456c7815d5743338fdb5f8",
+    "mtime": 1797315560.2524831,
+    "seen": 1797315679.937379,
+    "ast_hash": "8a2f201f92c9a4e6d02db00e6a08d5f8",
     "semantic_hash": ""
   },
   "src/lib/campaign/queries.ts": {
@@ -1782,9 +1782,9 @@
     "semantic_hash": ""
   },
   "tests/campaign/format.test.ts": {
-    "mtime": 1797276911.1914217,
-    "seen": 1797277699.9485438,
-    "ast_hash": "3e2c72e62e117540bf4bafa03100f336",
+    "mtime": 1797315555.230318,
+    "seen": 1797315679.939066,
+    "ast_hash": "4850e11201060fae4c2d230ca683b206",
     "semantic_hash": ""
   },
   "e2e/__screenshots__/wizard-schedule-send-now-dark.png": {
@@ -2124,9 +2124,9 @@
     "semantic_hash": ""
   },
   "tests/helpers/sender.ts": {
-    "mtime": 1797211649.9124997,
-    "seen": 1797212067.9566393,
-    "ast_hash": "584cdff4c1ebb40051133cabf0860f81",
+    "mtime": 1797315673.9112668,
+    "seen": 1797315679.939737,
+    "ast_hash": "2cf5d2d2e7692f35aa9d5c1577f98d27",
     "semantic_hash": ""
   },
   "e2e/__screenshots__/template-attachments-dark.png": {
@@ -2202,9 +2202,9 @@
     "semantic_hash": ""
   },
   "tests/gmail/reply-check.test.ts": {
-    "mtime": 1797212644.2750669,
-    "seen": 1797212716.2582908,
-    "ast_hash": "3311726a082ddfae3a222f6eb96dbacd",
+    "mtime": 1797315167.1193995,
+    "seen": 1797315679.939553,
+    "ast_hash": "31ef9b56a88938d222b5e39a11fb9ac7",
     "semantic_hash": ""
   },
   "e2e/followups.spec.ts": {
@@ -2262,9 +2262,9 @@
     "semantic_hash": ""
   },
   "tests/campaign/followup-progress.test.ts": {
-    "mtime": 1797277931.9143658,
-    "seen": 1797278194.3026624,
-    "ast_hash": "9851d25d34d2204c787e8b37ea94633a",
+    "mtime": 1797315555.2306824,
+    "seen": 1797315679.9390047,
+    "ast_hash": "b20ebc9042fe83735a29a0044fb15daf",
     "semantic_hash": ""
   },
   "tests/campaign/followup-view.int.test.ts": {
@@ -2331,6 +2331,18 @@
     "mtime": 1797277898.8717456,
     "seen": 1797278194.302045,
     "ast_hash": "74d6c255e4abbef4f1c903aaf2b5c78d",
+    "semantic_hash": ""
+  },
+  "src/lib/gmail/message-id.ts": {
+    "mtime": 1797315152.7807307,
+    "seen": 1797315679.9376724,
+    "ast_hash": "96da31d2ede4250b1a0628b940b0a107",
+    "semantic_hash": ""
+  },
+  "tests/gmail/message-id.test.ts": {
+    "mtime": 1797315139.0210068,
+    "seen": 1797315679.93947,
+    "ast_hash": "da57a5d142cabdced0ad7ebd7d1e5c64",
     "semantic_hash": ""
   },
   "package-lock.json": {

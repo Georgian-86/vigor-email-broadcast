@@ -20,6 +20,7 @@ import {
   oauthSenderFor,
   dryRunSender,
   classifyThread,
+  sentMessageIds,
   type MailboxAuth,
   type ThreadReplyState,
 } from "@/lib/gmail/client";
@@ -89,14 +90,75 @@ describe("classifyThread", () => {
   });
 });
 
+describe("sentMessageIds (Task 22: the Message-IDs Gmail really used)", () => {
+  const withId = (id: string, labels: string[], messageId: string | null, header = "Message-ID") => ({
+    id,
+    labelIds: labels,
+    payload: {
+      headers: [
+        { name: "From", value: "a@vigor.com" },
+        ...(messageId === null ? [] : [{ name: header, value: messageId }]),
+      ],
+    },
+  });
+
+  it("maps each SENT message's Gmail id to its Message-ID header", () => {
+    const m = sentMessageIds([
+      withId("gm1", ["SENT"], "<CAD-one@mail.gmail.com>"),
+      withId("gm2", ["SENT", "INBOX"], "<CAD-two@mail.gmail.com>", "Message-Id"),
+    ]);
+    expect([...m]).toEqual([
+      ["gm1", "<CAD-one@mail.gmail.com>"],
+      ["gm2", "<CAD-two@mail.gmail.com>"],
+    ]);
+  });
+
+  it("skips messages that are not SENT, drafts, have no id, or a missing or malformed header", () => {
+    const m = sentMessageIds([
+      withId("in", ["INBOX"], "<theirs@acme.example.com>"),
+      withId("dr", ["SENT", "DRAFT"], "<draft@mail.gmail.com>"),
+      { labelIds: ["SENT"], payload: { headers: [{ name: "Message-ID", value: "<noid@mail.gmail.com>" }] } },
+      withId("none", ["SENT"], null),
+      withId("bad", ["SENT"], "<a b@mail.gmail.com>"),
+      withId("crlf", ["SENT"], "<x@mail.gmail.com>\r\nBcc: y@example.com"),
+    ]);
+    expect(m.size).toBe(0);
+    expect(sentMessageIds(undefined).size).toBe(0);
+  });
+});
+
 describe("gmailSenderFor (DWD) threadReplyState", () => {
+  it("Task 22: on none, fills the caller's map with our SENT messages' real Message-IDs; logs no header values", async () => {
+    threadsGet.mockResolvedValue(
+      thread(
+        { id: "gm1", labelIds: ["SENT"], payload: { headers: [{ name: "From", value: "a@vigor.com" }, { name: "Message-ID", value: "<CAD-SECRET-HDR@mail.gmail.com>" }] } },
+      ),
+    );
+    const ids = new Map<string, string>();
+    await expect(gmailSenderFor("a@vigor.com", allowed).threadReplyState("T", undefined, ids)).resolves.toBe("none");
+    expect([...ids]).toEqual([["gm1", "<CAD-SECRET-HDR@mail.gmail.com>"]]);
+    expect(JSON.stringify(info.mock.calls)).not.toContain("SECRET");
+  });
+
+  it("Task 22: a reply leaves the map empty", async () => {
+    threadsGet.mockResolvedValue(
+      thread(
+        { id: "gm1", labelIds: ["SENT"], payload: { headers: [{ name: "From", value: "a@vigor.com" }, { name: "Message-ID", value: "<CAD-1@mail.gmail.com>" }] } },
+        msg("pat@acme.com", ["INBOX"]),
+      ),
+    );
+    const ids = new Map<string, string>();
+    await expect(gmailSenderFor("a@vigor.com", allowed).threadReplyState("T", undefined, ids)).resolves.toBe("reply");
+    expect(ids.size).toBe(0);
+  });
+
   it("one threads.get: metadata, From header, 3 s timeout, no retry", async () => {
     threadsGet.mockResolvedValue(thread(sentByUs));
     const s = gmailSenderFor("A@Vigor.com", allowed);
     await expect(s.threadReplyState("T1")).resolves.toBe("none");
     expect(threadsGet).toHaveBeenCalledTimes(1);
     expect(threadsGet).toHaveBeenCalledWith(
-      { userId: "me", id: "T1", format: "metadata", metadataHeaders: ["From"] },
+      { userId: "me", id: "T1", format: "metadata", metadataHeaders: ["From", "Message-ID"] },
       { retry: false, retryConfig: { retry: 0, noResponseRetries: 0 }, timeout: 3000, signal: expect.any(AbortSignal) },
     );
     expect(JWT).toHaveBeenCalledWith(expect.objectContaining({ scopes: expect.arrayContaining([READONLY]) }));
@@ -209,7 +271,7 @@ describe("oauthSenderFor threadReplyState", () => {
     expect(f).toHaveBeenCalledTimes(1);
     expect(threadsGet).toHaveBeenCalledTimes(1);
     expect(threadsGet).toHaveBeenCalledWith(
-      { userId: "me", id: "T9", format: "metadata", metadataHeaders: ["From"] },
+      { userId: "me", id: "T9", format: "metadata", metadataHeaders: ["From", "Message-ID"] },
       { retry: false, retryConfig: { retry: 0, noResponseRetries: 0 }, timeout: 3000, signal: expect.any(AbortSignal) },
     );
   });

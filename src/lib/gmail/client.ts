@@ -2,6 +2,7 @@ import { Readable } from "node:stream";
 import { google } from "googleapis";
 import { COMPOSE_SCOPE, READONLY_SCOPE, refreshAccessToken } from "./oauth";
 import { TokenDecryptError, decryptToken, tokenAad } from "./token-crypto";
+import { isWellFormedMessageId } from "./message-id";
 
 /**
  * Outcome of a follow-up reply check (users.threads.get). Never thrown: every failure is a value.
@@ -42,11 +43,20 @@ export interface Sender {
     threadId?: string,
   ): Promise<{ id: string; messageId: string; threadId: string }>;
   /**
-   * Has anyone but us written in this thread? One users.threads.get (format=metadata, From header),
-   * 3 s timeout, no retry. `aliases` are the mailbox's other sendAs addresses; the mailbox's own
-   * address is always included. Never throws; dry runs return "none". Logs only the outcome.
+   * Has anyone but us written in this thread? One users.threads.get (format=metadata, From and
+   * Message-ID headers), 3 s timeout, no retry. `aliases` are the mailbox's other sendAs addresses;
+   * the mailbox's own address is always included. Never throws; dry runs return "none" and fill
+   * nothing. Logs only the outcome (never a header value).
+   *
+   * Task 22: when the outcome is "none" and `sentIds` is given, it is filled with each of our SENT
+   * messages' Gmail id -> the Message-ID header Gmail really sent (users.messages.send replaces
+   * ours). Only well-formed values are added (sentMessageIds).
    */
-  threadReplyState(threadId: string, aliases?: readonly string[]): Promise<ThreadReplyState>;
+  threadReplyState(
+    threadId: string,
+    aliases?: readonly string[],
+    sentIds?: Map<string, string>,
+  ): Promise<ThreadReplyState>;
 }
 
 export class NotAllowedMailbox extends Error {
@@ -229,11 +239,19 @@ const draftIds = (d: DraftData) => ({
   threadId: d.message?.threadId as string,
 });
 
-type ThreadMessage = { labelIds?: string[] | null; payload?: { headers?: { name?: string | null; value?: string | null }[] | null } | null };
+type ThreadMessage = {
+  id?: string | null;
+  labelIds?: string[] | null;
+  payload?: { headers?: { name?: string | null; value?: string | null }[] | null } | null;
+};
+
+/** The value of a header (name compared case-insensitively); undefined when absent. */
+const headerValue = (msg: ThreadMessage, name: string) =>
+  msg.payload?.headers?.find((x) => x.name?.toLowerCase() === name)?.value ?? undefined;
 
 /** Bare lowercase address from a From header ("Name <a@b.c>" or "a@b.c"); "" when none. */
 function fromAddress(msg: ThreadMessage): string {
-  const h = msg.payload?.headers?.find((x) => x.name?.toLowerCase() === "from")?.value ?? "";
+  const h = headerValue(msg, "from") ?? "";
   const all = [...h.matchAll(/<([^<>]*)>/g)];
   const last = all.length ? all[all.length - 1][1] : h; // the address is the LAST <...>; a display name may contain one
   return last.trim().toLowerCase();
@@ -265,6 +283,21 @@ export function classifyThread(
   return reply ? "reply" : "none";
 }
 
+/**
+ * Task 22 (pure, exported for tests): Gmail id -> Message-ID header for each SENT, non-draft
+ * message of a threads.get response. Values that are not a single well-formed `<x@y>` id are
+ * left out (they could never be used in In-Reply-To or References).
+ */
+export function sentMessageIds(messages: readonly ThreadMessage[] | null | undefined): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const msg of messages ?? []) {
+    if (!msg.id || !msg.labelIds?.includes("SENT") || msg.labelIds.includes("DRAFT")) continue;
+    const v = headerValue(msg, "message-id");
+    if (isWellFormedMessageId(v)) out.set(msg.id, v);
+  }
+  return out;
+}
+
 /** One threads.get, mapped to a ThreadReplyState. Logs the outcome only (no ids, addresses or headers). */
 async function checkThread(
   api: ReturnType<typeof google.gmail>,
@@ -272,13 +305,20 @@ async function checkThread(
   mailbox: string,
   aliases: readonly string[] | undefined,
   signal: AbortSignal,
+  sentIds: Map<string, string> | undefined,
 ): Promise<ThreadReplyState> {
   try {
     const res = await api.users.threads.get(
-      { userId: "me", id: threadId, format: "metadata", metadataHeaders: ["From"] },
+      { userId: "me", id: threadId, format: "metadata", metadataHeaders: ["From", "Message-ID"] },
       { ...REPLY_CHECK_OPTS, signal },
     );
-    return classifyThread(res.data.messages, mailbox, aliases);
+    const state = classifyThread(res.data.messages, mailbox, aliases);
+    // Only a clear thread lets a follow-up go; the ids are of no use otherwise. A late answer after
+    // the deadline may still fill the map, but the caller reads it only on "none".
+    if (state === "none" && sentIds && !signal.aborted) {
+      for (const [k, v] of sentMessageIds(res.data.messages)) sentIds.set(k, v);
+    }
+    return state;
   } catch (err) {
     return statusOf(err) === 404 ? "missing" : "error";
   }
@@ -409,8 +449,8 @@ export function gmailSenderFor(
         throw wrap(err);
       }
     },
-    threadReplyState(threadId, aliases) {
-      return boundedReplyCheck(async (signal) => checkThread(client(), threadId, mailbox, aliases, signal));
+    threadReplyState(threadId, aliases, sentIds) {
+      return boundedReplyCheck(async (signal) => checkThread(client(), threadId, mailbox, aliases, signal, sentIds));
     },
   };
 }
@@ -515,7 +555,7 @@ export function oauthSenderFor(
         throw sendErrorOf(err);
       }
     },
-    async threadReplyState(threadId, aliases) {
+    async threadReplyState(threadId, aliases, sentIds) {
       // Connected before gmail.readonly was requested: no decrypt, no network.
       if (auth.scopes && !auth.scopes.includes(READONLY_SCOPE)) {
         console.info({ kind: "reply_check", outcome: "insufficient_scope" });
@@ -533,7 +573,7 @@ export function oauthSenderFor(
           // This mailbox's grant is broken: let the engine park it for reconnect (fix round 1).
           return err.mailboxScoped ? { outcome: "auth", oauthError: err.oauthError } : "error";
         }
-        return checkThread(api, threadId, mailbox, aliases, signal);
+        return checkThread(api, threadId, mailbox, aliases, signal, sentIds);
       });
     },
   };
