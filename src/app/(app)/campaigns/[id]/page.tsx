@@ -24,7 +24,7 @@ import {
   followupLine,
   sendingHours,
 } from "@/lib/copy/plain";
-import { campaignStatusSentence, progressUnit } from "@/lib/campaign/status-sentence";
+import { campaignStatusSentence, progressTotal, progressUnit } from "@/lib/campaign/status-sentence";
 import { requireUser } from "@/lib/auth/require";
 import { messageNote } from "@/lib/campaign/format";
 import { formatDateTimeIST, formatWhenIST } from "@/lib/time/ist";
@@ -89,8 +89,8 @@ export default async function CampaignPage({ params }: { params: Promise<{ id: s
 
   const n = (s: MessageStatus) => camp.counts[s] ?? 0;
   const all = STATUS_ORDER.reduce((sum, s) => sum + n(s), 0);
-  // The bar counts what the sentence counts: cancelled emails leave the total until the campaign is stopped.
-  const total = camp.status === "cancelled" ? all : all - n("cancelled");
+  // The bar counts what the sentence counts.
+  const total = progressTotal({ status: camp.status, messages: all, cancelled: n("cancelled") });
   const done = n("sent") + n("drafted");
   const needsLook = n("failed") + n("unknown");
   const live = camp.status === "scheduled" || camp.status === "running" || camp.status === "paused";

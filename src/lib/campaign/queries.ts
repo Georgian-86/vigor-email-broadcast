@@ -34,6 +34,8 @@ export type CampaignListRow = {
   contacts: number;
   messages: number;
   done: number;
+  /** Cancelled messages: they leave the progress total until the campaign is stopped (progressTotal). */
+  cancelled: number;
 };
 
 /** The actor's own campaigns, most recent first. */
@@ -44,11 +46,12 @@ export function listCampaigns(userId: string): Promise<CampaignListRow[]> {
               (ca.window_start = '00:00' and ca.window_end = '24:00' and ca.send_days @> '{1,2,3,4,5,6,7}') as send_now,
               mb.email as mailbox_email,
               (select count(*)::int from campaign_contacts cc where cc.campaign_id = ca.id) as contacts,
-              coalesce(m.total, 0) as messages, coalesce(m.done, 0) as done
+              coalesce(m.total, 0) as messages, coalesce(m.done, 0) as done, coalesce(m.cancelled, 0) as cancelled
          from campaigns ca
          join mailboxes mb on mb.id = ca.mailbox_id
          left join lateral (
-           select count(*)::int as total, count(*) filter (where ms.status in ('sent', 'drafted'))::int as done
+           select count(*)::int as total, count(*) filter (where ms.status in ('sent', 'drafted'))::int as done,
+                  count(*) filter (where ms.status = 'cancelled')::int as cancelled
              from messages ms join campaign_contacts cc on cc.id = ms.campaign_contact_id
             where cc.campaign_id = ca.id) m on true
         where ca.owner_id = $1
@@ -509,7 +512,7 @@ export async function homeSummary(userId: string, now: Date = new Date()): Promi
               (ca.window_start = '00:00' and ca.window_end = '24:00' and ca.send_days @> '{1,2,3,4,5,6,7}') as send_now,
               mb.email as mailbox_email, mb.min_gap_s, mb.max_gap_s,
               (select count(*)::int from campaign_contacts cc where cc.campaign_id = ca.id) as contacts,
-              coalesce(m.total, 0) as messages, coalesce(m.done, 0) as done,
+              coalesce(m.total, 0) as messages, coalesce(m.done, 0) as done, coalesce(m.cancelled, 0) as cancelled,
               (select coalesce(json_agg(json_build_object('status', x.status, 'n', x.n)), '[]'::json)
                  from (select ms.status, count(*)::int as n
                          from messages ms join campaign_contacts cc on cc.id = ms.campaign_contact_id
@@ -517,7 +520,8 @@ export async function homeSummary(userId: string, now: Date = new Date()): Promi
          from campaigns ca
          join mailboxes mb on mb.id = ca.mailbox_id
          left join lateral (
-           select count(*)::int as total, count(*) filter (where ms.status in ('sent', 'drafted'))::int as done
+           select count(*)::int as total, count(*) filter (where ms.status in ('sent', 'drafted'))::int as done,
+                  count(*) filter (where ms.status = 'cancelled')::int as cancelled
              from messages ms join campaign_contacts cc on cc.id = ms.campaign_contact_id
             where cc.campaign_id = ca.id) m on true
         where ca.owner_id = $1 and ca.status in ('scheduled', 'running', 'paused')

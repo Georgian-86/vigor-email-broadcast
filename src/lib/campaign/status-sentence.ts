@@ -60,6 +60,14 @@ export function progressUnit(mode: CampaignMode): ProgressUnit {
   return mode === "draft" ? "drafts made" : "sent";
 }
 
+/**
+ * The progress bar's total, the same one the status sentence counts: cancelled emails never go
+ * out, so they leave the total, except on a stopped campaign, whose sentence accounts for them.
+ */
+export function progressTotal(c: { status: CampaignStatus; messages: number; cancelled: number }): number {
+  return c.status === "cancelled" ? c.messages : c.messages - c.cancelled;
+}
+
 export function campaignStatusSentence(
   c: StatusSentenceCampaign,
   counts: Partial<Record<MessageStatus, number>>,

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { campaignStatusSentence, progressUnit, sendGapSeconds, type StatusSentenceCampaign } from "@/lib/campaign/status-sentence";
+import { campaignStatusSentence, progressTotal, progressUnit, sendGapSeconds, type StatusSentenceCampaign } from "@/lib/campaign/status-sentence";
 
 // Tue 15 Dec 2026, 11:30 IST: inside a 09:00-17:00 IST, Mon-Fri window.
 const INSIDE = new Date("2026-12-15T06:00:00Z");
@@ -249,5 +249,19 @@ describe("campaignStatusSentence (continued)", () => {
   it("falls back to the contact count before any email exists", () => {
     const c = { ...base, status: "scheduled" as const, start_at: new Date("2026-12-16T04:30:00Z"), contacts: 5 };
     expect(campaignStatusSentence(c, {}, "ok", INSIDE).text).toBe("Starts tomorrow at 10:00 AM. 5 emails are ready to go.");
+  });
+});
+
+describe("progressTotal: the bar's total matches the sentence's", () => {
+  it("leaves cancelled out, except on a stopped campaign", () => {
+    expect(progressTotal({ status: "running", messages: 6, cancelled: 2 })).toBe(4);
+    expect(progressTotal({ status: "completed", messages: 4, cancelled: 1 })).toBe(3);
+    expect(progressTotal({ status: "cancelled", messages: 6, cancelled: 2 })).toBe(6);
+  });
+
+  it("agrees with the sentence's 'of N'", () => {
+    const counts = { sent: 3, failed: 1, cancelled: 2, queued: 1 };
+    const total = progressTotal({ status: "running", messages: 7, cancelled: 2 });
+    expect(campaignStatusSentence(base, counts, "ok", INSIDE).text).toContain(`3 of ${total} emails sent`);
   });
 });

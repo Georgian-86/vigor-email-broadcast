@@ -1,6 +1,6 @@
 import type { Pool } from "pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { followupAccess, homeSummary } from "@/lib/campaign/queries";
+import { followupAccess, homeSummary, listCampaigns } from "@/lib/campaign/queries";
 import { READONLY_SCOPE } from "@/lib/gmail/oauth";
 import { repQuota } from "@/lib/quota";
 import { closeDb, createMailbox, createUser, resetDb } from "../helpers/db";
@@ -210,5 +210,22 @@ describe("homeSummary", () => {
     expect((await homeSummary(rep)).gmailAccess).toBe("ok");
     await q("update mailboxes set oauth_status = 'needs_reconnect' where id = $1", [box]);
     expect((await homeSummary(rep)).gmailAccess).toBe("needs_reconnect");
+  });
+});
+
+describe("cancelled counts for the progress bars (Task 3 fix round 1 follow-up)", () => {
+  it("Home rows and the campaigns list carry the cancelled count", async () => {
+    const [tpl] = await q<{ id: string }>(
+      "insert into templates (owner_id, name, subject, body_text) values ($1, 'Intro', 'Hi', 'Hello') returning id",
+      [rep],
+    );
+    const running = await campaign(rep, mailbox, "With a cancelled one", "running", { template: tpl.id });
+    await message(running, mailbox, "sent", { sentAgo: "1 minute" });
+    await message(running, mailbox, "cancelled");
+    await message(running, mailbox, "queued");
+    const row = (await homeSummary(rep)).live.find((c) => c.id === running)!;
+    expect([row.messages, row.done, row.cancelled]).toEqual([3, 1, 1]);
+    const listed = (await listCampaigns(rep)).find((c) => c.id === running)!;
+    expect([listed.messages, listed.done, listed.cancelled]).toEqual([3, 1, 1]);
   });
 });

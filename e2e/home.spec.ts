@@ -121,7 +121,7 @@ test("a running campaign shows its status word, its sentence and a matching mete
   const row = campaigns.getByRole("link", { name: new RegExp(CAMPAIGN) });
   await expect(row).toHaveAttribute("href", /^\/campaigns\/[\da-f-]{36}$/);
   await expect(row).toContainText("Sending");
-  await expect(row).toContainText("Sending now. 3 of 6 emails sent. The rest go out about 1 every 30 seconds.");
+  await expect(row).toContainText("Sending now. 3 of 6 emails sent. The other 2 go out about 1 every 30 seconds.");
   await expect(row.getByRole("meter", { name: `${CAMPAIGN} progress` })).toHaveAttribute("aria-valuetext", "3 of 6 sent");
   await expect(campaigns.getByRole("link", { name: "See all campaigns" })).toHaveAttribute("href", "/campaigns");
   await expect(campaigns).toContainText("Times are India time (IST).");
