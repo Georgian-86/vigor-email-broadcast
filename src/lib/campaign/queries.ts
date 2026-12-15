@@ -373,3 +373,81 @@ export function campaignPreviewContacts(
     return rows;
   });
 }
+
+export type HomeSummary = {
+  contacts: number;
+  templates: number;
+  /** The newest unfinished draft, for "Finish setting up". */
+  draft: { id: string; name: string; hasTemplate: boolean; contacts: number } | null;
+  /** Scheduled, running and paused campaigns first, then the latest finished ones; at most 5. */
+  campaigns: string[];
+  liveCount: number;
+};
+
+/**
+ * Read-only counts for Home's next step and campaign list (simple-UI Task 2). RLS-scoped like the
+ * other queries: a rep sees only their own campaigns and templates; contacts are team-wide.
+ */
+export function homeSummary(userId: string): Promise<HomeSummary> {
+  return withUser(userId, async (c) => {
+    const counts = await c.query<{ contacts: number; templates: number }>(
+      `select (select count(*)::int from contacts) as contacts,
+              (select count(*)::int from templates where owner_id = $1) as templates`,
+      [userId],
+    );
+    const draft = await c.query<{ id: string; name: string; has_template: boolean; contacts: number }>(
+      `select ca.id, ca.name,
+              exists (select 1 from campaign_steps s where s.campaign_id = ca.id and s.step_no = 0) as has_template,
+              (select count(*)::int from campaign_contacts cc where cc.campaign_id = ca.id) as contacts
+         from campaigns ca where ca.owner_id = $1 and ca.status = 'draft'
+        order by ca.created_at desc limit 1`,
+      [userId],
+    );
+    const camps = await c.query<{ id: string; live: boolean }>(
+      `select id, status in ('scheduled', 'running', 'paused') as live
+         from campaigns where owner_id = $1 and status <> 'draft'
+        order by (status in ('scheduled', 'running', 'paused')) desc, created_at desc
+        limit 5`,
+      [userId],
+    );
+    const live = await c.query<{ n: number }>(
+      "select count(*)::int as n from campaigns where owner_id = $1 and status in ('scheduled', 'running', 'paused')",
+      [userId],
+    );
+    const d = draft.rows[0];
+    return {
+      contacts: counts.rows[0].contacts,
+      templates: counts.rows[0].templates,
+      draft: d ? { id: d.id, name: d.name, hasTemplate: d.has_template, contacts: d.contacts } : null,
+      campaigns: camps.rows.map((r) => r.id),
+      liveCount: live.rows[0].n,
+    };
+  });
+}
+
+export type AttentionRow = {
+  id: string;
+  step_no: number;
+  email: string;
+  name: string | null;
+  status: Extract<MessageStatus, "failed" | "unknown">;
+  error: string | null;
+};
+
+/** Emails that need the rep to look: Gmail refused them or never confirmed them (simple-UI Task 3). */
+export function attentionMessages(userId: string, campaignId: string, limit = 50): Promise<AttentionRow[]> {
+  return withUser(userId, async (c) => {
+    const { rows } = await c.query<AttentionRow>(
+      `select m.id, m.step_no, co.email,
+              nullif(trim(concat_ws(' ', co.first_name, co.last_name)), '') as name, m.status, m.error
+         from messages m
+         join campaign_contacts cc on cc.id = m.campaign_contact_id
+         join contacts co on co.id = cc.contact_id
+        where cc.campaign_id = $1 and m.status in ('failed', 'unknown')
+        order by m.status desc, coalesce(m.sent_at, m.claimed_at, m.due_at) desc, co.email
+        limit $2`,
+      [campaignId, limit],
+    );
+    return rows;
+  });
+}

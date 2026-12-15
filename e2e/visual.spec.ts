@@ -59,22 +59,24 @@ for (const theme of THEMES) {
         await shot(page, `login-error-${vp}-${theme}`);
       });
 
-      test("overview empty state", async ({ page }) => {
+      test("home empty state", async ({ page }) => {
         await useTheme(page, theme);
         await page.goto("/");
-        await expect(page.getByRole("heading", { name: "Overview", level: 1 })).toBeVisible();
+        await expect(page.getByRole("heading", { name: "Home", level: 1 })).toBeVisible();
         await expect(page.getByText("No campaigns yet")).toBeVisible();
-        const cta = page.getByRole("link", { name: "Import contacts" });
-        await expect(cta).toHaveAttribute("href", "/contacts/import");
+        // One next step: the dev user (an admin) owns no mailbox, so it is adding their Gmail.
+        const next = page.getByRole("region", { name: "Next step" });
+        await expect(next).toContainText("Connect your Gmail");
+        const cta = next.getByRole("link", { name: "Add my Gmail" });
+        await expect(cta).toHaveAttribute("href", "/admin/mailboxes");
         await expect(cta).toBeInViewport({ ratio: 1 }); // first screen, mobile included
-        // Task 11: the dev user (an admin) owns no mailbox, so Overview says so and links to Admin -> Mailboxes.
         const gmail = page.getByRole("region", { name: "My Gmail" });
         await expect(gmail).toContainText("No mailbox yet");
         await expect(gmail.getByRole("link", { name: "Add my mailbox" })).toHaveAttribute("href", "/admin/mailboxes");
         if (theme === "light") await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
         else await expect(page.locator("html")).not.toHaveAttribute("data-theme", /.*/);
         await settle(page);
-        await shot(page, `overview-${vp}-${theme}`);
+        await shot(page, `home-${vp}-${theme}`);
       });
     });
   }
@@ -86,7 +88,7 @@ for (const theme of THEMES) {
       await page.goto("/");
       await page.getByRole("button", { name: "Open menu" }).click();
       const sheet = page.getByRole("dialog", { name: "Menu" });
-      await expect(sheet.getByRole("link", { name: "Overview", exact: true })).toHaveAttribute("aria-current", "page");
+      await expect(sheet.getByRole("link", { name: "Home", exact: true })).toHaveAttribute("aria-current", "page");
       await expect(sheet.getByText("No mailbox connected")).toBeVisible();
       await settle(page);
       await shot(page, `menu-mobile-${theme}`);
@@ -146,7 +148,7 @@ test.describe("rail without JavaScript", () => {
   test.use({ viewport: { width: 900, height: 700 }, javaScriptEnabled: false });
   test("server HTML already renders the collapsed rail", async ({ page }) => {
     await page.goto("/");
-    await expect(page.getByRole("heading", { name: "Overview", level: 1 })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Home", level: 1 })).toBeVisible();
     await expectRailContained(page);
     await expect(page.locator("aside").getByText("No mailbox connected")).toBeHidden();
     await shot(page, "overview-rail-nojs-dark");
@@ -162,7 +164,7 @@ test.describe("keyboard and theme", () => {
     await expect(page.getByRole("link", { name: "Skip to content" })).toBeFocused();
     await page.keyboard.press("Tab"); // logo
     await page.keyboard.press("Tab");
-    const overview = page.getByRole("link", { name: "Overview", exact: true });
+    const overview = page.getByRole("link", { name: "Home", exact: true });
     await expect(overview).toBeFocused();
     const outline = await overview.evaluate((el) => getComputedStyle(el).outlineStyle);
     expect(outline).toBe("solid");

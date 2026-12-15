@@ -49,21 +49,21 @@ export function CampaignControls({ id, status, queued }: { id: string; status: C
   return (
     <div className="flex flex-wrap items-center gap-2">
       {addable && (
-        <Button asChild variant={status === "completed" ? "primary" : "secondary"}>
+        <Button asChild variant={status === "paused" ? "secondary" : "primary"}>
           <Link href={status === "draft" ? `/campaigns/new?id=${id}` : `/campaigns/${id}/add`}>
             <UserPlus {...ICON} />
-            Add contacts
+            Add people
           </Link>
         </Button>
       )}
       {live && (
         <Button icon={<Pause {...ICON} />} loading={busy === "pause"} onClick={() => act("pause")}>
-          Pause
+          Pause sending
         </Button>
       )}
       {status === "paused" && (
         <Button variant="primary" icon={<Play {...ICON} />} loading={busy === "resume"} onClick={() => act("resume")}>
-          Resume
+          Resume sending
         </Button>
       )}
       {cancellable && (
@@ -75,7 +75,7 @@ export function CampaignControls({ id, status, queued }: { id: string; status: C
           </AlertDialogTrigger>
           <AlertDialogContent
             title="Cancel this campaign?"
-            description={`Cancels ${queued} queued ${queued === 1 ? "email" : "emails"}. Emails already sent or drafted are not affected. This cannot be undone.`}
+            description={`The ${queued} ${queued === 1 ? "email" : "emails"} still waiting won't be sent. Emails already sent or saved as drafts stay as they are. This can't be undone.`}
             confirmLabel="Cancel campaign"
             cancelLabel="Keep campaign"
             onConfirm={() => act("cancel")}

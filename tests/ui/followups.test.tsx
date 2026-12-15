@@ -9,7 +9,7 @@ import { NewFollowupTemplateForm } from "@/components/campaigns/new-followup-tem
 import { Toaster } from "@/components/ui/toast";
 import { FollowupsPanel } from "@/app/(app)/campaigns/[id]/followups-panel";
 import { ReviewStep } from "@/app/(app)/campaigns/new/review-step";
-import { TemplateStep } from "@/app/(app)/campaigns/new/template-step";
+import { EmailStep } from "@/app/(app)/campaigns/new/email-step";
 import { initialFollowupDraft } from "@/lib/campaign/followup-editor";
 import type { CampaignView } from "@/lib/campaign/queries";
 
@@ -104,12 +104,12 @@ describe("wizard follow-ups section", () => {
     expect(html).not.toContain("Follow-up 1 day");
   });
 
-  it("the wizard's draft-mode line points to the Mode step", () => {
+  it("the wizard's draft-mode line points to the Review & start step", () => {
     const html = section({
       mode: "draft",
-      draftReason: "Choose Send automatically on the next step, then come back here to add follow-ups.",
+      draftReason: "Pick Send for me on the next step to use them.",
     });
-    expect(html).toContain("Choose Send automatically on the next step, then come back here to add follow-ups.");
+    expect(html).toContain("Pick Send for me on the next step to use them.");
   });
 
   it("shows a validation error", () => {
@@ -368,13 +368,12 @@ describe("Task 21 fix 2: the table on a cancelled campaign", () => {
 describe("Task 21 fix 1: a follow-up template picked as the first email", () => {
   const step = (subject: string) =>
     render(
-      <TemplateStep
-        campaignId="c1"
+      <EmailStep
+        campaign={{ id: "c1", templateId: A }}
+        mailboxes={[]}
         templates={[{ id: A, name: "Nudge 2", subject, body_text: "Hi {{first_name|there}}", body_html: null, attachments: [] }]}
-        selectedId={A}
         contacts={[]}
         sender={{ name: "Rita", email: "rita@vigor.test", signature: null }}
-        followups={{ mode: "send", saved: [], access: "ok", mailboxEmail: "rita@vigor.test", canReconnect: true }}
       />,
     );
   it("warns in the wizard's checks", () => {
@@ -416,20 +415,38 @@ describe("review step", () => {
     ...over,
   });
   const review = (c: CampaignView, access: "ok" | "no_readonly" = "ok") =>
-    render(<ReviewStep camp={c} check={{ ok: true }} sendingEnabled={false} now={new Date("2026-12-14T00:00:00Z")} access={access} canReconnect />);
+    render(
+      <ReviewStep
+        camp={c}
+        check={{ ok: true }}
+        sendingEnabled={false}
+        now={new Date("2026-12-14T00:00:00Z")}
+        access={access}
+        canReconnect
+        schedule={{
+          when: "later",
+          timezone: "Asia/Kolkata",
+          startDate: "2026-12-14",
+          startTime: "09:00",
+          windowStart: "09:00",
+          windowEnd: "17:00",
+          sendDays: [1, 2, 3, 4, 5],
+        }}
+      />,
+    );
 
-  it("restates the follow-ups with a link back to the template step", () => {
+  it("restates the follow-ups with a link back to the follow-ups step", () => {
     const html = review(camp());
     expect(html).toContain("Follow-ups");
     expect(html).toContain("Days 1, 3, 7 and 9, using Nudge");
-    expect(html).toContain("/campaigns/new?id=c1&amp;step=template");
-    expect(html).toContain("Follow-ups add sends up to 9 days after each first email.");
+    expect(html).toContain("/campaigns/new?id=c1&amp;step=followups");
+    expect(html).toContain("they get up to 4 follow-ups (day 1, day 3, day 7 and day 9)");
   });
 
-  it("says None when there are none, and nothing in draft mode", () => {
-    expect(review(camp({ followups: [] }))).toMatch(/Follow-ups<\/dt>.*None/);
-    expect(review(camp({ followups: [] }))).not.toContain("Follow-ups add sends");
-    expect(review(camp({ mode: "draft", followups: [] }))).not.toContain("Follow-ups</dt>");
+  it("says None when there are none, and None (drafts) in draft mode", () => {
+    expect(review(camp({ followups: [] }))).toMatch(/Follow-ups.*<\/dt><dd[^>]*>None/);
+    expect(review(camp({ followups: [] }))).not.toContain("follow-ups (day");
+    expect(review(camp({ mode: "draft", followups: [] }))).toContain("None (drafts)");
   });
 
   it("warns when the mailbox cannot send follow-ups", () => {

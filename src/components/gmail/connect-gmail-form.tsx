@@ -4,7 +4,7 @@ import { ICON } from "@/components/ui/icon";
 
 /**
  * Starts Google consent for the signed-in user's own mailbox. Posts to our own route handler,
- * which checks Origin and the session, then redirects back to the Overview with ?gmail=.
+ * which checks Origin and the session, then redirects back to Home with ?gmail=.
  * Secondary on purpose: pages that show it already carry their own primary action.
  */
 export function ConnectGmailForm({ label, reconnect }: { label: string; reconnect?: boolean }) {

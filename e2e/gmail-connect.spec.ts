@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import path from "node:path";
 import { Pool } from "pg";
 
-// "My Gmail" card and the ?gmail= notices on Overview (dev bypass user, vigor_dev). Seeds one OAuth
+// "My Gmail" card and the ?gmail= notices on Home (dev bypass user, vigor_dev). Seeds one OAuth
 // mailbox for that user and removes it afterwards. Set GMAIL_SHOT_DIR to also save screenshots.
 const DEV_EMAIL = process.env.AUTH_DEV_USER_EMAIL ?? "maya.chen@vigorlaunchpad.example";
 const BOX = "gmailconnect.maya@vigorlaunchpad.example";
@@ -72,7 +72,7 @@ test("needs reconnect: explains and offers Reconnect; failure notices use plain 
 
 test("unknown ?gmail values render nothing and are never echoed", async ({ page }) => {
   await page.goto("/?gmail=%3Cb%3Eowned%3C%2Fb%3E");
-  await expect(page.getByRole("heading", { name: "Overview", level: 1 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Home", level: 1 })).toBeVisible();
   await expect(page.getByText("owned")).toHaveCount(0);
 });
 
@@ -152,6 +152,9 @@ test.describe("signature", () => {
 
     const toggle = sig.getByRole("switch", { name: "Add to my emails" });
     await expect(toggle).toHaveAttribute("aria-checked", "false");
+    // On Home the switch sits below the fold in the side rail, under the sandboxed preview iframe.
+    // Scroll first: a click in the same step as Playwright's own scroll can be routed to the iframe.
+    await toggle.scrollIntoViewIfNeeded();
     await toggle.click();
     await expect(toggle).toHaveAttribute("aria-checked", "true");
     await expect

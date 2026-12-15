@@ -82,8 +82,9 @@ Labels are sentence case. Uppercase only for `text-xs` table column headers (+0.
 ### 2.4 Layout
 
 - **Shell:** fixed left sidebar, 232px (collapses to a 56px icon rail under 1024px; top bar with a menu sheet under 768px). Main column max width 1200px, left-aligned in the remaining space.
-- **Sidebar:** Vigor logo (see §2.1 logo rule) · nav (Overview, Campaigns, Contacts, Templates; Admin section for admins: Mailboxes, Suppressions) · footer card showing **today's quota for the signed-in rep's mailbox** (`64 / 100 sent today` with a thin meter) and the user menu.
+- **Sidebar:** Vigor logo (see §2.1 logo rule) · nav (Home, Campaigns, Contacts, Templates; Admin section for admins: Mailboxes, Suppressions) · footer card showing **today's quota for the signed-in rep's mailbox** (`64 / 100 sent today` with a thin meter) and the user menu.
 - **Page header:** title (`text-xl`), one-line description in `--text-muted`, primary action on the right. No breadcrumbs deeper than 2 levels.
+- **Page body (simple UI, 2026-12-15):** Home, the campaign page and the New campaign steps use two columns at `lg`: a main column (`lg:col-span-2` of a 3-column grid) for what the person does, and a side rail for facts about the thing ("About this campaign", "Your campaign", "Today", "Your Gmail"). Under `lg` the rail stacks below. Avoid long single columns of cards stacked one after another.
 - **Breakpoints:** sm 640, md 768, lg 1024, xl 1280.
 
 ## 3. Components (Phase 1 inventory)
@@ -98,8 +99,10 @@ Built on Radix primitives (`@radix-ui/react-*`) plus `class-variance-authority` 
 | `Badge` / `StatusBadge` | neutral, success, warning, danger, info | — | StatusBadge maps domain status → icon + word + color (queued, sending, sent, drafted, failed, cancelled, unknown; campaign: draft, scheduled, running, paused, completed, cancelled) |
 | `Table` (`DataTable`) | dense (40px rows) | header sticky, row hover, selected, loading skeleton rows, empty state slot | Mono + tabular nums for numeric and email columns; right-align numbers |
 | `Stat` | default | loading skeleton | Label (`text-xs` muted) above a `text-display` numeral; optional sub-line (e.g. "of 100 today"). No sparkline unless backed by real series data |
-| `Meter` | default, warning (≥ 80%), danger (≥ 100% or paused) | — | Quota usage; `role="meter"` with aria values |
-| `Stepper` | horizontal | complete, current, upcoming, error | Campaign wizard: Contacts → Template → Mode → Schedule → Review |
+| `Meter` | tone `quota`: default, warning (≥ 80%), danger (≥ 100% or paused). tone `progress`: accent while active, success when done, muted when stopped | — | Quota usage and campaign progress; `role="meter"` with aria values and a spoken unit ("17 of 17 sent"). A progress meter is never red: a finished campaign is good news |
+| `Stepper` | horizontal | complete, current, upcoming, error | Campaign wizard: Email → People → Follow-ups → Review & start. Old step links (template, contacts, mode, schedule) redirect to the new steps |
+| `OptionCards` | 1 column, 2 columns from `md` | selected, focus-visible, disabled | A radiogroup of cards (title + one-line consequence), arrow keys move the choice. Used for template pick, Start now / Pick a day and time, Send for me / Save as Gmail drafts |
+| `Disclosure` | — | open, closed, focus-visible | Native `<details>`; the summary states the current value ("Sending hours: 9:30 AM to 5:30 PM, Mon to Fri"). Hides advanced settings and detail tables without hiding the answer |
 | `Tabs` (Radix) | underline | active uses accent underline (2px) | Import preview tabs with counts |
 | `Dialog`, `AlertDialog` (Radix) | md, lg | — | Destructive confirms use AlertDialog with explicit verb ("Cancel campaign") |
 | `Toast` | neutral, success, danger | auto-dismiss 5s; pause on hover | Transient results only, never form errors |
@@ -116,7 +119,9 @@ Built on Radix primitives (`@radix-ui/react-*`) plus `class-variance-authority` 
 - **Forms:** labels above fields, validation on blur and submit, a server error summary at the top that links to the fields. The primary button label states the outcome ("Import 214 contacts", "Schedule campaign").
 - **Destructive actions:** AlertDialog with a consequence sentence ("Cancels 312 queued emails. Sent emails are not affected.").
 - **Import preview:** Tabs `New · Already contacted · Suppressed · Invalid`, each with a count. "Already contacted" rows show who contacted them and when.
-- **Wizard:** Stepper on top. Back and Continue sit in a sticky footer. The Review step restates mailbox, mode, schedule window, daily cap and an ETA ("≈ 4 sending days at 70/day").
+- **Wizard:** Stepper on top, a question as each step's title ("Who should get it?"). Back and Continue sit in a sticky footer. Review & start opens with "What will happen", one plain sentence built from the real settings ("5 people will get this email from maya@…, starting right away, about 1 every 30 seconds.") plus short lines for hours, follow-ups and the pre-send checks. The side rail lists each choice with a Change link. The start button names the outcome ("Start sending to 5 people", "Schedule for Mon 4 Jan at 8:00 PM", "Save 5 drafts to Gmail"). Mode and sending hours live in Review, behind Disclosures, with safe defaults.
+- **Status sentence:** every campaign shows one sentence before any table ("Sending now. 3 of 6 emails sent, 2 still to go, about 1 every 30 seconds."). It comes from `campaignStatusSentence` and reads the same counts as the tables. Emails that need a look are listed with a plain reason; tables sit under "Show details".
+- **Next step:** Home shows one Next step card with one primary button, chosen by `nextStep` (add Gmail, connect Gmail, add contacts, write an email, finish a draft, new campaign).
 - **Lists:** default sort by most recently updated. Filters sit in the page header, not in a side panel.
 
 ## 5. Voice and copy
@@ -126,6 +131,8 @@ Built on Radix primitives (`@radix-ui/react-*`) plus `class-variance-authority` 
 - Numbers carry units and context ("3 bounced in the last 50 sends", not "3").
 - Errors say what happened and what to do: "Row 14 has no email address. Fix the sheet or skip the row."
 - No exclamation marks, no emoji, no em-dash flourishes in UI copy.
+- Say it the way a person would: "Waiting to send", "Didn't send", "Stopped", "Sending hours", "India time (IST)". Not "queued", "failed", "cancelled", "Window" or "UTC day". Shared wording lives in `src/lib/copy/plain.ts`.
+- Never claim more than the code does. A promise in copy (a cooldown, a check, a time) must match the engine; when unsure, describe what is checked rather than a number.
 
 ## 6. Anti-slop checklist (reviewers block on these)
 

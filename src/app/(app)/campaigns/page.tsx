@@ -5,11 +5,13 @@ import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { ICON } from "@/components/ui/icon";
 import { Meter } from "@/components/ui/meter";
+import { shownCampaignStatus } from "@/lib/campaign/status-sentence";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { Table, TableBody, TableCell, TableEmpty, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { requireUser } from "@/lib/auth/require";
-import { MODE_LABEL } from "@/lib/campaign/format";
-import { formatDateTimeIST } from "@/lib/time/ist";
+import { MODE } from "@/lib/copy/plain";
+import { formatWhenIST } from "@/lib/time/ist";
+import { progressState } from "@/components/campaigns/campaign-row";
 import { listCampaigns } from "@/lib/campaign/queries";
 
 export const metadata = { title: "Campaigns" };
@@ -17,6 +19,7 @@ export const metadata = { title: "Campaigns" };
 export default async function CampaignsPage() {
   const user = await requireUser();
   const campaigns = await listCampaigns(user.id);
+  const now = new Date();
   const newButton = (
     <Button asChild variant="primary">
       <Link href="/campaigns/new">
@@ -29,7 +32,7 @@ export default async function CampaignsPage() {
     <>
       <PageHeader
         title="Campaigns"
-        description="Each campaign sends one template to a list of contacts from your own mailbox, inside a sending window."
+        description="Each campaign sends one email to a group of people from your Gmail, a few at a time."
         actions={campaigns.length > 0 ? newButton : undefined}
       />
       <Table>
@@ -37,9 +40,9 @@ export default async function CampaignsPage() {
           <TableRow>
             <TableHead>Campaign</TableHead>
             <TableHead>Status</TableHead>
-            <TableHead className="max-md:hidden">Mode</TableHead>
+            <TableHead className="max-md:hidden">How</TableHead>
             <TableHead className="max-sm:hidden">Progress</TableHead>
-            <TableHead className="max-lg:hidden">Starts</TableHead>
+            <TableHead className="max-lg:hidden">Start</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
@@ -48,7 +51,7 @@ export default async function CampaignsPage() {
               <EmptyState
                 icon={<Send {...ICON} />}
                 title="No campaigns yet"
-                description="Pick contacts and a template, set a sending window, and the engine paces the emails from your mailbox."
+                description="A campaign sends one email to the people you choose, a few at a time, from your Gmail."
                 action={newButton}
               />
             </TableEmpty>
@@ -68,25 +71,33 @@ export default async function CampaignsPage() {
                     <span className="block truncate font-mono text-xs text-faint">{c.mailbox_email}</span>
                   </TableCell>
                   <TableCell>
-                    <StatusBadge kind="campaign" status={c.status} />
+                    <StatusBadge kind="campaign" status={shownCampaignStatus(c.status, c.start_at, now)} />
                   </TableCell>
-                  <TableCell className="text-muted max-md:hidden">{MODE_LABEL[c.mode]}</TableCell>
+                  <TableCell className="text-muted max-md:hidden">{MODE[c.mode].label}</TableCell>
                   <TableCell className="w-56 max-sm:hidden">
                     {c.messages > 0 ? (
                       <div className="flex items-center gap-3">
-                        <Meter value={c.done} max={c.messages} label={`${c.name} progress`} className="w-24" />
+                        <Meter
+                          value={c.done}
+                          max={c.messages}
+                          label={`${c.name} progress`}
+                          tone="progress"
+                          state={progressState(c.status)}
+                          unit={c.mode === "draft" ? "drafted" : "sent"}
+                          className="w-24"
+                        />
                         <span className="tabular font-mono text-xs text-muted">
-                          {c.done} / {c.messages}
+                          {c.done} of {c.messages}
                         </span>
                       </div>
                     ) : (
                       <span className="text-xs text-faint">
-                        {total} {total === 1 ? "contact" : "contacts"}, not scheduled
+                        {total} {total === 1 ? "person" : "people"}, not started
                       </span>
                     )}
                   </TableCell>
                   <TableCell mono className="text-xs text-muted max-lg:hidden">
-                    {c.start_at ? formatDateTimeIST(c.start_at) : c.send_now ? "Send now" : "Not set"}
+                    {c.start_at ? formatWhenIST(c.start_at, now) : c.send_now ? "When started" : "Not set"}
                   </TableCell>
                 </TableRow>
               );

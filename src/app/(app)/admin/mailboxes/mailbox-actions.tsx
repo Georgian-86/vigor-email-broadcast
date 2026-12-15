@@ -84,7 +84,7 @@ export function ChangeAuthModeButton({
           title: "Sign-in type changed",
           description:
             to === "oauth"
-              ? "The owner now sees Connect Gmail on Overview. Sending waits until they connect."
+              ? "The owner now sees Connect Gmail on Home. Sending waits until they connect."
               : "This mailbox now sends through domain-wide delegation. Run a connection test.",
           tone: "success",
         });
@@ -112,7 +112,7 @@ export function ChangeAuthModeButton({
           <DialogDescription>
             Switch <span className="font-mono">{email}</span> to {toLabel}.{" "}
             {to === "oauth"
-              ? "The owner must then choose Connect Gmail on Overview before anything sends."
+              ? "The owner must then choose Connect Gmail on Home before anything sends."
               : "Gmail must be disconnected first. Delegation must be granted for this workspace."}
           </DialogDescription>
         </DialogHeader>
@@ -186,7 +186,7 @@ export function AddMailboxDialog({
           title: "Mailbox added",
           description:
             authMode === "oauth"
-              ? "Ask the owner to open Overview and choose Connect Gmail, then run a connection test."
+              ? "Ask the owner to open Home and choose Connect Gmail, then run a connection test."
               : "Run a connection test before its first campaign.",
           tone: "success",
         });

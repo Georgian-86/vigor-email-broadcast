@@ -101,7 +101,7 @@ const AUTH_MODES: MailboxAuthMode[] = ["dwd", "oauth"];
  * Admin only: switches a mailbox between domain-wide delegation and Connect Gmail. Moving to DWD
  * is refused while an OAuth connection exists (status set or a token stored): the admin or owner
  * must disconnect first, so the token is revoked and deleted. Moving to OAuth changes nothing else;
- * the owner then sees Connect Gmail on Overview. Audited with the modes only, never the address.
+ * the owner then sees Connect Gmail on Home. Audited with the modes only, never the address.
  */
 export async function changeMailboxAuthMode(
   actor: AuthUser,

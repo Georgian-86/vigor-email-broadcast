@@ -19,7 +19,7 @@ import { ThemeToggle } from "./theme-toggle";
 type NavItem = { href: string; label: string; Icon: LucideIcon };
 
 const MAIN: NavItem[] = [
-  { href: "/", label: "Overview", Icon: LayoutGrid },
+  { href: "/", label: "Home", Icon: LayoutGrid },
   { href: "/campaigns", label: "Campaigns", Icon: Send },
   { href: "/contacts", label: "Contacts", Icon: Users },
   { href: "/templates", label: "Templates", Icon: FileText },

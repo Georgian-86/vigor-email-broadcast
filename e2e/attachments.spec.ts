@@ -176,10 +176,9 @@ test("a renamed executable is refused and nothing is attached", async ({ page })
 test("the wizard review step lists the attachments with the deliverability warning", async ({ page }) => {
   await page.goto(`/campaigns/new?id=${seeded.draft}&step=review`);
   const review = page.getByRole("region", { name: "Review" });
-  await expect(review.getByText("Attachments", { exact: true })).toBeVisible();
   await expect(review.getByRole("list", { name: "Attachments" })).toContainText("Vigor launch deck.pdf");
   await expect(review.getByRole("list", { name: "Attachments" })).toContainText("2 KB");
-  await expect(review.getByText("This campaign sends attachments")).toBeVisible();
+  await expect(review.getByText("This email has files attached")).toBeVisible();
   await settle(page);
   await page.screenshot({ path: path.join(OUT, "wizard-review-attachments-dark.png"), fullPage: true, animations: "disabled" });
 });
