@@ -2270,6 +2270,22 @@ describe("Task 19: follow-ups (advice Task C)", () => {
   const status = async (table: "contacts" | "campaign_contacts", id: string) =>
     (await q<{ status: string }>(`select status from ${table} where id = $1`, [id]))[0].status;
 
+  it("CC and BCC (2026-12-15): a follow-up carries its round's CC and BCC, like the first email", async () => {
+    const s = await seedFollowup();
+    await pool.query("update campaign_contacts set cc = $2, bcc = $3 where id = $1", [
+      s.campaignContactId,
+      ["sam@vigor.test"],
+      ["crm@logs.example.com"],
+    ]);
+    const f = fakeSender();
+    await runTick(deps(f.senderFor));
+    expect(f.calls).toHaveLength(1);
+    const mime = decodeMime(f.calls[0].raw);
+    expect(mime).toContain("Subject: Re: Hello Asha");
+    expect(mime).toContain("Cc: sam@vigor.test");
+    expect(mime).toContain("Bcc: crm@logs.example.com");
+  });
+
   describe("threading", () => {
     it("a clear thread: sends in step 0's thread with Re: subject, In-Reply-To and References", async () => {
       const s = await seedFollowup({ step: 3 });
@@ -3114,5 +3130,61 @@ describe("Task 19: follow-ups (advice Task C)", () => {
     }
     expect(await msg(s.messageId)).toMatchObject({ status: "sent", gmail_thread_id: "th_s0" });
     expect((await events("message.sent"))[0].payload).toMatchObject({ dry_run: true });
+  });
+});
+
+describe("runTick: CC and BCC (owner request 2026-12-15)", () => {
+  const stamp = (ccId: string, cc: string[] | null, bcc: string[] | null) =>
+    pool.query("update campaign_contacts set cc = $2, bcc = $3 where id = $1", [ccId, cc, bcc]);
+
+  it("sends with the round's Cc and Bcc headers (Bcc kept for Gmail to deliver)", async () => {
+    const s = await seed();
+    await stamp(s.campaignContactId, ["sam@vigor.test", "lee@vigor.test"], ["crm@logs.example.com"]);
+    const f = fakeSender();
+    const r = await runTick(deps(f.senderFor));
+    expect(r).toMatchObject({ sent: 1, failed: 0 });
+    const mime = decodeMime(f.calls[0].raw);
+    expect(mime).toContain(`To: ${s.email}`);
+    expect(mime).toContain("Cc: sam@vigor.test, lee@vigor.test");
+    expect(mime).toContain("Bcc: crm@logs.example.com");
+    expect(await events("message.copies_suppressed")).toHaveLength(0);
+  });
+
+  it("Gmail drafts carry them too", async () => {
+    const s = await seed({ mode: "draft" });
+    await stamp(s.campaignContactId, ["sam@vigor.test"], ["crm@logs.example.com"]);
+    const f = fakeSender();
+    await runTick(deps(f.senderFor));
+    expect(f.calls[0].kind).toBe("draft");
+    const mime = decodeMime(f.calls[0].raw);
+    expect(mime).toContain("Cc: sam@vigor.test");
+    expect(mime).toContain("Bcc: crm@logs.example.com");
+  });
+
+  it("no CC or BCC: unstamped rows (drafts, older rows) and empty lists send to the contact only", async () => {
+    const s = await seed();
+    const f = fakeSender();
+    await runTick(deps(f.senderFor));
+    expect(decodeMime(f.calls[0].raw)).not.toMatch(/^(Cc|Bcc):/im);
+    await stamp(s.campaignContactId, [], []);
+    expect((await q("select cc, bcc from campaign_contacts where id = $1", [s.campaignContactId]))[0]).toEqual({ cc: [], bcc: [] });
+  });
+
+  it("leaves out suppressed addresses (address or parent domain) and the contact's own; the email still goes", async () => {
+    const s = await seed();
+    await stamp(s.campaignContactId, ["sam@vigor.test", s.email], ["crm@eu.logs.example.com", "gone@vigor.test"]);
+    await pool.query(
+      "insert into suppressions (kind, value, reason) values ('domain', 'logs.example.com', 'manual'), ('email', 'gone@vigor.test', 'manual')",
+    );
+    const f = fakeSender();
+    const r = await runTick(deps(f.senderFor));
+    expect(r).toMatchObject({ sent: 1, cancelled: 0 });
+    const mime = decodeMime(f.calls[0].raw);
+    expect(mime).toContain("Cc: sam@vigor.test");
+    expect(mime).not.toMatch(/^Bcc:/im);
+    expect(mime.match(new RegExp(s.email.replace(/[.]/g, "\\."), "g"))).toHaveLength(1); // To only
+    const ev = await events("message.copies_suppressed");
+    expect(ev.map((e) => e.payload)).toEqual([{ dropped: 2 }]);
+    expect(JSON.stringify(ev)).not.toContain("@");
   });
 });

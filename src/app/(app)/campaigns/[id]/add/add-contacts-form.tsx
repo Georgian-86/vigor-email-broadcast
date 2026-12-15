@@ -7,6 +7,7 @@ import { Upload, UserPlus } from "lucide-react";
 import { ContactPicker } from "@/components/campaigns/contact-picker";
 import { RecentContactsPanel } from "@/components/campaigns/recent-contacts-panel";
 import { UNKNOWN_TAG, UnknownAck } from "@/components/campaigns/unknown-ack";
+import { CopyFields, copyErrors, copyValue, type CopyValue } from "@/components/campaigns/copy-fields";
 import { Button } from "@/components/ui/button";
 import { Callout } from "@/components/ui/callout";
 import { ICON } from "@/components/ui/icon";
@@ -29,16 +30,23 @@ export function AddContactsForm({
   campaignName,
   contacts,
   limited,
+  copies = { cc: [], bcc: [] },
+  senderEmail,
 }: {
   campaignId: string;
   campaignName: string;
   contacts: AddableContact[];
   limited: boolean;
+  /** The campaign's latest CC and BCC: this batch starts from them (keep, edit or clear). */
+  copies?: { cc: string[]; bcc: string[] };
+  senderEmail?: string;
 }) {
   const router = useRouter();
   const toast = useToast();
   const [selected, setSelected] = React.useState<Set<string>>(() => new Set());
   const [ack, setAck] = React.useState(false);
+  const [copy, setCopy] = React.useState<CopyValue>(() => copyValue(copies));
+  const copyInvalid = Object.keys(copyErrors(copy, senderEmail)).length > 0;
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const [unresolved, setUnresolved] = React.useState<{ rows: UnresolvedRow[]; total: number; step: number } | null>(null);
@@ -56,7 +64,7 @@ export function AddContactsForm({
     setUnresolved(null);
     setRefused([]);
     try {
-      const res = await addContactsAction(campaignId, [...selected], ack);
+      const res = await addContactsAction(campaignId, [...selected], ack, copy);
       if (!res.ok) {
         setError(res.error);
         if ("unresolved" in res) setUnresolved(res.unresolved);
@@ -123,11 +131,17 @@ export function AddContactsForm({
       />
       <RecentContactsPanel contactIds={recentSelected} />
       <UnknownAck count={unknownSelected.length} ack={ack} onAck={setAck} />
+      <CopyFields
+        value={copy}
+        onChange={setCopy}
+        senderEmail={senderEmail}
+        description="Copied on every email to the contacts you add now, follow-ups included. They start as this campaign's last CC and BCC: keep, change or clear them. Contacts already in the campaign keep theirs."
+      />
       <WizardFooter back={{ href: back, label: "Back to campaign" }}>
         <Button
           variant="primary"
           icon={<UserPlus {...ICON} />}
-          disabled={selected.size === 0 || blocked}
+          disabled={selected.size === 0 || blocked || copyInvalid}
           loading={busy}
           onClick={add}
         >

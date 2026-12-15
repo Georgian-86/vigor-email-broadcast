@@ -4,6 +4,8 @@ import { leaveUserRole, withUser } from "@/lib/db/server";
 import type { CampaignStatus } from "@/lib/db/types";
 import { nextWindowStart } from "@/lib/engine/pacing";
 import { ackCovers, classifyCandidates, type Candidate, type Refusal, type RefusalReason } from "./candidates";
+import { saveCampaignCopiesWith, type CopyInput } from "./copies";
+import type { CopyRecipients } from "./copy-recipients";
 import { CampaignError, assertFollowupsRender, assertRenders, loadFollowupSetup, loadSendSetup, lockCampaign } from "./schedule";
 
 /** One call adds at most this many contacts (the wizard's list limit). */
@@ -36,12 +38,17 @@ export type AddContactsResult = {
  * on the team, and a contact whose latest message is 'unknown' unless `ackUnknown` (then the new
  * message records recent_contact_ack_at). Recently contacted is never refused: the UI warns.
  * The tick re-checks suppression before each send and cancels a simultaneous duplicate.
+ *
+ * CC and BCC (owner request 2026-12-15): `copies` is this batch's CC and BCC, prefilled in the form
+ * with the campaign's latest (keep, edit or clear). They become the campaign's latest and are
+ * stamped on the new rows only; earlier batches keep theirs. Omitted = keep the campaign's latest.
+ * A draft only saves them: scheduling stamps every row of the first batch.
  */
 export async function addContactsToCampaign(
   userId: string,
   campaignId: string,
   contactIds: string[],
-  opts: { ackUnknown?: boolean; now?: Date } = {},
+  opts: { ackUnknown?: boolean; now?: Date; copies?: CopyInput } = {},
 ): Promise<AddContactsResult> {
   if (typeof campaignId !== "string" || !UUID.test(campaignId)) throw new CampaignError("not_found");
   const ids = [...new Set((Array.isArray(contactIds) ? contactIds : []).filter((v) => typeof v === "string" && UUID.test(v)))];
@@ -54,6 +61,14 @@ export async function addContactsToCampaign(
     const from = camp.status as CampaignStatus;
     if (from === "cancelled") throw new CampaignError("not_addable");
     const isDraft = from === "draft";
+    // Validated before anything else is written (refused = nothing added).
+    let copies: CopyRecipients;
+    if (opts.copies) {
+      copies = await saveCampaignCopiesWith(c, camp, opts.copies, userId);
+    } else {
+      const cur = await c.query<CopyRecipients>("select cc, bcc from campaigns where id = $1", [camp.id]);
+      copies = cur.rows[0] ?? { cc: [], bcc: [] };
+    }
 
     const tpl = isDraft ? null : await loadSendSetup(c, camp);
     const followups = isDraft ? [] : await loadFollowupSetup(c, camp.id);
@@ -102,9 +117,18 @@ export async function addContactsToCampaign(
     if (accepted.length) {
       const ccIds = accepted.map(() => randomUUID());
       await c.query(
-        `insert into campaign_contacts (id, campaign_id, contact_id, round, unknown_ack_at)
-         select unnest($1::uuid[]), $2, unnest($3::uuid[]), unnest($4::int[]), unnest($5::timestamptz[])`,
-        [ccIds, camp.id, accepted.map((a) => a.id), accepted.map((a) => a.round), accepted.map((a) => (a.ack ? now : null))],
+        `insert into campaign_contacts (id, campaign_id, contact_id, round, unknown_ack_at, cc, bcc)
+         select unnest($1::uuid[]), $2, unnest($3::uuid[]), unnest($4::int[]), unnest($5::timestamptz[]), $6, $7`,
+        [
+          ccIds,
+          camp.id,
+          accepted.map((a) => a.id),
+          accepted.map((a) => a.round),
+          accepted.map((a) => (a.ack ? now : null)),
+          // A draft's rows are stamped when it is scheduled (with the campaign's latest then).
+          isDraft ? null : copies.cc,
+          isDraft ? null : copies.bcc,
+        ],
       );
       if (tpl && dueAt) {
         // Message ids are the spintax seed, so the render check uses the seed the tick will.
@@ -144,6 +168,8 @@ export async function addContactsToCampaign(
         queued,
         refused: refused.length,
         acknowledged_unknown: accepted.filter((a) => a.ack).length,
+        cc: copies.cc.length,
+        bcc: copies.bcc.length,
         from,
         to,
       },

@@ -1,11 +1,19 @@
 import MailComposer from "nodemailer/lib/mail-composer";
 import addressparser from "nodemailer/lib/addressparser";
 import { ATTACHMENT_LIMITS, isAttachmentMime } from "@/lib/attachments/limits";
+import { MAX_COPY_ADDRESSES } from "@/lib/campaign/copy-recipients";
 import { escapeHtml, plainTextToHtml } from "./plain-html";
 
 export type OutgoingMail = {
   from: { name: string; email: string };
   to: string;
+  /**
+   * CC and BCC (owner request 2026-12-15): bare addresses, at most MAX_COPY_ADDRESSES each. The Bcc
+   * header is kept in the message we hand to Gmail (keepBcc): Gmail reads it to deliver the blind
+   * copies and strips it from what the To and Cc recipients get; a Gmail draft keeps it.
+   */
+  cc?: string[];
+  bcc?: string[];
   subject: string;
   text: string;
   html?: string;
@@ -60,6 +68,22 @@ function singleRecipient(to: string): string {
   return address;
 }
 
+/** CC or BCC: bare, single, distinct addresses (each checked like `to`), at most MAX_COPY_ADDRESSES. */
+function copyList(field: "cc" | "bcc", list: readonly string[] | undefined): string[] {
+  if (!list?.length) return [];
+  if (list.length > MAX_COPY_ADDRESSES) throw new MimeError(`${field} has too many addresses`);
+  const out = list.map((a) => {
+    assertNoLineBreak(field, a);
+    try {
+      return singleRecipient(a);
+    } catch {
+      throw new MimeError(`${field} must be email addresses only`);
+    }
+  });
+  if (new Set(out.map((a) => a.toLowerCase())).size !== out.length) throw new MimeError(`${field} has a duplicate`);
+  return out;
+}
+
 
 const normaliseMessageId = (id: string) => `<${id.trim().replace(/^<+|>+$/g, "")}>`;
 
@@ -112,6 +136,8 @@ export async function buildMimeMessage(m: OutgoingMail): Promise<{ rfc822: Buffe
   assertAttachments(m.attachments);
 
   const recipient = singleRecipient(m.to);
+  const cc = copyList("cc", m.cc);
+  const bcc = copyList("bcc", m.bcc);
   const sigText = m.signature?.text.replace(/\s+$/, "").replace(/^\s*\n/, "");
   const sig = sigText ? { text: sigText, html: m.signature?.html.trim() || "" } : undefined;
   const textSig = sig ? `\n\n-- \n${sig.text}` : "";
@@ -129,6 +155,8 @@ export async function buildMimeMessage(m: OutgoingMail): Promise<{ rfc822: Buffe
   const composer = new MailComposer({
     from: { name: m.from.name, address: m.from.email },
     to: recipient,
+    ...(cc.length ? { cc } : {}),
+    ...(bcc.length ? { bcc } : {}),
     subject: m.subject,
     text,
     ...(html !== undefined ? { html } : {}),
@@ -142,7 +170,11 @@ export async function buildMimeMessage(m: OutgoingMail): Promise<{ rfc822: Buffe
     })),
   });
 
-  const rfc822 = await composer.compile().build();
+  const node = composer.compile();
+  // Gmail delivers blind copies from the Bcc header of the message it is given (and removes it for
+  // everyone else); nodemailer drops it by default, as an SMTP client would.
+  node.keepBcc = true;
+  const rfc822 = await node.build();
   if (rfc822.length > MAX_ENCODED_BYTES) throw new MimeError("message exceeds 25 MB once encoded");
   return { rfc822, text };
 }

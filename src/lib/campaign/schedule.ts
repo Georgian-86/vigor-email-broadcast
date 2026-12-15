@@ -27,7 +27,8 @@ export type CampaignErrorCode =
   | "followups_invalid"
   | "followups_draft_mode"
   | "followup_attachments"
-  | "not_editable";
+  | "not_editable"
+  | "copies_invalid";
 
 /** Says what happened and what to do (design §5). */
 const COPY: Record<CampaignErrorCode, string> = {
@@ -49,6 +50,7 @@ const COPY: Record<CampaignErrorCode, string> = {
   followups_draft_mode: "Follow-ups are sent automatically, so they need a campaign that sends. Draft-mode campaigns have none.",
   followup_attachments: "Follow-ups cannot carry attachments. Pick a template without files, or remove its files first.",
   not_editable: "This campaign was cancelled, so its follow-ups cannot change.",
+  copies_invalid: "Check CC and BCC.",
 };
 
 export class CampaignError extends Error {
@@ -249,6 +251,13 @@ export async function scheduleCampaign(
       camp.id,
       now,
     ]);
+    // CC and BCC (migration 0014): the first batch gets the campaign's, set in the wizard. Rows
+    // stamped before (a re-run while scheduled) keep theirs.
+    await c.query(
+      `update campaign_contacts cc set cc = ca.cc, bcc = ca.bcc from campaigns ca
+        where ca.id = $1 and cc.campaign_id = ca.id and cc.cc is null`,
+      [camp.id],
+    );
 
     const tpl = await loadSendSetup(c, camp);
     const followups = await loadFollowupSetup(c, camp.id);

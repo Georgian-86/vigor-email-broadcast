@@ -136,6 +136,12 @@ export function ReviewStep({
         <Row label="Send from">
           <span className="font-mono">{camp.mailbox.email}</span>
         </Row>
+        <Row label="CC" href={stepHref(id, "mode")}>
+          {camp.copies.cc.length ? <span className="font-mono">{camp.copies.cc.join(", ")}</span> : "None"}
+        </Row>
+        <Row label="BCC" href={stepHref(id, "mode")}>
+          {camp.copies.bcc.length ? <span className="font-mono">{camp.copies.bcc.join(", ")}</span> : "None"}
+        </Row>
         <Row label="Window" href={stepHref(id, "schedule")}>
           {sendNow ? (
             "Any time, every day"
