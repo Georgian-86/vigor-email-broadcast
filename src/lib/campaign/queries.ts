@@ -1,6 +1,8 @@
 import { withService, withUser } from "@/lib/db/server";
 import type { Campaign, CampaignContactStatus, CampaignStatus, Mailbox, MessageStatus } from "@/lib/db/types";
 import { READONLY_SCOPE } from "@/lib/gmail/oauth";
+import { dailyCap, type MailboxPacingInput, type WindowConfig } from "@/lib/engine/pacing";
+import { warmupWeek } from "@/lib/copy/plain";
 import type { FollowupAccess } from "./followup-editor";
 import type { ProgressMessage } from "./followup-progress";
 import type { TemplateVarSource } from "@/lib/template/vars";
@@ -372,4 +374,171 @@ export function campaignPreviewContacts(
     );
     return rows;
   });
+}
+
+export type HomeCampaignRow = CampaignListRow &
+  WindowConfig & {
+    min_gap_s: number;
+    max_gap_s: number;
+    counts: Partial<Record<MessageStatus, number>>;
+    /** Whether the campaign's mailbox can send (same rules as followupAccess). */
+    access: FollowupAccess;
+    /** Today's sends and cap for the campaign's mailbox (UTC day, as the engine counts). */
+    daily: { sent: number; cap: number };
+  };
+
+export type HomeSummary = {
+  /** The user's profile name, for the greeting; null when unset. */
+  fullName: string | null;
+  hasMailbox: boolean;
+  /** The least usable state across the user's own mailboxes; null without a mailbox. */
+  gmailAccess: FollowupAccess | null;
+  /** The team-wide contact pool the user can pick from. */
+  contacts: number;
+  templates: number;
+  drafts: { id: string; name: string; contacts: number; hasTemplate: boolean }[];
+  /** Scheduled, running and paused campaigns, most recent first, at most 5. */
+  live: HomeCampaignRow[];
+  sentToday: number;
+  capToday: number;
+  /** People who replied to an email of the user's sent in the last 7 days (the reply check; no tracking). */
+  repliesLast7d: number;
+  /** 1-based warm-up week of the user's first warming mailbox, for WARMUP_HELP; null when none is warming. */
+  warmupWeek: number | null;
+};
+
+const HOME_LIVE_LIMIT = 5;
+/** Worst first: the Home card asks about the mailbox that needs the most help. */
+const ACCESS_RANK: Record<FollowupAccess, number> = { needs_reconnect: 0, not_connected: 1, no_readonly: 2, ok: 3 };
+
+/**
+ * Everything the Home page shows, read-only. Rows come from withUser (RLS); today's send counts and
+ * the OAuth grant's scopes are service-only, so those two reads use the service role, limited to
+ * the user's own mailboxes and returning numbers and booleans only (as repQuota and followupAccess do).
+ */
+export async function homeSummary(userId: string, now: Date = new Date()): Promise<HomeSummary> {
+  const mine = await withUser(userId, async (c) => {
+    const mailboxes = await c.query<
+      MailboxPacingInput & Pick<Mailbox, "id" | "auth_mode" | "oauth_status"> & { created_at: Date }
+    >(
+      `select id, auth_mode, oauth_status, status, max_daily, warmup_started_on::text as warmup_started_on, created_at
+         from mailboxes where owner_id = $1 order by created_at`,
+      [userId],
+    );
+    const profile = await c.query<{ full_name: string | null }>("select full_name from profiles where id = $1", [userId]);
+    const contacts = await c.query<{ n: number }>("select count(*)::int as n from contacts");
+    const templates = await c.query<{ n: number }>("select count(*)::int as n from templates where owner_id = $1", [
+      userId,
+    ]);
+    const drafts = await c.query<HomeSummary["drafts"][number]>(
+      `select ca.id, ca.name,
+              (select count(*)::int from campaign_contacts cc where cc.campaign_id = ca.id) as contacts,
+              exists (select 1 from campaign_steps s where s.campaign_id = ca.id and s.step_no = 0) as "hasTemplate"
+         from campaigns ca
+        where ca.owner_id = $1 and ca.status = 'draft'
+        order by ca.created_at desc, ca.id`,
+      [userId],
+    );
+    const live = await c.query<
+      Omit<HomeCampaignRow, "access" | "daily" | "counts"> & {
+        mailbox_id: string;
+        counts: { status: MessageStatus; n: number }[];
+      }
+    >(
+      `select ca.id, ca.name, ca.status, ca.mode, ca.created_at, ca.start_at, ca.timezone, ca.mailbox_id,
+              to_char(ca.window_start, 'HH24:MI') as window_start, to_char(ca.window_end, 'HH24:MI') as window_end,
+              ca.send_days,
+              (ca.window_start = '00:00' and ca.window_end = '24:00' and ca.send_days @> '{1,2,3,4,5,6,7}') as send_now,
+              mb.email as mailbox_email, mb.min_gap_s, mb.max_gap_s,
+              (select count(*)::int from campaign_contacts cc where cc.campaign_id = ca.id) as contacts,
+              coalesce(m.total, 0) as messages, coalesce(m.done, 0) as done,
+              (select coalesce(json_agg(json_build_object('status', x.status, 'n', x.n)), '[]'::json)
+                 from (select ms.status, count(*)::int as n
+                         from messages ms join campaign_contacts cc on cc.id = ms.campaign_contact_id
+                        where cc.campaign_id = ca.id group by ms.status) x) as counts
+         from campaigns ca
+         join mailboxes mb on mb.id = ca.mailbox_id
+         left join lateral (
+           select count(*)::int as total, count(*) filter (where ms.status in ('sent', 'drafted'))::int as done
+             from messages ms join campaign_contacts cc on cc.id = ms.campaign_contact_id
+            where cc.campaign_id = ca.id) m on true
+        where ca.owner_id = $1 and ca.status in ('scheduled', 'running', 'paused')
+        order by ca.created_at desc, ca.id
+        limit $2`,
+      [userId, HOME_LIVE_LIMIT],
+    );
+    const replies = await c.query<{ n: number }>(
+      `select count(distinct cc.id)::int as n
+         from campaign_contacts cc join campaigns ca on ca.id = cc.campaign_id
+        where ca.owner_id = $1 and cc.status = 'replied'
+          and exists (select 1 from messages m
+                       where m.campaign_contact_id = cc.id and m.status = 'sent'
+                         and m.sent_at >= now() - interval '7 days')`,
+      [userId],
+    );
+    return {
+      fullName: profile.rows[0]?.full_name?.trim() || null,
+      mailboxes: mailboxes.rows,
+      contacts: contacts.rows[0].n,
+      templates: templates.rows[0].n,
+      drafts: drafts.rows,
+      live: live.rows,
+      replies: replies.rows[0].n,
+    };
+  });
+
+  const ids = mine.mailboxes.map((m) => m.id);
+  // Service-only reads, for the user's own mailbox ids only: today's count and two booleans.
+  const service = ids.length
+    ? await withService(async (c) => {
+        const { rows } = await c.query<{ id: string; sent: number; has_token: boolean; readonly: boolean }>(
+          `select mb.id, sent_today(mb.id, 'UTC') as sent,
+                  t.mailbox_id is not null as has_token, coalesce($2 = any(t.scopes), false) as readonly
+             from mailboxes mb left join private.mailbox_oauth_tokens t on t.mailbox_id = mb.id
+            where mb.id = any($1::uuid[])`,
+          [ids, READONLY_SCOPE],
+        );
+        return new Map(rows.map((r) => [r.id, r]));
+      })
+    : new Map<string, { sent: number; has_token: boolean; readonly: boolean }>();
+
+  const perMailbox = new Map(
+    mine.mailboxes.map((m) => {
+      const s = service.get(m.id);
+      let access: FollowupAccess = "ok";
+      if (m.auth_mode === "oauth") {
+        if (m.oauth_status === "needs_reconnect") access = "needs_reconnect";
+        else if (!s?.has_token || m.oauth_status !== "connected") access = "not_connected";
+        else access = s.readonly ? "ok" : "no_readonly";
+      }
+      return [m.id, { access, sent: s?.sent ?? 0, cap: dailyCap(m, now) }] as const;
+    }),
+  );
+
+  const all = [...perMailbox.values()];
+  const warming = mine.mailboxes.find((m) => m.status === "warming");
+  return {
+    fullName: mine.fullName,
+    hasMailbox: all.length > 0,
+    gmailAccess: all.length
+      ? all.map((m) => m.access).reduce((a, b) => (ACCESS_RANK[b] < ACCESS_RANK[a] ? b : a))
+      : null,
+    contacts: mine.contacts,
+    templates: mine.templates,
+    drafts: mine.drafts,
+    live: mine.live.map(({ mailbox_id, counts, ...row }) => {
+      // A teammate's mailbox never appears here: campaigns are filtered to the owner's own.
+      const mb = perMailbox.get(mailbox_id) ?? { access: "ok" as const, sent: 0, cap: 0 };
+      return {
+        ...row,
+        counts: Object.fromEntries(counts.map((x) => [x.status, x.n])),
+        access: mb.access,
+        daily: { sent: mb.sent, cap: mb.cap },
+      };
+    }),
+    sentToday: all.reduce((n, m) => n + m.sent, 0),
+    capToday: all.reduce((n, m) => n + m.cap, 0),
+    repliesLast7d: mine.replies,
+    warmupWeek: warming ? warmupWeek(warming.warmup_started_on, now) : null,
+  };
 }

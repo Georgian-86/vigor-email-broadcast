@@ -10,8 +10,9 @@ import {
   TEST_MODE,
   UNKNOWN_ACK,
   WARMUP_HELP,
+  warmupWeek,
 } from "@/lib/copy/plain";
-import { RAMP } from "@/lib/engine/pacing";
+import { RAMP, dailyCap } from "@/lib/engine/pacing";
 import type { CampaignMode, CampaignStatus, ContactStatus, MailboxStatus, MessageStatus } from "@/lib/db/types";
 
 // Every enum value, spelled out: adding one to the DB type without a label fails typecheck here.
@@ -96,5 +97,30 @@ describe("WARMUP_HELP follows the engine's ramp", () => {
   it("says the full limit from week 4 on", () => {
     expect(WARMUP_HELP(RAMP[RAMP.length - 1], RAMP.length)).toBe(`Your daily limit is ${RAMP[RAMP.length - 1]}.`);
     expect(WARMUP_HELP(100, 9)).toBe("Your daily limit is 100.");
+  });
+});
+
+describe("warmupWeek converts the engine's 0-based whole weeks to WARMUP_HELP's 1-based week", () => {
+  const now = new Date("2026-12-15T06:00:00Z");
+  const startedDaysAgo = (d: number) => new Date(now.getTime() - d * 86_400_000).toISOString().slice(0, 10);
+
+  it("pins the conversion: days 0-6 are week 1, day 7 is week 2, day 9 is week 2", () => {
+    expect(warmupWeek(startedDaysAgo(0), now)).toBe(1);
+    expect(warmupWeek(startedDaysAgo(6), now)).toBe(1);
+    expect(warmupWeek(startedDaysAgo(7), now)).toBe(2);
+    expect(warmupWeek(startedDaysAgo(9), now)).toBe(2);
+    expect(warmupWeek(startedDaysAgo(21), now)).toBe(4);
+    expect(warmupWeek(null, now)).toBe(1);
+  });
+
+  it("agrees with the engine's dailyCap every day of the ramp, so the help text names today's cap", () => {
+    for (let d = 0; d < 40; d++) {
+      const started = startedDaysAgo(d);
+      const cap = dailyCap({ status: "warming", max_daily: 100, warmup_started_on: started }, now);
+      const week = warmupWeek(started, now);
+      expect(RAMP[Math.min(week, RAMP.length) - 1]).toBe(cap);
+      const text = WARMUP_HELP(cap, week);
+      expect(text).toContain(week >= RAMP.length ? `Your daily limit is ${cap}.` : `This week: ${cap} a day.`);
+    }
   });
 });

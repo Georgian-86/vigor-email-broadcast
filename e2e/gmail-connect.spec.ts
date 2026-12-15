@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import path from "node:path";
 import { Pool } from "pg";
 
-// "My Gmail" card and the ?gmail= notices on Overview (dev bypass user, vigor_dev). Seeds one OAuth
+// "My Gmail" card and the ?gmail= notices on Home (dev bypass user, vigor_dev). Seeds one OAuth
 // mailbox for that user and removes it afterwards. Set GMAIL_SHOT_DIR to also save screenshots.
 const DEV_EMAIL = process.env.AUTH_DEV_USER_EMAIL ?? "maya.chen@vigorlaunchpad.example";
 const BOX = "gmailconnect.maya@vigorlaunchpad.example";
@@ -40,12 +40,17 @@ const shot = async (page: import("@playwright/test").Page, name: string) => {
 
 test.use({ deviceScaleFactor: 1, viewport: { width: 1440, height: 900 } });
 
+/** Task 2: signature and Disconnect sit behind a disclosure under the one-line status. */
+async function openSettings(page: import("@playwright/test").Page) {
+  await page.getByRole("region", { name: "My Gmail" }).getByText("Signature and connection settings").click();
+}
+
 test("not connected: card offers Connect Gmail", async ({ page }) => {
   await setBox(null);
   await page.goto("/");
   const card = page.getByRole("region", { name: "My Gmail" });
   await expect(card).toContainText(BOX);
-  await expect(card).toContainText("Not connected");
+  await expect(card).toContainText("Not connected. Nothing can be sent until you connect.");
   await expect(card.getByRole("button", { name: "Connect Gmail" })).toBeVisible();
   await shot(page, "gmail-not-connected");
 });
@@ -55,6 +60,8 @@ test("connected: shows the date, a notice naming the mailbox, and Disconnect", a
   await page.goto("/?gmail=connected");
   await expect(page.getByText(`You can now send from ${BOX}.`)).toBeVisible();
   const card = page.getByRole("region", { name: "My Gmail" });
+  await expect(card).toContainText(`${BOX} · Connected`);
+  await openSettings(page);
   await expect(card).toContainText("Connected since 1 Dec 2026");
   await expect(card.getByRole("button", { name: /Disconnect/ })).toBeVisible();
   await shot(page, "gmail-connected");
@@ -65,20 +72,21 @@ test("needs reconnect: explains and offers Reconnect; failure notices use plain 
   await page.goto("/?gmail=email_mismatch");
   await expect(page.getByText("Sign in to Google with the same account you use here")).toBeVisible();
   const card = page.getByRole("region", { name: "My Gmail" });
-  await expect(card).toContainText("Google stopped accepting the connection");
+  await expect(card).toContainText("Gmail signed us out. Reconnect to keep sending.");
   await expect(card.getByRole("button", { name: "Reconnect Gmail" })).toBeVisible();
   await shot(page, "gmail-needs-reconnect");
 });
 
 test("unknown ?gmail values render nothing and are never echoed", async ({ page }) => {
   await page.goto("/?gmail=%3Cb%3Eowned%3C%2Fb%3E");
-  await expect(page.getByRole("heading", { name: "Overview", level: 1 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Home", level: 1 })).toBeVisible();
   await expect(page.getByText("owned")).toHaveCount(0);
 });
 
 test("disconnect asks for confirmation first and can be cancelled", async ({ page }) => {
   await setBox("connected");
   await page.goto("/");
+  await openSettings(page);
   await page.getByRole("region", { name: "My Gmail" }).getByRole("button", { name: /Disconnect/ }).click();
   const dialog = page.getByRole("alertdialog", { name: "Disconnect Gmail?" });
   await expect(dialog).toContainText("Queued emails wait until you reconnect.");
@@ -116,16 +124,21 @@ test.describe("signature", () => {
     await setBox("connected");
     await setGrant(false);
     await page.goto("/");
+    // The disclosure opens from the keyboard too (native <summary>).
+    await page.getByRole("region", { name: "My Gmail" }).locator("summary", { hasText: "Signature and connection settings" }).focus();
+    await page.keyboard.press("Enter");
     const sig = page.getByRole("region", { name: "My Gmail" }).getByRole("region", { name: "Signature" });
     await expect(sig.getByRole("button", { name: "Reconnect to import your signature" })).toBeVisible();
     await expect(sig.getByRole("button", { name: "Import signature" })).toHaveCount(0);
-    await expect(page.getByRole("region", { name: "My Gmail" })).toContainText("cannot read your inbox");
+    await expect(page.getByRole("region", { name: "My Gmail" })).toContainText("can't see replies");
+    await expect(page.getByRole("region", { name: "My Gmail" }).getByRole("button", { name: "Reconnect Gmail" })).toBeVisible();
   });
 
   test("readonly granted, not imported: offers Import signature", async ({ page }) => {
     await setBox("connected");
     await setGrant(true);
     await page.goto("/");
+    await openSettings(page);
     const sig = page.getByRole("region", { name: "Signature" });
     await expect(sig.getByRole("button", { name: "Import signature" })).toBeVisible();
     await expect(sig).toContainText("Your logo is kept; other images are removed to keep cold emails out of spam.");
@@ -140,6 +153,7 @@ test.describe("signature", () => {
       "Maya Chen\nAccount Executive\nwww.vigorlaunchpad.example (https://evil.example/x)",
     );
     await page.goto("/");
+    await openSettings(page);
     const sig = page.getByRole("region", { name: "Signature" });
     const frame = sig.locator("iframe");
     await expect(frame).toHaveAttribute("sandbox", "");
@@ -163,7 +177,8 @@ test.describe("signature", () => {
   test("not connected: no signature section", async ({ page }) => {
     await setBox(null);
     await page.goto("/");
-    await expect(page.getByRole("region", { name: "My Gmail" })).toContainText("Not connected");
+    await expect(page.getByRole("region", { name: "My Gmail" })).toContainText("Not connected. Nothing can be sent until you connect.");
+    await expect(page.getByRole("region", { name: "My Gmail" }).getByText("Signature and connection settings")).toHaveCount(0);
     await expect(page.getByRole("region", { name: "Signature" })).toHaveCount(0);
   });
 });

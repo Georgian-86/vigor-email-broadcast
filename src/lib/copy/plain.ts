@@ -57,6 +57,20 @@ export function WARMUP_HELP(capToday: number, week: number): string {
   return `Your Gmail is new to sending, so the daily limit grows each week: ${steps}. This week: ${capToday} a day.`;
 }
 
+/**
+ * The 1-based warm-up week WARMUP_HELP expects. The engine's dailyCap counts whole weeks from 0
+ * (UTC days since warmup_started_on, divided by 7), so week = engine weeks + 1. A mailbox with no
+ * start date is on day 0, as dailyCap treats it.
+ */
+export function warmupWeek(warmupStartedOn: string | null, now: Date): number {
+  if (!warmupStartedOn) return 1;
+  const started = Date.parse(`${warmupStartedOn.slice(0, 10)}T00:00:00Z`);
+  if (Number.isNaN(started)) return 1;
+  const today = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+  const days = Math.max(0, Math.floor((today - started) / 86_400_000));
+  return Math.floor(days / 7) + 1;
+}
+
 export const TEST_MODE = {
   title: "Test mode: no real emails go out here",
   body: "Everything works as normal, but nothing reaches anyone's inbox. Real sending happens only in the live app.",
@@ -84,4 +98,55 @@ export const UNKNOWN_ACK = {
   body: "Open Sent in your Gmail and check before emailing them again.",
   checkbox: "I checked. Email them again anyway.",
   tag: "Check Gmail first",
+} as const;
+
+/**
+ * One wording for the state of a rep's Gmail, everywhere it shows (Home, wizard, campaign page).
+ * `needs_read` is a connected mailbox without read access: sending works, follow-ups do not.
+ */
+export type GmailState = "ok" | "needs_read" | "not_connected" | "needs_reconnect";
+
+export const GMAIL_STATE: Record<GmailState, { text: string; action: string | null }> = {
+  ok: { text: "Connected", action: null },
+  needs_read: { text: "Connected, but Vigor can't see replies, so follow-ups are off.", action: "Reconnect Gmail" },
+  not_connected: { text: "Not connected. Nothing can be sent until you connect.", action: "Connect Gmail" },
+  needs_reconnect: { text: "Gmail signed us out. Reconnect to keep sending.", action: "Reconnect Gmail" },
+};
+
+/** Home's single next step (plan Task 2), in priority order. */
+export const NEXT_STEP = {
+  noMailboxAdmin: {
+    title: "Connect your Gmail",
+    body: "Vigor sends from your own Gmail. Add it once and you're set.",
+    action: "Add my Gmail",
+  },
+  noMailboxRep: {
+    title: "Ask an admin to add your Gmail",
+    body: "Vigor sends from your own Gmail. An admin adds it for you, then you connect it here.",
+  },
+  notConnected: {
+    title: "Connect your Gmail",
+    body: "Your emails are waiting. Connect Gmail so they can go out.",
+    action: "Connect Gmail",
+  },
+  noContacts: {
+    title: "Add the people you want to email",
+    body: "Upload a spreadsheet with at least an email column.",
+    action: "Add contacts",
+  },
+  noTemplates: {
+    title: "Write your first email",
+    body: "Write it once. Vigor fills in each person's name and company.",
+    action: "Write an email",
+  },
+  draft: {
+    title: (name: string) => `Finish “${name}”`,
+    body: "You started this campaign but haven't sent it yet.",
+    action: "Finish setting up",
+  },
+  start: {
+    title: "Start a campaign",
+    body: "Pick an email, choose who gets it, and Vigor sends it for you.",
+    action: "New campaign",
+  },
 } as const;

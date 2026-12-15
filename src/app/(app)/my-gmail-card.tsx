@@ -1,65 +1,54 @@
-import { CircleCheck, CircleDashed, Mail, TriangleAlert } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
-import { ConnectGmailForm as ConnectForm } from "@/components/gmail/connect-gmail-form";
-import { ICON } from "@/components/ui/icon";
+import { GmailStatusLine, gmailStateOf } from "@/components/gmail/gmail-status-line";
+import { Disclosure } from "@/components/ui/disclosure";
 import { DisconnectGmailButton } from "./disconnect-gmail-button";
 import { SignatureSection } from "./signature-section";
 import type { MyGmailMailbox } from "@/lib/gmail/my-gmail";
 import { formatDateIST, formatDateTimeIST } from "@/lib/time/ist";
 
-/** Shown only to owners of an OAuth mailbox. One card per mailbox (normally one). */
+/**
+ * Home's "Your Gmail" (region name "My Gmail"): one line per mailbox in the shared GmailStatusLine
+ * wording, with signature and disconnect behind a disclosure. Owners of an OAuth mailbox only.
+ */
 export function MyGmailCard({ mailboxes }: { mailboxes: MyGmailMailbox[] }) {
   if (!mailboxes.length) return null;
   return (
     <section aria-label="My Gmail" className="flex flex-col gap-3">
-      <h2 className="text-lg text-text">My Gmail</h2>
+      <h2 className="text-lg text-text">Your Gmail</h2>
       {mailboxes.map((m) => {
-        const state = m.oauth_status;
+        const state = gmailStateOf(m);
+        const linked = m.oauth_status === "connected" || m.oauth_status === "needs_reconnect";
         return (
-          <div key={m.id} className="flex flex-col gap-4 rounded-md bg-surface-1 p-6 shadow-raised">
-            <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-              <div className="flex min-w-0 flex-col gap-2">
-                <div className="flex flex-wrap items-center gap-3">
-                  <Mail {...ICON} className="shrink-0 text-muted" />
-                  <span className="truncate font-mono text-sm text-text">{m.email}</span>
-                  {state === "connected" ? (
-                    <Badge tone="success" icon={<CircleCheck {...ICON} />}>Connected</Badge>
-                  ) : state === "needs_reconnect" ? (
-                    <Badge tone="warning" icon={<TriangleAlert {...ICON} />}>Needs reconnect</Badge>
-                  ) : (
-                    <Badge tone="neutral" icon={<CircleDashed {...ICON} />}>Not connected</Badge>
+          <div key={m.id} className="flex flex-col gap-3 rounded-md bg-surface-1 p-6 shadow-raised">
+            <GmailStatusLine state={state} email={m.email} />
+            {state === "not_connected" && (
+              <p className="max-w-prose text-xs text-faint">
+                Google will ask you to let Vigor send, make drafts and read your inbox. Reading is used to bring in your
+                signature and to stop follow-ups when someone replies.
+              </p>
+            )}
+            {linked && (
+              <Disclosure summary="Signature and connection settings" className="border-t border-border pt-2">
+                <div className="flex flex-col gap-4">
+                  <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                    <p className="max-w-prose text-sm text-muted">
+                      {m.oauth_status === "connected"
+                        ? `Connected since ${m.oauth_connected_at ? formatDateIST(m.oauth_connected_at) : "today"}. Campaigns send or make Gmail drafts from this address.`
+                        : "Nothing is lost while Gmail is signed out: waiting emails go out after you reconnect."}
+                    </p>
+                    <DisconnectGmailButton id={m.id} email={m.email} />
+                  </div>
+                  {m.oauth_status === "connected" && (
+                    <SignatureSection
+                      mailboxId={m.id}
+                      canImport={m.canImportSignature}
+                      html={m.signature.html}
+                      enabled={m.signature.enabled}
+                      syncedLabel={m.signature.syncedAt ? formatDateTimeIST(m.signature.syncedAt) : null}
+                      flagged={m.signature.flagged}
+                    />
                   )}
                 </div>
-                <p className="max-w-prose text-sm text-muted">
-                  {state === "connected"
-                    ? `Connected since ${m.oauth_connected_at ? formatDateIST(m.oauth_connected_at) : "today"}. Campaigns send or create Gmail drafts from this mailbox. ${m.canImportSignature ? "Read access is used to import your signature and to stop follow-ups when a contact replies." : "Vigor Outreach cannot read your inbox, so follow-ups are off until you reconnect and allow read access."}`
-                    : state === "needs_reconnect"
-                      ? "Google stopped accepting the connection to this mailbox, so sending from it is on hold. Nothing is lost: queued emails wait until you reconnect."
-                      : "Connect this mailbox to Google so campaigns can send or create drafts from it. You will be asked to allow sending, managing drafts and read access, which is used to import your signature and to stop follow-ups when a contact replies."}
-                </p>
-              </div>
-              <div className="flex shrink-0 items-center gap-2">
-                {state === "connected" ? (
-                  <DisconnectGmailButton id={m.id} email={m.email} />
-                ) : state === "needs_reconnect" ? (
-                  <>
-                    <ConnectForm label="Reconnect Gmail" reconnect />
-                    <DisconnectGmailButton id={m.id} email={m.email} />
-                  </>
-                ) : (
-                  <ConnectForm label="Connect Gmail" />
-                )}
-              </div>
-            </div>
-            {state === "connected" && (
-              <SignatureSection
-                mailboxId={m.id}
-                canImport={m.canImportSignature}
-                html={m.signature.html}
-                enabled={m.signature.enabled}
-                syncedLabel={m.signature.syncedAt ? formatDateTimeIST(m.signature.syncedAt) : null}
-                flagged={m.signature.flagged}
-              />
+              </Disclosure>
             )}
           </div>
         );

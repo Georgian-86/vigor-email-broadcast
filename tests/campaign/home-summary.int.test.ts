@@ -1,0 +1,176 @@
+import type { Pool } from "pg";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { followupAccess, homeSummary } from "@/lib/campaign/queries";
+import { READONLY_SCOPE } from "@/lib/gmail/oauth";
+import { repQuota } from "@/lib/quota";
+import { closeDb, createMailbox, createUser, resetDb } from "../helpers/db";
+
+// Task 2 (simple UI): the Home page's one read-only query. RLS-scoped like its siblings.
+let pool: Pool;
+let rep: string;
+let other: string;
+let mailbox: string;
+let otherMailbox: string;
+let seq = 0;
+
+const q = async <T = Record<string, unknown>>(sql: string, params: unknown[] = []) =>
+  (await pool.query(sql, params)).rows as T[];
+
+async function campaign(owner: string, mb: string, name: string, status: string, opts: { template?: string } = {}) {
+  // Step 0 is locked outside draft: add it while draft, then set the status.
+  const [c] = await q<{ id: string }>(
+    "insert into campaigns (owner_id, mailbox_id, name, mode, status) values ($1, $2, $3, 'send', 'draft') returning id",
+    [owner, mb, name],
+  );
+  if (opts.template) {
+    await q("insert into campaign_steps (campaign_id, step_no, template_id) values ($1, 0, $2)", [c.id, opts.template]);
+  }
+  if (status !== "draft") await q("update campaigns set status = $2 where id = $1", [c.id, status]);
+  return c.id;
+}
+
+/** One contact in the campaign with one step-0 message; `sentAgo` is an SQL interval for sent_at. */
+async function message(
+  campaignId: string,
+  mb: string,
+  status: string,
+  opts: { sentAgo?: string; ccStatus?: string } = {},
+) {
+  const [co] = await q<{ id: string }>("insert into contacts (email) values ($1) returning id", [
+    `p${seq++}@example.com`,
+  ]);
+  const [cc] = await q<{ id: string }>(
+    "insert into campaign_contacts (campaign_id, contact_id, status) values ($1, $2, $3) returning id",
+    [campaignId, co.id, opts.ccStatus ?? "active"],
+  );
+  await q(
+    `insert into messages (campaign_contact_id, step_no, mailbox_id, due_at, status, sent_at)
+     values ($1, 0, $2, now() - interval '1 day', $3, case when $4::text is null then null else now() - $4::interval end)`,
+    [cc.id, mb, status, opts.sentAgo ?? null],
+  );
+}
+
+beforeAll(async () => {
+  pool = await resetDb();
+});
+afterAll(async () => {
+  const { getPool } = await import("@/lib/db/server");
+  await getPool().end();
+  await closeDb();
+});
+beforeEach(async () => {
+  await pool.query(
+    `delete from events; delete from messages; delete from campaign_contacts;
+     delete from campaigns; delete from templates; delete from contacts; delete from private.mailbox_oauth_tokens;
+     delete from mailboxes; delete from profiles; delete from auth.users`,
+  );
+  rep = await createUser("rita@vigor.test");
+  other = await createUser("omar@vigor.test");
+  mailbox = await createMailbox(rep, { email: "rita@vigor.test", status: "warming" });
+  await q("update mailboxes set warmup_started_on = current_date - 9 where id = $1", [mailbox]);
+  otherMailbox = await createMailbox(other, { email: "omar@vigor.test" });
+});
+
+describe("homeSummary", () => {
+  it("a user with no mailbox: nothing to send from, zero quota", async () => {
+    const nobody = await createUser("nina@vigor.test");
+    const s = await homeSummary(nobody);
+    expect(s.hasMailbox).toBe(false);
+    expect(s.gmailAccess).toBeNull();
+    expect(s.sentToday).toBe(0);
+    expect(s.capToday).toBe(0);
+    expect(s.live).toEqual([]);
+    expect(s.drafts).toEqual([]);
+    expect(s.warmupWeek).toBeNull();
+    expect(s.fullName).toBeNull();
+  });
+
+  it("returns the user's own name for the greeting", async () => {
+    await q("update profiles set full_name = 'Rita Shah' where id = $1", [rep]);
+    await q("update profiles set full_name = 'Omar Diaz' where id = $1", [other]);
+    expect((await homeSummary(rep)).fullName).toBe("Rita Shah");
+  });
+
+  it("counts only the rep's own campaigns, templates, drafts and replies (RLS)", async () => {
+    const [tpl] = await q<{ id: string }>(
+      "insert into templates (owner_id, name, subject, body_text) values ($1, 'Intro', 'Hi', 'Hello') returning id",
+      [rep],
+    );
+    const [otherTpl] = await q<{ id: string }>(
+      "insert into templates (owner_id, name, subject, body_text) values ($1, 'Theirs', 'Hi', 'Hello') returning id",
+      [other],
+    );
+
+    const draft = await campaign(rep, mailbox, "Half done", "draft");
+    const running = await campaign(rep, mailbox, "Running one", "running", { template: tpl.id });
+    await campaign(rep, mailbox, "Paused one", "paused", { template: tpl.id });
+    await campaign(rep, mailbox, "Scheduled one", "scheduled", { template: tpl.id });
+    const done = await campaign(rep, mailbox, "Finished one", "completed", { template: tpl.id });
+    const theirs = await campaign(other, otherMailbox, "Not mine", "running", { template: otherTpl.id });
+
+    await message(running, mailbox, "sent", { sentAgo: "1 minute" });
+    await message(running, mailbox, "sent", { sentAgo: "2 minutes", ccStatus: "replied" }); // reply this week
+    await message(running, mailbox, "queued");
+    await message(done, mailbox, "sent", { sentAgo: "10 days", ccStatus: "replied" }); // too old
+    await message(theirs, otherMailbox, "sent", { sentAgo: "1 minute", ccStatus: "replied" }); // not mine
+
+    const s = await homeSummary(rep);
+    expect(s.hasMailbox).toBe(true);
+    expect(s.gmailAccess).toBe("ok"); // delegated mailbox
+    expect(s.templates).toBe(1);
+    expect(s.drafts).toEqual([{ id: draft, name: "Half done", contacts: 0, hasTemplate: false }]);
+    expect(s.live.map((c) => c.name).sort()).toEqual(["Paused one", "Running one", "Scheduled one"]);
+    const row = s.live.find((c) => c.id === running)!;
+    expect(row.counts).toEqual({ sent: 2, queued: 1 });
+    expect(row.messages).toBe(3);
+    expect(row.done).toBe(2);
+    expect(row.min_gap_s).toBe(25);
+    expect(row.max_gap_s).toBe(30);
+    expect(row.access).toBe("ok");
+    expect(row.daily).toEqual({ sent: 2, cap: 40 });
+    expect(s.repliesLast7d).toBe(1);
+    // Contacts are one team-wide pool.
+    expect(s.contacts).toBe(5);
+    expect(s.warmupWeek).toBe(2);
+  });
+
+  it("sentToday and capToday equal the sidebar's repQuota", async () => {
+    const running = await campaign(rep, mailbox, "Running one", "running");
+    await message(running, mailbox, "sent", { sentAgo: "1 minute" });
+    await message(running, mailbox, "sent", { sentAgo: "3 minutes" });
+    await message(running, mailbox, "sent", { sentAgo: "3 days" });
+    const s = await homeSummary(rep);
+    const quota = await repQuota(rep);
+    expect(s.sentToday).toBe(quota!.sent);
+    expect(s.capToday).toBe(quota!.cap);
+    expect(s.sentToday).toBe(2);
+  });
+
+  it("caps the live list at five, most recent first", async () => {
+    for (let i = 0; i < 7; i++) await campaign(rep, mailbox, `Live ${i}`, "running");
+    const s = await homeSummary(rep);
+    expect(s.live).toHaveLength(5);
+    expect(s.live[0].name).toBe("Live 6");
+  });
+
+  it("gmailAccess matches followupAccess for an OAuth mailbox in each state", async () => {
+    await q("delete from mailboxes where id = $1", [mailbox]);
+    const box = await createMailbox(rep, { email: "rita.oauth@vigor.test", authMode: "oauth" });
+    expect((await homeSummary(rep)).gmailAccess).toBe("not_connected");
+    await q("update mailboxes set oauth_status = 'connected' where id = $1", [box]);
+    await q(
+      `insert into private.mailbox_oauth_tokens (mailbox_id, google_sub, refresh_token_enc, scopes, connected_by)
+       values ($1, 'sub', 'v1.x.y.z', $2, $3)`,
+      [box, ["https://www.googleapis.com/auth/gmail.send"], rep],
+    );
+    expect((await homeSummary(rep)).gmailAccess).toBe("no_readonly");
+    expect(await followupAccess(rep, box)).toBe("no_readonly");
+    await q("update private.mailbox_oauth_tokens set scopes = scopes || $2::text where mailbox_id = $1", [
+      box,
+      READONLY_SCOPE,
+    ]);
+    expect((await homeSummary(rep)).gmailAccess).toBe("ok");
+    await q("update mailboxes set oauth_status = 'needs_reconnect' where id = $1", [box]);
+    expect((await homeSummary(rep)).gmailAccess).toBe("needs_reconnect");
+  });
+});

@@ -59,22 +59,25 @@ for (const theme of THEMES) {
         await shot(page, `login-error-${vp}-${theme}`);
       });
 
-      test("overview empty state", async ({ page }) => {
+      test("home empty state", async ({ page }) => {
         await useTheme(page, theme);
         await page.goto("/");
-        await expect(page.getByRole("heading", { name: "Overview", level: 1 })).toBeVisible();
-        await expect(page.getByText("No campaigns yet")).toBeVisible();
-        const cta = page.getByRole("link", { name: "Import contacts" });
-        await expect(cta).toHaveAttribute("href", "/contacts/import");
+        await expect(page.getByRole("heading", { name: "Home", level: 1 })).toBeVisible();
+        await expect(page.getByText("No campaigns running.")).toBeVisible();
+        // Task 2: the dev user (an admin) owns no mailbox, so the one next step is to add it.
+        const next = page.getByRole("region", { name: "Connect your Gmail" });
+        await expect(next).toContainText("Vigor sends from your own Gmail. Add it once and you're set.");
+        const cta = page.getByRole("link", { name: "Add my Gmail" });
+        await expect(cta).toHaveAttribute("href", "/admin/mailboxes");
         await expect(cta).toBeInViewport({ ratio: 1 }); // first screen, mobile included
-        // Task 11: the dev user (an admin) owns no mailbox, so Overview says so and links to Admin -> Mailboxes.
+        // Task 11: the "My Gmail" region says so and names the address to add.
         const gmail = page.getByRole("region", { name: "My Gmail" });
-        await expect(gmail).toContainText("No mailbox yet");
-        await expect(gmail.getByRole("link", { name: "Add my mailbox" })).toHaveAttribute("href", "/admin/mailboxes");
+        await expect(gmail).toContainText("No Gmail added yet.");
+        await expect(gmail).toContainText("maya.chen@vigorlaunchpad.example in Mailboxes, then connect it here.");
         if (theme === "light") await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
         else await expect(page.locator("html")).not.toHaveAttribute("data-theme", /.*/);
         await settle(page);
-        await shot(page, `overview-${vp}-${theme}`);
+        await shot(page, `home-${vp}-${theme}`);
       });
     });
   }
@@ -86,7 +89,7 @@ for (const theme of THEMES) {
       await page.goto("/");
       await page.getByRole("button", { name: "Open menu" }).click();
       const sheet = page.getByRole("dialog", { name: "Menu" });
-      await expect(sheet.getByRole("link", { name: "Overview", exact: true })).toHaveAttribute("aria-current", "page");
+      await expect(sheet.getByRole("link", { name: "Home", exact: true })).toHaveAttribute("aria-current", "page");
       await expect(sheet.getByText("No mailbox connected")).toBeVisible();
       await settle(page);
       await shot(page, `menu-mobile-${theme}`);
@@ -98,10 +101,10 @@ for (const theme of THEMES) {
     test("icon rail between 768 and 1024", async ({ page }) => {
       await useTheme(page, theme);
       await page.goto("/");
-      await expect(page.getByRole("link", { name: "Campaigns" })).toBeVisible();
+      await expect(page.getByRole("link", { name: "Campaigns", exact: true })).toBeVisible();
       await settle(page);
       await expectRailContained(page);
-      await shot(page, `overview-rail-${theme}`);
+      await shot(page, `home-rail-${theme}`);
     });
   });
 
@@ -146,10 +149,10 @@ test.describe("rail without JavaScript", () => {
   test.use({ viewport: { width: 900, height: 700 }, javaScriptEnabled: false });
   test("server HTML already renders the collapsed rail", async ({ page }) => {
     await page.goto("/");
-    await expect(page.getByRole("heading", { name: "Overview", level: 1 })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Home", level: 1 })).toBeVisible();
     await expectRailContained(page);
     await expect(page.locator("aside").getByText("No mailbox connected")).toBeHidden();
-    await shot(page, "overview-rail-nojs-dark");
+    await shot(page, "home-rail-nojs-dark");
   });
 });
 
@@ -162,9 +165,9 @@ test.describe("keyboard and theme", () => {
     await expect(page.getByRole("link", { name: "Skip to content" })).toBeFocused();
     await page.keyboard.press("Tab"); // logo
     await page.keyboard.press("Tab");
-    const overview = page.getByRole("link", { name: "Overview", exact: true });
-    await expect(overview).toBeFocused();
-    const outline = await overview.evaluate((el) => getComputedStyle(el).outlineStyle);
+    const home = page.getByRole("link", { name: "Home", exact: true });
+    await expect(home).toBeFocused();
+    const outline = await home.evaluate((el) => getComputedStyle(el).outlineStyle);
     expect(outline).toBe("solid");
   });
 

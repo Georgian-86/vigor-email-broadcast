@@ -5,7 +5,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import * as RadixDialog from "@radix-ui/react-dialog";
-import { FileText, Inbox, LayoutGrid, LogOut, Menu, Send, ShieldBan, Users, X, type LucideIcon } from "lucide-react";
+import { FileText, House, Inbox, LogOut, Menu, Send, ShieldBan, Users, X, type LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { overlayClasses } from "@/components/ui/dialog";
 import { ICON } from "@/components/ui/icon";
@@ -19,7 +19,7 @@ import { ThemeToggle } from "./theme-toggle";
 type NavItem = { href: string; label: string; Icon: LucideIcon };
 
 const MAIN: NavItem[] = [
-  { href: "/", label: "Overview", Icon: LayoutGrid },
+  { href: "/", label: "Home", Icon: House },
   { href: "/campaigns", label: "Campaigns", Icon: Send },
   { href: "/contacts", label: "Contacts", Icon: Users },
   { href: "/templates", label: "Templates", Icon: FileText },
