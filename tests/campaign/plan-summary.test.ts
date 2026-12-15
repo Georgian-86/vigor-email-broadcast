@@ -114,9 +114,26 @@ describe("planSummary", () => {
     }
   });
 
-  it("a paused mailbox (no estimate) still reads honestly and promises no days", () => {
-    const s = planSummary({ ...args({ count: 3 }), est: null });
+  it("a paused mailbox: no start time, no pace, no days", () => {
+    const s = planSummary({ ...args({ count: 3 }), est: null, mailboxPaused: true });
+    expect(s.headline).toBe(`3 people will get this email from ${EMAIL} once an admin resumes your Gmail.`);
+    expect(s.headline).not.toMatch(/starting|every/);
     expect(s.lines.join(" ")).not.toContain("days");
-    expect(s.lines).toContain("Your Gmail is paused, so nothing goes out until an admin resumes it.");
+    const one = planSummary({ ...args({ count: 1 }), est: null, mailboxPaused: true });
+    expect(one.headline).toBe(`1 person will get this email from ${EMAIL} once an admin resumes your Gmail.`);
+  });
+
+  it("a paused mailbox in drafts mode says the same, with no time", () => {
+    const s = planSummary({ ...args({ count: 2, mode: "draft" }), est: null, mailboxPaused: true });
+    expect(s.headline).toBe("2 drafts will be saved to your Gmail once an admin resumes it. You send each one yourself.");
+  });
+
+  it("no estimate but not paused: the normal headline and a neutral line, never 'paused'", () => {
+    const s = planSummary({ ...args({ count: 3 }), est: null, mailboxPaused: false });
+    expect(s.headline).toBe(
+      `3 people will get this email from ${EMAIL}, starting today at 2:43 PM, about 1 every 30 seconds.`,
+    );
+    expect(s.lines).toContain("We can't estimate the days for this Gmail right now.");
+    expect([s.headline, ...s.lines].join(" ")).not.toContain("paused");
   });
 });

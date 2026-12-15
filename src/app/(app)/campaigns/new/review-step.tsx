@@ -81,6 +81,7 @@ export function ReviewStep({
     est = null;
   }
   const gap = sendGapSeconds(camp.mailbox);
+  const paused = camp.mailbox.status === "paused";
   const drafts = camp.mode === "draft";
   const followups = drafts ? [] : camp.followups;
   const plan = planSummary({
@@ -93,6 +94,7 @@ export function ReviewStep({
     start,
     now,
     gapSeconds: gap,
+    mailboxPaused: paused,
   });
   const first = firstSendAt(start, now, window);
   const label = drafts
@@ -121,6 +123,7 @@ export function ReviewStep({
         mode={camp.mode}
         followups={camp.mode === "send" ? camp.followups.length : 0}
         gapSeconds={gap}
+        paused={paused}
         button={{
           label,
           startsNow: startNow,
@@ -182,9 +185,10 @@ export function ReviewStep({
               {DRAFTS_STAY.body}
             </Callout>
           )}
-          {camp.mailbox.status === "paused" && (
+          {paused && (
             <Callout tone="warning" title="Your Gmail is paused">
-              Nothing goes out from {camp.mailbox.email} until an admin resumes it. You can still start now.
+              Nothing goes out from {camp.mailbox.email} until an admin resumes your Gmail. You can still start now, and
+              it begins once your Gmail is resumed.
             </Callout>
           )}
           {!check.ok && check.kind === "unresolved" && <Unresolved rows={check.rows} total={check.total} step={check.step} />}

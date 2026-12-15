@@ -24,6 +24,8 @@ export type PlanSummaryArgs = {
   now: Date;
   /** "About 1 every N seconds": sendGapSeconds(mailbox). */
   gapSeconds: number;
+  /** The mailbox is paused by an admin: nothing goes out, so no start time, pace or days are promised. */
+  mailboxPaused?: boolean;
 };
 
 export type PlanSummary = { headline: string; lines: string[] };
@@ -50,16 +52,22 @@ export function planSummary(a: PlanSummaryArgs): PlanSummary {
   const when = formatWhenIST(first, a.now);
   const drafts = a.mode === "draft";
 
-  const headline = drafts
-    ? `${a.count} ${a.count === 1 ? "draft" : "drafts"} will be saved to your Gmail, starting ${when}. You send each one yourself.`
-    : `${a.count} ${a.count === 1 ? "person" : "people"} will get this email from ${a.email}, starting ${when}${
-        a.count > 1 ? `, about 1 every ${a.gapSeconds} seconds` : ""
-      }.`;
+  const n = a.count;
+  const headline = a.mailboxPaused
+    ? drafts
+      ? `${n} ${n === 1 ? "draft" : "drafts"} will be saved to your Gmail once an admin resumes it. You send each one yourself.`
+      : `${n} ${n === 1 ? "person" : "people"} will get this email from ${a.email} once an admin resumes your Gmail.`
+    : drafts
+      ? `${a.count} ${a.count === 1 ? "draft" : "drafts"} will be saved to your Gmail, starting ${when}. You send each one yourself.`
+      : `${a.count} ${a.count === 1 ? "person" : "people"} will get this email from ${a.email}, starting ${when}${
+          a.count > 1 ? `, about 1 every ${a.gapSeconds} seconds` : ""
+        }.`;
 
   const lines: string[] = [];
-  if (!a.est) {
-    lines.push("Your Gmail is paused, so nothing goes out until an admin resumes it.");
-  } else if (a.est.days > 1 && a.est.lastDay) {
+  // Paused: the headline already says nothing goes out until an admin resumes the Gmail.
+  if (!a.mailboxPaused && !a.est) {
+    lines.push("We can't estimate the days for this Gmail right now.");
+  } else if (!a.mailboxPaused && a.est && a.est.days > 1 && a.est.lastDay) {
     // estimateSchedule's lastDay is a calendar date; noon UTC is the same date in IST.
     const last = formatDayIST(new Date(`${a.est.lastDay}T12:00:00Z`), a.now);
     const verb = drafts ? "make" : "send";

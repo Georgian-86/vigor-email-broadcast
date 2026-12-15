@@ -402,9 +402,9 @@
     "semantic_hash": ""
   },
   "src/components/ui/alert-dialog.tsx": {
-    "mtime": 1796495718.8114583,
-    "seen": 1796496285.9164855,
-    "ast_hash": "bd8b1b2145d07b2dcc568af5f15a8f04",
+    "mtime": 1797342924.928596,
+    "seen": 1797343124.7064252,
+    "ast_hash": "1f95e5b917e53451dd0a6c409bc79d6e",
     "semantic_hash": ""
   },
   "src/components/ui/badge.tsx": {
@@ -978,9 +978,9 @@
     "semantic_hash": ""
   },
   "e2e/campaign.spec.ts": {
-    "mtime": 1797342284.0796154,
-    "seen": 1797342673.2115881,
-    "ast_hash": "57a1b813f6c85c1f8227bd12e241ee5e",
+    "mtime": 1797342984.227023,
+    "seen": 1797343124.7025168,
+    "ast_hash": "d20c7308147077026f7c67febd236691",
     "semantic_hash": ""
   },
   "src/app/(app)/campaigns/[id]/campaign-controls.tsx": {
@@ -1014,9 +1014,9 @@
     "semantic_hash": ""
   },
   "src/app/(app)/campaigns/new/review-step.tsx": {
-    "mtime": 1797342290.797247,
-    "seen": 1797342673.212553,
-    "ast_hash": "86e82754d770a4d15f0b5e24916ef65a",
+    "mtime": 1797342932.222677,
+    "seen": 1797343124.7036278,
+    "ast_hash": "5fe3dc639cb196ee98c68ada9dd1106b",
     "semantic_hash": ""
   },
   "src/app/(app)/campaigns/new/schedule-button.tsx": {
@@ -1206,135 +1206,135 @@
     "semantic_hash": ""
   },
   "e2e/__screenshots__/campaign-cancel-dialog-dark.png": {
-    "mtime": 1797342314.4250135,
-    "seen": 1797342673.2194982,
+    "mtime": 1797343024.3850558,
+    "seen": 1797343124.7146091,
     "ast_hash": "8511dd8b86fa90aaa8dde92ba55d43e1",
     "semantic_hash": ""
   },
   "e2e/__screenshots__/campaign-cancel-dialog-light.png": {
-    "mtime": 1797342335.5490148,
-    "seen": 1797342673.2195,
+    "mtime": 1797343044.613057,
+    "seen": 1797343124.7146122,
     "ast_hash": "851007120ff176b30e6e7855fc58b894",
     "semantic_hash": ""
   },
   "e2e/__screenshots__/campaign-detail-dark.png": {
-    "mtime": 1797342313.6930134,
-    "seen": 1797342673.2195024,
+    "mtime": 1797343023.5450556,
+    "seen": 1797343124.7146153,
     "ast_hash": "ef9156920ab0ef0bbd4b7a55ad46a49f",
     "semantic_hash": ""
   },
   "e2e/__screenshots__/campaign-detail-light.png": {
-    "mtime": 1797342335.0410147,
-    "seen": 1797342673.2195096,
+    "mtime": 1797343044.201057,
+    "seen": 1797343124.7146263,
     "ast_hash": "bfa8ca793cbfa66a5c1c96e8e00e6e04",
     "semantic_hash": ""
   },
   "e2e/__screenshots__/campaigns-list-dark.png": {
-    "mtime": 1797342541.529027,
-    "seen": 1797342673.219515,
-    "ast_hash": "d4847b4ad4e87861ec17827a32df5f52",
+    "mtime": 1797343008.0650547,
+    "seen": 1797343124.7146342,
+    "ast_hash": "4534f018d496feb7aaa63d0cab8a9d3e",
     "semantic_hash": ""
   },
   "e2e/__screenshots__/campaigns-list-light.png": {
-    "mtime": 1797342541.529027,
-    "seen": 1797342673.2195175,
-    "ast_hash": "aeb762347acd6077499294ad334adb00",
+    "mtime": 1797343036.8010564,
+    "seen": 1797343124.7146366,
+    "ast_hash": "0f38f99ca338167015e2406ba65d86db",
     "semantic_hash": ""
   },
   "e2e/__screenshots__/template-editor-dark.png": {
-    "mtime": 1797342541.557027,
-    "seen": 1797342673.2200315,
-    "ast_hash": "0214823157d5aa146b77a01484dc9d56",
+    "mtime": 1797342990.4570537,
+    "seen": 1797343124.7154708,
+    "ast_hash": "d0cc47ed131a010b13e9e9139356ea37",
     "semantic_hash": ""
   },
   "e2e/__screenshots__/template-editor-html-dark.png": {
-    "mtime": 1797342541.565027,
-    "seen": 1797342673.2200332,
-    "ast_hash": "0469d6288b4346106cdc12ea61c8a30a",
+    "mtime": 1797342991.3130538,
+    "seen": 1797343124.7154734,
+    "ast_hash": "f34bd3632971d83cc65423a4d33d637d",
     "semantic_hash": ""
   },
   "e2e/__screenshots__/template-editor-html-light.png": {
-    "mtime": 1797342541.5730271,
-    "seen": 1797342673.2200356,
-    "ast_hash": "867855b35f3ec2ca691fccd9a838e319",
+    "mtime": 1797343032.8890562,
+    "seen": 1797343124.7154758,
+    "ast_hash": "8ba708edd4e917a36f137e13fc96cd8e",
     "semantic_hash": ""
   },
   "e2e/__screenshots__/template-editor-light.png": {
-    "mtime": 1797342541.577027,
-    "seen": 1797342673.220038,
-    "ast_hash": "67d9f7b54c3f175df4351a2e04bc94e9",
+    "mtime": 1797343032.0050561,
+    "seen": 1797343124.7154777,
+    "ast_hash": "11beea8e8fe558da7e11b3f7d6f05e82",
     "semantic_hash": ""
   },
   "e2e/__screenshots__/template-editor-mobile-dark.png": {
-    "mtime": 1797342541.593027,
-    "seen": 1797342673.2200441,
-    "ast_hash": "b161d3064dec20bec482fb1461177aa2",
+    "mtime": 1797343028.989056,
+    "seen": 1797343124.7154832,
+    "ast_hash": "013f11d313b93cc1f88c816c7df69946",
     "semantic_hash": ""
   },
   "e2e/__screenshots__/template-editor-mobile-light.png": {
-    "mtime": 1797342541.601027,
-    "seen": 1797342673.2200458,
-    "ast_hash": "2c44a101816dff7e38ae09f01003d09c",
+    "mtime": 1797343050.0730572,
+    "seen": 1797343124.7154849,
+    "ast_hash": "0dfe78c8de97da6b6b227ef159530fee",
     "semantic_hash": ""
   },
   "e2e/__screenshots__/templates-list-dark.png": {
-    "mtime": 1797342541.609027,
-    "seen": 1797342673.2200499,
-    "ast_hash": "87cefc8c88ace79a9ea38eb086887e95",
+    "mtime": 1797342994.929054,
+    "seen": 1797343124.715488,
+    "ast_hash": "3e9405411c366b2c22700eedac2ce94f",
     "semantic_hash": ""
   },
   "e2e/__screenshots__/templates-list-light.png": {
-    "mtime": 1797342541.609027,
-    "seen": 1797342673.220052,
-    "ast_hash": "9769e5d1823faa5c5ca68981b7550c47",
+    "mtime": 1797343035.5930564,
+    "seen": 1797343124.7154896,
+    "ast_hash": "d6ecc77d0a94c6047b008300c678fa78",
     "semantic_hash": ""
   },
   "e2e/__screenshots__/wizard-review-dark.png": {
-    "mtime": 1797342311.8690133,
-    "seen": 1797342673.220513,
-    "ast_hash": "abf617e9376f9001bf8486ff27d792ff",
+    "mtime": 1797343019.6090555,
+    "seen": 1797343124.7160685,
+    "ast_hash": "161e0d8a946abb6a6c2fc306b4e64a82",
     "semantic_hash": ""
   },
   "e2e/__screenshots__/wizard-review-light.png": {
-    "mtime": 1797342333.3850145,
-    "seen": 1797342673.220519,
+    "mtime": 1797343042.6250567,
+    "seen": 1797343124.7160788,
     "ast_hash": "8fb3218efbc388e650e6d63f6569b064",
     "semantic_hash": ""
   },
   "e2e/__screenshots__/wizard-review-mobile-dark.png": {
-    "mtime": 1797342320.6970139,
-    "seen": 1797342673.220521,
+    "mtime": 1797343030.297056,
+    "seen": 1797343124.7160816,
     "ast_hash": "04f273cae7ba3cdb6fae674fa539a23c",
     "semantic_hash": ""
   },
   "e2e/__screenshots__/wizard-review-mobile-light.png": {
-    "mtime": 1797342341.8890152,
-    "seen": 1797342673.2205226,
+    "mtime": 1797343051.4410574,
+    "seen": 1797343124.7160842,
     "ast_hash": "c71bd89814ffab6c005377bc5fe7388c",
     "semantic_hash": ""
   },
   "e2e/__screenshots__/wizard-review-unresolved-dark.png": {
-    "mtime": 1797342380.2810175,
-    "seen": 1797342673.2205255,
+    "mtime": 1797343092.8770597,
+    "seen": 1797343124.7160892,
     "ast_hash": "bca46a4cca2c6bc1fe62a08a7835c667",
     "semantic_hash": ""
   },
   "e2e/__screenshots__/template-editor-locked-dark.png": {
-    "mtime": 1797342541.585027,
-    "seen": 1797342673.2200398,
-    "ast_hash": "61c524fc877fb581d5fa0f5803332578",
+    "mtime": 1797342993.581054,
+    "seen": 1797343124.7154799,
+    "ast_hash": "157fd0eecfbd623a28de4b61af1635ed",
     "semantic_hash": ""
   },
   "e2e/__screenshots__/template-editor-locked-light.png": {
-    "mtime": 1797342541.589027,
-    "seen": 1797342673.220042,
-    "ast_hash": "039f3beea4ea97299fd3747db1958d20",
+    "mtime": 1797343034.3610563,
+    "seen": 1797343124.7154815,
+    "ast_hash": "4b2aeb3e578609ec6359e0bfbf05b6a4",
     "semantic_hash": ""
   },
   "e2e/__screenshots__/template-editor-violation-dark.png": {
-    "mtime": 1797342541.605027,
-    "seen": 1797342673.220048,
-    "ast_hash": "1a3c16f00d82ae669bc72823419b32eb",
+    "mtime": 1797343053.1730573,
+    "seen": 1797343124.7154865,
+    "ast_hash": "9a200e8746acb7e04a0464767157f0ef",
     "semantic_hash": ""
   },
   "e2e/admin.spec.ts": {
@@ -2154,15 +2154,15 @@
     "semantic_hash": ""
   },
   "e2e/__screenshots__/campaign-followups-dark.png": {
-    "mtime": 1797342541.525027,
-    "seen": 1797342673.2195134,
-    "ast_hash": "f3c52b83b3b0948df4c36c5f9a7f4a61",
+    "mtime": 1797343111.7530608,
+    "seen": 1797343124.7146318,
+    "ast_hash": "16bac74f5a46064b294b328218f14ee8",
     "semantic_hash": ""
   },
   "e2e/__screenshots__/wizard-review-followups-dark.png": {
-    "mtime": 1797342428.9930203,
-    "seen": 1797342673.2205157,
-    "ast_hash": "4933e9944ac8b5e5aef0345a96b47c32",
+    "mtime": 1797343105.2490606,
+    "seen": 1797343124.7160733,
+    "ast_hash": "f4c366311b5b3b5bc7bf02117076ae49",
     "semantic_hash": ""
   },
   "tests/campaign/followup-checks.int.test.ts": {
@@ -2190,9 +2190,9 @@
     "semantic_hash": ""
   },
   "e2e/__screenshots__/campaign-followup-template-dark.png": {
-    "mtime": 1797342541.521027,
-    "seen": 1797342673.2195115,
-    "ast_hash": "8b98845e389144317783378844374558",
+    "mtime": 1797343114.197061,
+    "seen": 1797343124.7146287,
+    "ast_hash": "5ddf2b1fdf98f7fe13da78791b2ed25f",
     "semantic_hash": ""
   },
   "src/lib/template/followup.ts": {
@@ -2388,20 +2388,20 @@
     "semantic_hash": ""
   },
   "e2e/__screenshots__/campaign-detail-details-open-dark.png": {
-    "mtime": 1797342541.517027,
-    "seen": 1797342673.2195039,
-    "ast_hash": "ee641f6485764dd272e16197b0d62071",
+    "mtime": 1797343024.0610557,
+    "seen": 1797343124.7146187,
+    "ast_hash": "e9ce5429e6540c1fa6dd98fb2505dcf2",
     "semantic_hash": ""
   },
   "e2e/__screenshots__/campaign-detail-finished-dark.png": {
-    "mtime": 1797342316.0250137,
-    "seen": 1797342673.2195063,
+    "mtime": 1797343026.0170557,
+    "seen": 1797343124.7146215,
     "ast_hash": "7db3f0dc0df72169ddca52406e48a122",
     "semantic_hash": ""
   },
   "e2e/__screenshots__/campaign-detail-finished-light.png": {
-    "mtime": 1797342337.225015,
-    "seen": 1797342673.2195077,
+    "mtime": 1797343047.117057,
+    "seen": 1797343124.7146237,
     "ast_hash": "eec167da9cd2136ebe10cb9069a5e6da",
     "semantic_hash": ""
   },
@@ -2430,9 +2430,9 @@
     "semantic_hash": ""
   },
   "src/app/(app)/campaigns/new/review-controls.tsx": {
-    "mtime": 1797341698.856193,
-    "seen": 1797342673.212551,
-    "ast_hash": "c3b0700a37dfa84a306560d8565b7e5f",
+    "mtime": 1797342924.929221,
+    "seen": 1797343124.7036247,
+    "ast_hash": "6198353c34c77647315ae3400e26cf70",
     "semantic_hash": ""
   },
   "src/app/(app)/campaigns/new/step-heading.tsx": {
@@ -2442,93 +2442,93 @@
     "semantic_hash": ""
   },
   "src/components/ui/option-card.tsx": {
-    "mtime": 1797341482.203567,
-    "seen": 1797342673.2143617,
-    "ast_hash": "e36a19407ab3164dea8bd047efa65107",
+    "mtime": 1797342924.9282548,
+    "seen": 1797343124.7068565,
+    "ast_hash": "e2abe36c8601279c2550bf690252279b",
     "semantic_hash": ""
   },
   "src/lib/campaign/plan-summary.ts": {
-    "mtime": 1797341458.5049627,
-    "seen": 1797342673.2152612,
-    "ast_hash": "10f1319f8fb3fd4b5d07c8367cd8e4de",
+    "mtime": 1797342895.6208332,
+    "seen": 1797343124.7084124,
+    "ast_hash": "db0e555aa6d77383bfc2947122c13faa",
     "semantic_hash": ""
   },
   "tests/campaign/plan-summary.test.ts": {
-    "mtime": 1797341438.8529615,
-    "seen": 1797342673.2174337,
-    "ast_hash": "09e1e1dcf5fca836338fbee7e14a8a27",
+    "mtime": 1797342881.767551,
+    "seen": 1797343124.7113535,
+    "ast_hash": "4ccc875d79df07e14b7036bb88809e73",
     "semantic_hash": ""
   },
   "tests/ui/option-card.test.tsx": {
-    "mtime": 1797341482.2049642,
-    "seen": 1797342673.2188375,
-    "ast_hash": "9df2c2c037c169c79808be95e7225551",
+    "mtime": 1797342912.070444,
+    "seen": 1797343124.7136385,
+    "ast_hash": "291fc88da443818408b7a468152730c8",
     "semantic_hash": ""
   },
   "tests/ui/wizard.test.tsx": {
-    "mtime": 1797341900.7731109,
-    "seen": 1797342673.21884,
-    "ast_hash": "7751c4b5b40579539c2c83a0164ccc46",
+    "mtime": 1797342940.078839,
+    "seen": 1797343124.7136416,
+    "ast_hash": "f004384ea48a610c301836d4c0e1c45c",
     "semantic_hash": ""
   },
   "e2e/__screenshots__/wizard-email-dark.png": {
-    "mtime": 1797342306.997013,
-    "seen": 1797342673.2205014,
+    "mtime": 1797343014.901055,
+    "seen": 1797343124.7160146,
     "ast_hash": "ef548942172449cc3525954b687b03e1",
     "semantic_hash": ""
   },
   "e2e/__screenshots__/wizard-email-light.png": {
-    "mtime": 1797342328.8941734,
-    "seen": 1797342673.2205036,
+    "mtime": 1797343038.2490566,
+    "seen": 1797343124.7160177,
     "ast_hash": "c7ce6612d108fd7c1b91a05fbb7df901",
     "semantic_hash": ""
   },
   "e2e/__screenshots__/wizard-followups-dark.png": {
-    "mtime": 1797342309.9570134,
-    "seen": 1797342673.2205048,
+    "mtime": 1797343017.8010554,
+    "seen": 1797343124.7160208,
     "ast_hash": "506a1373f7d2464f2f6e92ecf5b977ac",
     "semantic_hash": ""
   },
   "e2e/__screenshots__/wizard-followups-editor-dark.png": {
-    "mtime": 1797342427.6730204,
-    "seen": 1797342673.220506,
+    "mtime": 1797343104.5010605,
+    "seen": 1797343124.7160234,
     "ast_hash": "8d664d8779a589548b799c9b59a0e215",
     "semantic_hash": ""
   },
   "e2e/__screenshots__/wizard-followups-light.png": {
-    "mtime": 1797342331.68755,
-    "seen": 1797342673.2205071,
+    "mtime": 1797343041.1850567,
+    "seen": 1797343124.7160275,
     "ast_hash": "f8c7a00be760ec571cfb2b1638b0d169",
     "semantic_hash": ""
   },
   "e2e/__screenshots__/wizard-people-dark.png": {
-    "mtime": 1797342308.5250132,
-    "seen": 1797342673.2205083,
+    "mtime": 1797343016.3850553,
+    "seen": 1797343124.7160296,
     "ast_hash": "44b6c6dd032d70da8bd5e4b6d79d03cb",
     "semantic_hash": ""
   },
   "e2e/__screenshots__/wizard-people-light.png": {
-    "mtime": 1797342330.2936506,
-    "seen": 1797342673.2205098,
+    "mtime": 1797343039.6090567,
+    "seen": 1797343124.7160327,
     "ast_hash": "1f3abb7bd7253ee491fd2887c7573697",
     "semantic_hash": ""
   },
   "e2e/__screenshots__/wizard-review-drafts-dialog-dark.png": {
-    "mtime": 1797342378.3417985,
-    "seen": 1797342673.2205143,
+    "mtime": 1797343091.1850598,
+    "seen": 1797343124.716071,
     "ast_hash": "317c5911e404839f366ce255450aa501",
     "semantic_hash": ""
   },
   "e2e/__screenshots__/wizard-review-later-dark.png": {
-    "mtime": 1797342353.833016,
-    "seen": 1797342673.2205172,
+    "mtime": 1797343061.529058,
+    "seen": 1797343124.7160757,
     "ast_hash": "184c8aec856604b11d437a54b9a98f8b",
     "semantic_hash": ""
   },
   "e2e/__screenshots__/wizard-review-send-now-dark.png": {
-    "mtime": 1797342361.0970163,
-    "seen": 1797342673.220524,
-    "ast_hash": "b604740be494d8e3523ec33f630f04ca",
+    "mtime": 1797343068.2290583,
+    "seen": 1797343124.7160866,
+    "ast_hash": "67b9d2e583bd0072bdc49abb79962a50",
     "semantic_hash": ""
   },
   "package-lock.json": {

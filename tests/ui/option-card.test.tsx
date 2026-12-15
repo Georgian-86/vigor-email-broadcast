@@ -1,7 +1,7 @@
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
-import { OptionCards, nextOptionValue } from "@/components/ui/option-card";
+import { describe, expect, it, vi } from "vitest";
+import { OptionCards, focusCheckedOption, nextOptionValue } from "@/components/ui/option-card";
 
 const OPTIONS = [
   { value: "now", title: "Start now", body: "The first email goes out within a minute." },
@@ -41,5 +41,19 @@ describe("OptionCards markup", () => {
   it("shows each card's title and help", () => {
     expect(html).toContain("Start now");
     expect(html).toContain("The first email goes out within a minute.");
+  });
+});
+
+describe("focusCheckedOption (focus back after a dialog closes)", () => {
+  it("focuses the checked card in the group", () => {
+    const focus = vi.fn();
+    const querySelector = vi.fn(() => ({ focus }));
+    focusCheckedOption({ querySelector } as unknown as HTMLElement);
+    expect(querySelector).toHaveBeenCalledWith('[role="radio"][aria-checked="true"]');
+    expect(focus).toHaveBeenCalledTimes(1);
+  });
+
+  it("does nothing without a group", () => {
+    expect(() => focusCheckedOption(null)).not.toThrow();
   });
 });

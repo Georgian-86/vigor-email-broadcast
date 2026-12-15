@@ -243,6 +243,15 @@ describe("Review & start", () => {
     const t = text(review(camp({ contacts: 95, mailbox: { ...camp().mailbox, status: "warming", warmup_started_on: "2026-12-06" } })));
     expect(t).toContain("Your Gmail can send 40 a day right now, so this takes about 3 days and finishes around Thu 17 Dec.");
   });
+
+  it("a paused Gmail: no start time, pace or days anywhere, and the note agrees", () => {
+    const t = text(review(camp({ mailbox: { ...camp().mailbox, status: "paused" } })));
+    expect(t).toContain("3 people will get this email from maya.chen@vigorlaunchpad.example once an admin resumes your Gmail.");
+    expect(t).not.toContain("starting today");
+    expect(t).not.toContain("within a minute");
+    expect(t).toContain("Nothing goes out until an admin resumes your Gmail.");
+    expect(t).toContain("until an admin resumes your Gmail. You can still start now, and it begins once your Gmail is resumed.");
+  });
 });
 
 describe("When: what cannot be saved", () => {

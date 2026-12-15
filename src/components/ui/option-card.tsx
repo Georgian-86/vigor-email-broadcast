@@ -38,6 +38,14 @@ export function nextOptionValue<V extends string>(
 }
 
 /**
+ * Moves focus to the checked card of a group, e.g. when a dialog the choice opened is cancelled
+ * (it has no trigger element for Radix to return focus to).
+ */
+export function focusCheckedOption(group: HTMLElement | null): void {
+  group?.querySelector<HTMLElement>('[role="radio"][aria-checked="true"]')?.focus();
+}
+
+/**
  * Radio cards (plan 2026-12-15 simple UI, Task 4): a `radiogroup` of large `radio` buttons. Only
  * the chosen card is in the tab order; arrow keys move the choice, Space or Enter picks the
  * focused card, as in a native radio group.
@@ -48,6 +56,7 @@ export function OptionCards<V extends string>({
   onChange,
   options,
   className,
+  groupRef,
 }: {
   /** The group's accessible name. */
   label: string;
@@ -55,9 +64,12 @@ export function OptionCards<V extends string>({
   onChange: (next: V) => void;
   options: readonly OptionCardItem<V>[];
   className?: string;
+  /** The radiogroup element, for focusCheckedOption. */
+  groupRef?: React.Ref<HTMLDivElement>;
 }) {
   return (
     <div
+      ref={groupRef}
       role="radiogroup"
       aria-label={label}
       className={cn("grid gap-4 md:grid-cols-2", className)}

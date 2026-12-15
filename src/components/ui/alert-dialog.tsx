@@ -19,6 +19,8 @@ export interface ConfirmContentProps {
   cancelLabel?: string;
   onConfirm: () => void;
   destructive?: boolean;
+  /** Where focus goes when the dialog closes; call `e.preventDefault()` to place it yourself. */
+  onCloseAutoFocus?: (e: Event) => void;
 }
 
 /** Confirmation panel. Focus starts on the safe action; Escape cancels. */
@@ -29,12 +31,13 @@ export function AlertDialogContent({
   cancelLabel = "Go back",
   onConfirm,
   destructive = true,
+  onCloseAutoFocus,
 }: ConfirmContentProps) {
   return (
     <RadixAlert.Portal>
       <RadixAlert.Overlay className={overlayClasses} />
       <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-        <RadixAlert.Content className={dialogPanel({ size: "md" })}>
+        <RadixAlert.Content className={dialogPanel({ size: "md" })} onCloseAutoFocus={onCloseAutoFocus}>
           <div className="flex flex-col gap-2">
             <RadixAlert.Title className="text-lg text-text">{title}</RadixAlert.Title>
             <RadixAlert.Description className="text-sm text-muted">{description}</RadixAlert.Description>

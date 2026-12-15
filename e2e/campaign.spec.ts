@@ -670,6 +670,8 @@ test.describe("end to end", () => {
       await dialog.getByRole("button", { name: "Keep sending for me" }).click();
       await expect(dialog).toHaveCount(0);
       await expect(page.getByRole("radio", { name: /Send for me/ })).toHaveAttribute("aria-checked", "true");
+      // Focus returns to the checked card, not the page body.
+      await expect(page.getByRole("radio", { name: /Send for me/ })).toBeFocused();
       const row = await pool.query<{ mode: string; steps: number }>(
         "select mode, (select count(*)::int from campaign_steps where campaign_id = c.id and step_no > 0) as steps from campaigns c where id = $1",
         [seeded.draft],

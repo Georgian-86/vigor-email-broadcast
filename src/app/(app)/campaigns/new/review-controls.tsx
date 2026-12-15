@@ -8,7 +8,7 @@ import { Callout } from "@/components/ui/callout";
 import { Disclosure } from "@/components/ui/disclosure";
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { OptionCards } from "@/components/ui/option-card";
+import { OptionCards, focusCheckedOption } from "@/components/ui/option-card";
 import { Select } from "@/components/ui/select";
 import type { ScheduleInput } from "@/lib/campaign/draft";
 import { DAY_NAMES, TIMEZONES, tzLabel } from "@/lib/campaign/format";
@@ -50,6 +50,7 @@ export function ReviewControls({
   mode,
   followups,
   gapSeconds,
+  paused = false,
   button,
   children,
 }: {
@@ -61,6 +62,8 @@ export function ReviewControls({
   /** Follow-up steps set: choosing Gmail drafts removes them, so it asks first. */
   followups: number;
   gapSeconds: number;
+  /** The mailbox is paused: "Start now" promises no first-email time. */
+  paused?: boolean;
   button: { label: string; startsNow: boolean; drafts: boolean; disabled: boolean; back: { href: string; label: string } };
   children?: React.ReactNode;
 }) {
@@ -69,6 +72,9 @@ export function ReviewControls({
   const [error, setError] = React.useState<string | null>(null);
   const [saving, setSaving] = React.useState(false);
   const [confirmDrafts, setConfirmDrafts] = React.useState(false);
+  // The plan above is recomputed by router.refresh(); keep Start disabled until it has settled.
+  const [refreshing, startRefresh] = React.useTransition();
+  const howRef = React.useRef<HTMLDivElement>(null);
   const lastSaved = React.useRef<string | null>(saved ? key(initial) : null);
   const queue = React.useRef<Promise<boolean>>(Promise.resolve(true));
   const errors = scheduleErrors(s);
@@ -91,7 +97,7 @@ export function ReviewControls({
             return false;
           }
           lastSaved.current = key(next);
-          router.refresh();
+          startRefresh(() => router.refresh());
           return true;
         } catch {
           setError("We could not save when it starts. Try again in a moment.");
@@ -103,7 +109,7 @@ export function ReviewControls({
       queue.current = queue.current.then(run, run);
       return queue.current;
     },
-    [campaignId, router],
+    [campaignId, router, startRefresh],
   );
 
   /** Change a field; `save` persists at once (cards, days, zone), otherwise on blur. */
@@ -128,7 +134,7 @@ export function ReviewControls({
     try {
       const res = await saveModeAction(campaignId, next);
       if (!res.ok) setError(res.error);
-      else router.refresh();
+      else startRefresh(() => router.refresh());
     } catch {
       setError("We could not save how it goes out. Try again in a moment.");
     } finally {
@@ -158,7 +164,9 @@ export function ReviewControls({
             {
               value: "now",
               title: "Start now",
-              body: `The first email goes out within a minute, then about 1 every ${gapSeconds} seconds.`,
+              body: paused
+                ? "Nothing goes out until an admin resumes your Gmail."
+                : `The first email goes out within a minute, then about 1 every ${gapSeconds} seconds.`,
               Icon: Send,
             },
             { value: "later", title: "Pick a day and time", body: "Choose when it starts and the hours it sends.", Icon: CalendarClock },
@@ -234,6 +242,7 @@ export function ReviewControls({
           </h3>
           <OptionCards
             label="How"
+            groupRef={howRef}
             value={mode}
             onChange={(v) => void setMode(v)}
             options={[
@@ -251,6 +260,11 @@ export function ReviewControls({
           confirmLabel="Remove follow-ups"
           cancelLabel="Keep sending for me"
           onConfirm={() => void saveMode("draft")}
+          // No trigger element to return to: put focus back on the checked "How" card.
+          onCloseAutoFocus={(e) => {
+            e.preventDefault();
+            focusCheckedOption(howRef.current);
+          }}
         />
       </AlertDialog>
 
@@ -262,7 +276,7 @@ export function ReviewControls({
         startsNow={button.startsNow}
         drafts={button.drafts}
         back={button.back}
-        disabled={button.disabled || invalid || saving}
+        disabled={button.disabled || invalid || saving || refreshing}
         // Await any save in flight, then save what is shown if it is not saved yet.
         prepare={() => persist(s)}
       />
