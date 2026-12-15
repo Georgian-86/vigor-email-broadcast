@@ -81,7 +81,9 @@ describe("homeSummary", () => {
     expect(s.capToday).toBe(0);
     expect(s.live).toEqual([]);
     expect(s.drafts).toEqual([]);
-    expect(s.warmupWeek).toBeNull();
+    expect(s.warmup).toBeNull();
+    expect(s.mailboxCount).toBe(0);
+    expect(s.delegated).toEqual([]);
     expect(s.fullName).toBeNull();
   });
 
@@ -131,7 +133,9 @@ describe("homeSummary", () => {
     expect(s.repliesLast7d).toBe(1);
     // Contacts are one team-wide pool.
     expect(s.contacts).toBe(5);
-    expect(s.warmupWeek).toBe(2);
+    expect(s.warmup).toEqual({ week: 2, cap: 40 });
+    expect(s.mailboxCount).toBe(1);
+    expect(s.delegated).toEqual([{ id: mailbox, email: "rita@vigor.test" }]);
   });
 
   it("sentToday and capToday equal the sidebar's repQuota", async () => {
@@ -144,6 +148,40 @@ describe("homeSummary", () => {
     expect(s.sentToday).toBe(quota!.sent);
     expect(s.capToday).toBe(quota!.cap);
     expect(s.sentToday).toBe(2);
+  });
+
+  it("warm-up help uses the warming mailbox's own cap, not the sum across mailboxes", async () => {
+    await createMailbox(rep, { email: "rita.two@vigor.test", status: "active", maxDaily: 100 });
+    const s = await homeSummary(rep);
+    expect(s.mailboxCount).toBe(2);
+    expect(s.capToday).toBe(140);
+    expect(s.warmup).toEqual({ week: 2, cap: 40 });
+  });
+
+  it("an admin's Home shows only the admin's own mailboxes, drafts, campaigns and replies", async () => {
+    const admin = await createUser("ada@vigor.test", "admin");
+    const adminBox = await createMailbox(admin, { email: "ada@vigor.test" });
+    const [tpl] = await q<{ id: string }>(
+      "insert into templates (owner_id, name, subject, body_text) values ($1, 'Rep tpl', 'Hi', 'Hello') returning id",
+      [rep],
+    );
+    // A rep's work, which an admin can see elsewhere under RLS, must not appear on the admin's Home.
+    await campaign(rep, mailbox, "Rep draft", "draft");
+    const repLive = await campaign(rep, mailbox, "Rep live", "running", { template: tpl.id });
+    await message(repLive, mailbox, "sent", { sentAgo: "1 minute", ccStatus: "replied" });
+    const adminLive = await campaign(admin, adminBox, "Admin live", "running");
+    await campaign(admin, adminBox, "Admin draft", "draft");
+    await message(adminLive, adminBox, "sent", { sentAgo: "2 minutes" });
+
+    const s = await homeSummary(admin);
+    expect(s.mailboxCount).toBe(1);
+    expect(s.delegated).toEqual([{ id: adminBox, email: "ada@vigor.test" }]);
+    expect(s.drafts.map((d) => d.name)).toEqual(["Admin draft"]);
+    expect(s.live.map((c) => c.name)).toEqual(["Admin live"]);
+    expect(s.templates).toBe(0);
+    expect(s.repliesLast7d).toBe(0);
+    expect(s.sentToday).toBe(1);
+    expect(s.sentToday).toBe((await repQuota(admin))!.sent);
   });
 
   it("caps the live list at five, most recent first", async () => {

@@ -15,6 +15,8 @@ export interface MeterProps {
   tone?: "quota" | "progress";
   /** Progress tone only: accent while sending, success when finished, muted when stopped. */
   state?: "active" | "done" | "stopped";
+  /** Progress tone only: what is counted, read out as "12 of 17 sent" or "12 of 17 drafts made". */
+  unit?: "sent" | "drafts made";
   className?: string;
 }
 
@@ -36,11 +38,20 @@ export function campaignProgressState(status: CampaignStatus): NonNullable<Meter
 const FILL = { default: "bg-accent", warning: "bg-warning", danger: "bg-danger" } as const;
 const PROGRESS_FILL = { active: "bg-accent", done: "bg-success", stopped: "bg-muted" } as const;
 
-export function Meter({ value, max, label, paused, tone = "quota", state = "active", className }: MeterProps) {
+export function Meter({
+  value,
+  max,
+  label,
+  paused,
+  tone = "quota",
+  state = "active",
+  unit = "sent",
+  className,
+}: MeterProps) {
   const progress = tone === "progress";
   const fill = progress ? PROGRESS_FILL[state] : FILL[meterTone(value, max, paused)];
   const pct = max > 0 ? Math.min(100, Math.round((value / max) * 100)) : 0;
-  const valueText = progress ? `${value} of ${max} sent` : `${value} of ${max}${paused ? ", paused" : ""}`;
+  const valueText = progress ? `${value} of ${max} ${unit}` : `${value} of ${max}${paused ? ", paused" : ""}`;
   return (
     <div
       role="meter"

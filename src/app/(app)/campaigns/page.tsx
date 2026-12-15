@@ -7,6 +7,7 @@ import { ICON } from "@/components/ui/icon";
 import { Meter, campaignProgressState } from "@/components/ui/meter";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { Table, TableBody, TableCell, TableEmpty, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { progressUnit } from "@/lib/campaign/status-sentence";
 import { requireUser } from "@/lib/auth/require";
 import { MODE_LABEL } from "@/lib/campaign/format";
 import { formatDateTimeIST } from "@/lib/time/ist";
@@ -79,6 +80,7 @@ export default async function CampaignsPage() {
                           max={c.messages}
                           label={`${c.name} progress`}
                           tone="progress"
+                          unit={progressUnit(c.mode)}
                           state={campaignProgressState(c.status)}
                           className="w-24"
                         />

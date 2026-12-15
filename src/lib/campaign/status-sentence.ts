@@ -54,23 +54,36 @@ function inWindow(now: Date, c: WindowConfig): boolean {
 const nextUtcDay = (now: Date) =>
   new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1));
 
+/** What a campaign's progress meter counts, so its aria-valuetext matches the sentence. */
+export type ProgressUnit = "sent" | "drafts made";
+export function progressUnit(mode: CampaignMode): ProgressUnit {
+  return mode === "draft" ? "drafts made" : "sent";
+}
+
 export function campaignStatusSentence(
   c: StatusSentenceCampaign,
   counts: Partial<Record<MessageStatus, number>>,
   access: FollowupAccess,
   now: Date,
-  /** Today's sends and cap for the campaign's mailbox, when known. */
+  /** Today's sends (drafts count too) and cap for the campaign's mailbox, when known. */
   daily?: { sent: number; cap: number } | null,
 ): StatusSentence {
-  const sent = n(counts, "sent");
+  // "Save as Gmail drafts" never sends: it counts drafts made and says so.
+  const drafts = c.mode === "draft";
+  const done = n(counts, drafts ? "drafted" : "sent");
   const messages = Object.values(counts).reduce<number>((a, b) => a + (b ?? 0), 0);
   const total = messages || c.contacts || 0;
   const emails = (k: number) => `${k} ${plural(k, "email", "emails")}`;
+  const draftsOf = (k: number) => `${k} ${plural(k, "draft", "drafts")}`;
+  /** "3 of 6 emails sent" / "2 of 5 drafts made". */
+  const progress = drafts ? `${done} of ${draftsOf(total)} made` : `${done} of ${emails(total)} sent`;
 
   if ((c.status === "running" || c.status === "scheduled") && (access === "not_connected" || access === "needs_reconnect")) {
     const queued = n(counts, "queued") || total;
     return {
-      text: `On hold. Connect your Gmail so the ${queued} waiting ${plural(queued, "email", "emails")} can go out.`,
+      text: drafts
+        ? `On hold. Connect your Gmail so the ${queued} waiting ${plural(queued, "draft", "drafts")} can be made.`
+        : `On hold. Connect your Gmail so the ${queued} waiting ${plural(queued, "email", "emails")} can go out.`,
       tone: "warning",
     };
   }
@@ -87,43 +100,61 @@ export function campaignStatusSentence(
     case "running": {
       if (daily && daily.cap > 0 && daily.sent >= daily.cap) {
         const next = safeNextWindow(nextUtcDay(now), c);
-        const when = next ? ` Sending carries on ${formatWhenIST(next, now)}.` : "";
-        return { text: `Today's limit is reached (${emails(daily.cap)}).${when}`, tone: "info" };
+        const when = next ? ` ${drafts ? "Drafts carry on" : "Sending carries on"} ${formatWhenIST(next, now)}.` : "";
+        return { text: `Today's limit is reached (${drafts ? draftsOf(daily.cap) : emails(daily.cap)}).${when}`, tone: "info" };
       }
       const started = !c.start_at || c.start_at <= now;
       if (started && inWindow(now, c)) {
         return {
-          text: `Sending now. ${sent} of ${emails(total)} sent. The rest go out about 1 every ${sendGapSeconds(c.mailbox)} seconds.`,
+          text: drafts
+            ? `Making Gmail drafts. ${progress}.`
+            : `Sending now. ${progress}. The rest go out about 1 every ${sendGapSeconds(c.mailbox)} seconds.`,
           tone: "info",
         };
       }
       const next = safeNextWindow(c.start_at && c.start_at > now ? c.start_at : now, c);
       const until = next ? ` until ${formatWhenIST(next, now)}` : "";
-      return { text: `Taking a break${until}. ${sent} of ${emails(total)} sent so far.`, tone: "info" };
+      return { text: `Taking a break${until}. ${progress} so far.`, tone: "info" };
     }
     case "paused":
-      return { text: `Paused. ${sent} of ${emails(total)} sent. Press Resume sending to carry on.`, tone: "neutral" };
-    case "completed": {
-      if (c.mode === "draft") {
-        const drafted = n(counts, "drafted");
-        return {
-          text: `Finished. ${drafted} ${plural(drafted, "draft is", "drafts are")} waiting in your Gmail. Send them from Gmail.`,
-          tone: "success",
-        };
-      }
       return {
-        text: sent === total ? `Finished. All ${emails(sent)} were sent.` : `Finished. ${sent} of ${emails(total)} were sent.`,
-        tone: "success",
+        text: drafts
+          ? `Paused. ${progress}. No more will be made until you resume.`
+          : `Paused. ${progress}. Press Resume sending to carry on.`,
+        tone: "neutral",
       };
+    case "completed": {
+      if (drafts) {
+        const text =
+          done === total
+            ? done === 1
+              ? "Finished. Your draft is in your Gmail Drafts folder."
+              : `Finished. All ${draftsOf(done)} are in your Gmail Drafts folder.`
+            : `Finished. ${done} of ${draftsOf(total)} ${plural(done, "is", "are")} in your Gmail Drafts folder.`;
+        return { text, tone: "success" };
+      }
+      const text =
+        done === total
+          ? done === 1
+            ? "Finished. Your 1 email was sent."
+            : `Finished. All ${emails(done)} were sent.`
+          : `Finished. ${done} of ${emails(total)} ${plural(total, "was", "were")} sent.`;
+      return { text, tone: "success" };
     }
     case "cancelled": {
-      const rest = Math.max(0, total - sent);
+      if (drafts) {
+        return { text: `Stopped. ${done} of ${draftsOf(total)} ${plural(total, "was", "were")} made.`, tone: "neutral" };
+      }
+      const rest = Math.max(0, total - done);
       return {
-        text: `Stopped. ${sent} of ${emails(total)} were sent. The other ${rest} won't be sent.`,
+        text: `Stopped. ${done} of ${emails(total)} ${plural(total, "was", "were")} sent. The other ${rest} won't be sent.`,
         tone: "neutral",
       };
     }
     default:
-      return { text: "Not started yet. Finish setting it up to send it.", tone: "neutral" };
+      return {
+        text: `Not started yet. Finish setting it up to ${drafts ? "start it" : "send it"}.`,
+        tone: "neutral",
+      };
   }
 }

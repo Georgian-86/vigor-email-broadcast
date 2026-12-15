@@ -71,6 +71,11 @@ export function warmupWeek(warmupStartedOn: string | null, now: Date): number {
   return Math.floor(days / 7) + 1;
 }
 
+/** The daily-limit help when a user owns several mailboxes: "of {cap}" is their total, not one limit. */
+export function DAILY_LIMIT_TOTAL(capToday: number): string {
+  return `Each of your Gmail accounts has its own daily limit. Together they can send ${capToday} today.`;
+}
+
 export const TEST_MODE = {
   title: "Test mode: no real emails go out here",
   body: "Everything works as normal, but nothing reaches anyone's inbox. Real sending happens only in the live app.",

@@ -10,6 +10,7 @@ import { Meter, campaignProgressState } from "@/components/ui/meter";
 import { Stat, StatGroup } from "@/components/ui/stat";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { Table, TableBody, TableCell, TableEmpty, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { progressUnit } from "@/lib/campaign/status-sentence";
 import { requireUser } from "@/lib/auth/require";
 import { MODE_LABEL, messageNote, queuedNote, windowSummary } from "@/lib/campaign/format";
 import { formatDateTimeIST } from "@/lib/time/ist";
@@ -117,6 +118,7 @@ export default async function CampaignPage({ params }: { params: Promise<{ id: s
             max={total}
             label="Campaign progress"
             tone="progress"
+            unit={progressUnit(camp.mode)}
             state={campaignProgressState(camp.status)}
           />
         )}

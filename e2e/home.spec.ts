@@ -135,6 +135,11 @@ test("a running campaign shows its status word, its sentence and a matching mete
   await today.getByText("of 40").focus();
   await expect(page.getByRole("tooltip")).toContainText("This week: 40 a day.");
 
+  // A delegated mailbox: one line, no action (owner ruling, fix round 1).
+  const gmail = page.getByRole("region", { name: "My Gmail" });
+  await expect(gmail).toContainText(`${MAILBOX} · Connected`);
+  await expect(gmail.getByRole("button")).toHaveCount(0);
+
   // One next step and the page's only primary button: the rep has a mailbox, contacts and an email.
   const next = page.getByRole("region", { name: "Start a campaign" });
   await expect(next.getByRole("link", { name: "New campaign" })).toHaveAttribute("href", "/campaigns/new");

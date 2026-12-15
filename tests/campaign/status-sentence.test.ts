@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { campaignStatusSentence, sendGapSeconds, type StatusSentenceCampaign } from "@/lib/campaign/status-sentence";
+import { campaignStatusSentence, progressUnit, sendGapSeconds, type StatusSentenceCampaign } from "@/lib/campaign/status-sentence";
 
 // Tue 15 Dec 2026, 11:30 IST: inside a 09:00-17:00 IST, Mon-Fri window.
 const INSIDE = new Date("2026-12-15T06:00:00Z");
@@ -78,13 +78,101 @@ describe("campaignStatusSentence", () => {
     );
   });
 
-  it("completed in draft mode", () => {
-    const c = { ...base, status: "completed" as const, mode: "draft" as const };
-    expect(campaignStatusSentence(c, { drafted: 4 }, "ok", INSIDE)).toEqual({
-      text: "Finished. 4 drafts are waiting in your Gmail. Send them from Gmail.",
-      tone: "success",
+  it("completed in send mode with one email reads singular", () => {
+    const done = { ...base, status: "completed" as const };
+    expect(campaignStatusSentence(done, { sent: 1 }, "ok", INSIDE).text).toBe("Finished. Your 1 email was sent.");
+    expect(campaignStatusSentence(done, { sent: 0, failed: 1 }, "ok", INSIDE).text).toBe(
+      "Finished. 0 of 1 email was sent.",
+    );
+  });
+
+  it("singular counts elsewhere", () => {
+    const c = { ...base, status: "cancelled" as const };
+    expect(campaignStatusSentence(c, { sent: 0, cancelled: 1 }, "ok", INSIDE).text).toBe(
+      "Stopped. 0 of 1 email was sent. The other 1 won't be sent.",
+    );
+    expect(campaignStatusSentence(base, { sent: 0, queued: 1 }, "not_connected", INSIDE).text).toBe(
+      "On hold. Connect your Gmail so the 1 waiting email can go out.",
+    );
+    expect(campaignStatusSentence({ ...base, status: "scheduled" }, { queued: 1 }, "ok", INSIDE).text).toMatch(
+      /1 email is ready to go\.$/,
+    );
+  });
+
+});
+
+describe("draft mode (Save as Gmail drafts) counts drafts, never sends", () => {
+  const drafts = { ...base, mode: "draft" as const };
+  const dcounts = { drafted: 2, queued: 3 };
+
+  it("running inside hours", () => {
+    expect(campaignStatusSentence(drafts, dcounts, "ok", INSIDE)).toEqual({
+      text: "Making Gmail drafts. 2 of 5 drafts made.",
+      tone: "info",
     });
   });
+
+  it("running outside hours", () => {
+    expect(campaignStatusSentence(drafts, dcounts, "ok", OUTSIDE).text).toBe(
+      "Taking a break until tomorrow at 9:00 AM. 2 of 5 drafts made so far.",
+    );
+  });
+
+  it("running at the daily limit", () => {
+    expect(campaignStatusSentence(drafts, dcounts, "ok", INSIDE, { sent: 40, cap: 40 }).text).toBe(
+      "Today's limit is reached (40 drafts). Drafts carry on tomorrow at 9:00 AM.",
+    );
+  });
+
+  it("scheduled keeps its wording (it does not mention sending)", () => {
+    const c = { ...drafts, status: "scheduled" as const, start_at: new Date("2026-12-16T04:30:00Z") };
+    expect(campaignStatusSentence(c, { queued: 5 }, "ok", INSIDE).text).toBe(
+      "Starts tomorrow at 10:00 AM. 5 emails are ready to go.",
+    );
+  });
+
+  it("paused", () => {
+    expect(campaignStatusSentence({ ...drafts, status: "paused" }, dcounts, "ok", INSIDE)).toEqual({
+      text: "Paused. 2 of 5 drafts made. No more will be made until you resume.",
+      tone: "neutral",
+    });
+  });
+
+  it("cancelled", () => {
+    expect(campaignStatusSentence({ ...drafts, status: "cancelled" }, { drafted: 2, cancelled: 3 }, "ok", INSIDE)).toEqual({
+      text: "Stopped. 2 of 5 drafts were made.",
+      tone: "neutral",
+    });
+  });
+
+  it("completed: all, or the one draft", () => {
+    const c = { ...drafts, status: "completed" as const };
+    expect(campaignStatusSentence(c, { drafted: 4 }, "ok", INSIDE)).toEqual({
+      text: "Finished. All 4 drafts are in your Gmail Drafts folder.",
+      tone: "success",
+    });
+    expect(campaignStatusSentence(c, { drafted: 1 }, "ok", INSIDE).text).toBe(
+      "Finished. Your draft is in your Gmail Drafts folder.",
+    );
+    expect(campaignStatusSentence(c, { drafted: 3, failed: 1 }, "ok", INSIDE).text).toBe(
+      "Finished. 3 of 4 drafts are in your Gmail Drafts folder.",
+    );
+  });
+
+  it("on hold while Gmail is not connected", () => {
+    expect(campaignStatusSentence(drafts, dcounts, "needs_reconnect", INSIDE)).toEqual({
+      text: "On hold. Connect your Gmail so the 3 waiting drafts can be made.",
+      tone: "warning",
+    });
+  });
+
+  it("progressUnit names what the meter counts", () => {
+    expect(progressUnit("draft")).toBe("drafts made");
+    expect(progressUnit("send")).toBe("sent");
+  });
+});
+
+describe("campaignStatusSentence (continued)", () => {
 
   it("cancelled", () => {
     const c = { ...base, status: "cancelled" as const };

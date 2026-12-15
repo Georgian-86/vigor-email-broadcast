@@ -35,6 +35,9 @@ describe("Meter tone=progress", () => {
   });
   it("reads as sentences for screen readers", () => {
     expect(render({ value: 12, max: 17, label: "p", tone: "progress" }).props["aria-valuetext"]).toBe("12 of 17 sent");
+    expect(render({ value: 2, max: 5, label: "p", tone: "progress", unit: "drafts made" }).props["aria-valuetext"]).toBe(
+      "2 of 5 drafts made",
+    );
   });
 });
 

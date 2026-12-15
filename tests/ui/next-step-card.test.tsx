@@ -41,7 +41,8 @@ describe("pickNextStep priority", () => {
       expect(pickNextStep({ ...READY, gmailAccess, contacts: 0 })).toEqual({
         title: "Connect your Gmail",
         body: "Your emails are waiting. Connect Gmail so they can go out.",
-        action: { kind: "connect", label: "Connect Gmail" },
+        // Signed out: the reconnect icon, as GmailStatusLine shows for the same state.
+        action: { kind: "connect", label: "Connect Gmail", reconnect: gmailAccess === "needs_reconnect" },
       });
     }
   });
@@ -119,6 +120,13 @@ describe("NextStepCard markup", () => {
     const html = render({ ...READY, gmailAccess: "not_connected" });
     expect(html).toMatch(/<form action="\/api\/gmail\/connect" method="post">/);
     expect(html).toContain("Connect Gmail");
+  });
+
+  it("the connect button's icon follows the state: link for not connected, refresh for signed out", () => {
+    // lucide renders a class per icon name.
+    expect(render({ ...READY, gmailAccess: "not_connected" })).toContain("lucide-link");
+    expect(render({ ...READY, gmailAccess: "needs_reconnect" })).toContain("lucide-refresh-cw");
+    expect(render({ ...READY, gmailAccess: "needs_reconnect" })).not.toContain("lucide-link");
   });
 
   it("escapes the draft name", () => {

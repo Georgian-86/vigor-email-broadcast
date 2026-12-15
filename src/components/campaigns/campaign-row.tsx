@@ -2,7 +2,7 @@ import Link from "next/link";
 import { Meter, campaignProgressState } from "@/components/ui/meter";
 import { StatusBadge } from "@/components/ui/status-badge";
 import type { HomeCampaignRow } from "@/lib/campaign/queries";
-import { campaignStatusSentence } from "@/lib/campaign/status-sentence";
+import { campaignStatusSentence, progressUnit } from "@/lib/campaign/status-sentence";
 
 /**
  * One campaign in a list: name, status word, one sentence on how it is going, and a thin progress
@@ -36,6 +36,7 @@ export function CampaignRow({ campaign: c, now }: { campaign: HomeCampaignRow; n
             max={c.messages}
             label={`${c.name} progress`}
             tone="progress"
+            unit={progressUnit(c.mode)}
             state={campaignProgressState(c.status)}
           />
         )}

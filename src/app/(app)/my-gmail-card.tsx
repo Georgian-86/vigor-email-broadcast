@@ -7,13 +7,26 @@ import { formatDateIST, formatDateTimeIST } from "@/lib/time/ist";
 
 /**
  * Home's "Your Gmail" (region name "My Gmail"): one line per mailbox in the shared GmailStatusLine
- * wording, with signature and disconnect behind a disclosure. Owners of an OAuth mailbox only.
+ * wording. OAuth mailboxes keep signature and disconnect behind a disclosure. Delegated mailboxes
+ * (domain-wide, set up by an admin) are always connected and have nothing to act on, so they show
+ * the line alone, with no button (owner ruling, Task 2 fix round 1).
  */
-export function MyGmailCard({ mailboxes }: { mailboxes: MyGmailMailbox[] }) {
-  if (!mailboxes.length) return null;
+export function MyGmailCard({
+  mailboxes,
+  delegated = [],
+}: {
+  mailboxes: MyGmailMailbox[];
+  delegated?: { id: string; email: string }[];
+}) {
+  if (!mailboxes.length && !delegated.length) return null;
   return (
     <section aria-label="My Gmail" className="flex flex-col gap-3">
       <h2 className="text-lg text-text">Your Gmail</h2>
+      {delegated.map((m) => (
+        <div key={m.id} className="rounded-md bg-surface-1 p-6 shadow-raised">
+          <GmailStatusLine state="ok" email={m.email} action={false} />
+        </div>
+      ))}
       {mailboxes.map((m) => {
         const state = gmailStateOf(m);
         const linked = m.oauth_status === "connected" || m.oauth_status === "needs_reconnect";

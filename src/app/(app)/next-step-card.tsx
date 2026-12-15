@@ -15,7 +15,7 @@ export type NextStepInput = Pick<HomeSummary, "hasMailbox" | "contacts" | "templ
 export type NextStep = {
   title: string;
   body: string;
-  action: { kind: "link"; label: string; href: string } | { kind: "connect"; label: string } | null;
+  action: { kind: "link"; label: string; href: string } | { kind: "connect"; label: string; reconnect: boolean } | null;
 };
 
 /**
@@ -43,7 +43,7 @@ export function pickNextStep(s: NextStepInput): NextStep {
     return {
       title: NEXT_STEP.notConnected.title,
       body: NEXT_STEP.notConnected.body,
-      action: { kind: "connect", label: NEXT_STEP.notConnected.action },
+      action: { kind: "connect", label: NEXT_STEP.notConnected.action, reconnect: s.gmailAccess === "needs_reconnect" },
     };
   }
   if (s.contacts === 0) {
@@ -99,7 +99,12 @@ export function NextStepCard(props: NextStepInput) {
         </Button>
       )}
       {step.action?.kind === "connect" && (
-        <ConnectGmailForm label={step.action.label} variant="primary" className="max-sm:h-11 max-sm:w-full" />
+        <ConnectGmailForm
+          label={step.action.label}
+          reconnect={step.action.reconnect}
+          variant="primary"
+          className="max-sm:h-11 max-sm:w-full"
+        />
       )}
     </section>
   );

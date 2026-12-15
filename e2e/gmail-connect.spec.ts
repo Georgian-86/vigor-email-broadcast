@@ -43,6 +43,7 @@ test.use({ deviceScaleFactor: 1, viewport: { width: 1440, height: 900 } });
 /** Task 2: signature and Disconnect sit behind a disclosure under the one-line status. */
 async function openSettings(page: import("@playwright/test").Page) {
   await page.getByRole("region", { name: "My Gmail" }).getByText("Signature and connection settings").click();
+  await expect(page.getByRole("region", { name: "My Gmail" }).locator("details")).toHaveAttribute("open", "");
 }
 
 test("not connected: card offers Connect Gmail", async ({ page }) => {
@@ -86,6 +87,11 @@ test("unknown ?gmail values render nothing and are never echoed", async ({ page 
 test("disconnect asks for confirmation first and can be cancelled", async ({ page }) => {
   await setBox("connected");
   await page.goto("/");
+  // A second click closes the disclosure again (native <details>, no script).
+  const details = page.getByRole("region", { name: "My Gmail" }).locator("details");
+  await openSettings(page);
+  await page.getByRole("region", { name: "My Gmail" }).getByText("Signature and connection settings").click();
+  await expect(details).not.toHaveAttribute("open");
   await openSettings(page);
   await page.getByRole("region", { name: "My Gmail" }).getByRole("button", { name: /Disconnect/ }).click();
   const dialog = page.getByRole("alertdialog", { name: "Disconnect Gmail?" });
@@ -127,6 +133,7 @@ test.describe("signature", () => {
     // The disclosure opens from the keyboard too (native <summary>).
     await page.getByRole("region", { name: "My Gmail" }).locator("summary", { hasText: "Signature and connection settings" }).focus();
     await page.keyboard.press("Enter");
+    await expect(page.getByRole("region", { name: "My Gmail" }).locator("details")).toHaveAttribute("open", "");
     const sig = page.getByRole("region", { name: "My Gmail" }).getByRole("region", { name: "Signature" });
     await expect(sig.getByRole("button", { name: "Reconnect to import your signature" })).toBeVisible();
     await expect(sig.getByRole("button", { name: "Import signature" })).toHaveCount(0);

@@ -8,7 +8,7 @@ import { Meter } from "@/components/ui/meter";
 import { Tooltip } from "@/components/ui/tooltip";
 import { requireUser } from "@/lib/auth/require";
 import { homeSummary } from "@/lib/campaign/queries";
-import { GLOSSARY_TOOLTIP, IST_NOTE, WARMUP_HELP } from "@/lib/copy/plain";
+import { DAILY_LIMIT_TOTAL, GLOSSARY_TOOLTIP, IST_NOTE, WARMUP_HELP } from "@/lib/copy/plain";
 import { RAMP } from "@/lib/engine/pacing";
 import { myOauthMailboxes } from "@/lib/gmail/my-gmail";
 import { gmailNotice } from "@/lib/gmail/result-copy";
@@ -24,6 +24,17 @@ function firstName(fullName: string | null, email: string): string {
   return raw.charAt(0).toUpperCase() + raw.slice(1);
 }
 
+/**
+ * The second half of the "of {capToday}" help. With several mailboxes the number is a total, so
+ * no single limit is claimed. With one, WARMUP_HELP gets that mailbox's own cap and 1-based week;
+ * past the ramp (or not warming) it states the full limit.
+ */
+function dailyLimitHelp(s: Awaited<ReturnType<typeof homeSummary>>): string {
+  if (s.mailboxCount > 1) return DAILY_LIMIT_TOTAL(s.capToday);
+  if (s.warmup) return WARMUP_HELP(s.warmup.cap, s.warmup.week);
+  return WARMUP_HELP(s.capToday, RAMP.length);
+}
+
 export default async function HomePage({ searchParams }: { searchParams: Promise<{ gmail?: string | string[] }> }) {
   const user = await requireUser();
   const [mailboxes, summary] = await Promise.all([myOauthMailboxes(user.id), homeSummary(user.id)]);
@@ -31,8 +42,7 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
   // Fixed vocabulary only; unknown values render nothing. The mailbox shown is the user's own.
   const notice = gmailNotice(gmail, mailboxes[0]?.email);
   const now = new Date();
-  // WARMUP_HELP counts weeks from 1; past the ramp it states the full limit.
-  const limitHelp = `${GLOSSARY_TOOLTIP.dailyLimit} ${WARMUP_HELP(summary.capToday, summary.warmupWeek ?? RAMP.length)}`;
+  const limitHelp = `${GLOSSARY_TOOLTIP.dailyLimit} ${dailyLimitHelp(summary)}`;
   const people = summary.repliesLast7d === 1 ? "1 person" : `${summary.repliesLast7d} people`;
 
   return (
@@ -107,7 +117,7 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
       </section>
 
       {summary.hasMailbox ? (
-        <MyGmailCard mailboxes={mailboxes} />
+        <MyGmailCard mailboxes={mailboxes} delegated={summary.delegated} />
       ) : (
         <NoMailboxCard email={user.email} isAdmin={user.role === "admin"} />
       )}

@@ -403,8 +403,15 @@ export type HomeSummary = {
   capToday: number;
   /** People who replied to an email of the user's sent in the last 7 days (the reply check; no tracking). */
   repliesLast7d: number;
-  /** 1-based warm-up week of the user's first warming mailbox, for WARMUP_HELP; null when none is warming. */
-  warmupWeek: number | null;
+  /** How many mailboxes the user owns: with more than one, "of {capToday}" is a sum, not one mailbox's limit. */
+  mailboxCount: number;
+  /**
+   * The user's first warming mailbox: its 1-based warm-up week and its own cap today, for
+   * WARMUP_HELP; null when none is warming.
+   */
+  warmup: { week: number; cap: number } | null;
+  /** Delegated (domain-wide) mailboxes: always connected, nothing for the user to do. */
+  delegated: { id: string; email: string }[];
 };
 
 const HOME_LIVE_LIMIT = 5;
@@ -419,9 +426,9 @@ const ACCESS_RANK: Record<FollowupAccess, number> = { needs_reconnect: 0, not_co
 export async function homeSummary(userId: string, now: Date = new Date()): Promise<HomeSummary> {
   const mine = await withUser(userId, async (c) => {
     const mailboxes = await c.query<
-      MailboxPacingInput & Pick<Mailbox, "id" | "auth_mode" | "oauth_status"> & { created_at: Date }
+      MailboxPacingInput & Pick<Mailbox, "id" | "email" | "auth_mode" | "oauth_status"> & { created_at: Date }
     >(
-      `select id, auth_mode, oauth_status, status, max_daily, warmup_started_on::text as warmup_started_on, created_at
+      `select id, email, auth_mode, oauth_status, status, max_daily, warmup_started_on::text as warmup_started_on, created_at
          from mailboxes where owner_id = $1 order by created_at`,
       [userId],
     );
@@ -539,6 +546,8 @@ export async function homeSummary(userId: string, now: Date = new Date()): Promi
     sentToday: all.reduce((n, m) => n + m.sent, 0),
     capToday: all.reduce((n, m) => n + m.cap, 0),
     repliesLast7d: mine.replies,
-    warmupWeek: warming ? warmupWeek(warming.warmup_started_on, now) : null,
+    mailboxCount: all.length,
+    warmup: warming ? { week: warmupWeek(warming.warmup_started_on, now), cap: dailyCap(warming, now) } : null,
+    delegated: mine.mailboxes.filter((m) => m.auth_mode !== "oauth").map((m) => ({ id: m.id, email: m.email })),
   };
 }
