@@ -357,6 +357,13 @@ test.describe("end to end", () => {
     await page.getByRole("radio", { name: /^Studio intro/ }).click();
     await expect(page.getByRole("article", { name: "Email preview" })).toContainText("Launch faster at your studio");
     await page.getByLabel("Campaign name").fill("Harbor studios, January");
+    // CC and BCC are optional and tucked away; a bad address blocks Continue until it is fixed.
+    await page.getByText("Copy teammates (CC and BCC): none").click();
+    await page.locator('input[name="cc"]').fill("sam@");
+    await page.locator('input[name="cc"]').blur();
+    await expect(page.getByRole("button", { name: "Continue" })).toBeDisabled();
+    await page.locator('input[name="cc"]').fill("sam@vigorlaunchpad.example");
+    await expect(page.getByText("Copy teammates (CC and BCC): 1 address")).toBeVisible();
     await page.getByRole("button", { name: "Continue" }).click();
 
     // People
@@ -404,6 +411,7 @@ test.describe("end to end", () => {
     const plan = page.getByRole("region", { name: "What will happen" });
     await expect(plan).toContainText("4 people will get this email from");
     await expect(plan).toContainText("starting Mon 1 Feb 2027 at 8:30 PM");
+    await expect(page.getByRole("complementary", { name: "Your campaign" })).toContainText("sam@vigorlaunchpad.example");
     await page.getByRole("button", { name: "Schedule for Mon 1 Feb 2027 at 8:30 PM" }).click();
 
     // Detail

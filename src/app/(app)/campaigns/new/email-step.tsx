@@ -8,7 +8,9 @@ import { FilePen, FileText, Plus } from "lucide-react";
 import { LintPanel } from "@/components/templates/lint-panel";
 import { TemplatePreview, type PreviewContact } from "@/components/templates/template-preview";
 import { Button } from "@/components/ui/button";
+import { CopyFields, copyErrors, copyValue, type CopyValue } from "@/components/campaigns/copy-fields";
 import { Callout } from "@/components/ui/callout";
+import { Disclosure } from "@/components/ui/disclosure";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Field } from "@/components/ui/field";
 import { ICON } from "@/components/ui/icon";
@@ -16,10 +18,11 @@ import { Input } from "@/components/ui/input";
 import { OptionCards } from "@/components/ui/option-card";
 import { Select } from "@/components/ui/select";
 import type { MailboxOption, TemplateOption } from "@/lib/campaign/queries";
+import { parseCopyRecipients } from "@/lib/campaign/copy-recipients";
 import { lintTemplate } from "@/lib/template/lint";
 import { validateTemplate } from "@/lib/template/validate";
 import { APP_TIME_ZONE } from "@/lib/time/ist";
-import { createDraftAction, saveScheduleAction, saveTemplateStepAction } from "../actions";
+import { createDraftAction, saveCopiesAction, saveScheduleAction, saveTemplateStepAction } from "../actions";
 import { WizardFooter, stepHref } from "./wizard-footer";
 
 /** "Agency intro, 15 Dec": a name the rep can keep or change. Only their team sees it. */
@@ -53,6 +56,8 @@ const START_NOW = {
  * Step 1: which email to send. With no campaign yet it also names the campaign and picks the Gmail
  * it sends from, and creates the draft only on Continue, so leaving here leaves nothing behind.
  */
+const copyLabel = (n: number) => (n === 0 ? "none" : n === 1 ? "1 address" : `${n} addresses`);
+
 export function EmailStep({
   campaign,
   mailboxes,
@@ -61,7 +66,13 @@ export function EmailStep({
   sender,
 }: {
   /** null: no draft yet (the old start screen, folded in). */
-  campaign: { id: string; templateId: string | null } | null;
+  campaign: {
+    id: string;
+    templateId: string | null;
+    /** The saved CC and BCC (owner request 2026-12-15), and the Gmail it sends from. */
+    copies: { cc: string[]; bcc: string[] };
+    mailboxEmail: string;
+  } | null;
   mailboxes: MailboxOption[];
   templates: TemplateOption[];
   contacts: PreviewContact[];
@@ -76,6 +87,15 @@ export function EmailStep({
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const shownName = name ?? defaultName(tpl?.name, now);
+  const savedCopies = copyValue(campaign?.copies ?? { cc: [], bcc: [] });
+  const [copy, setCopy] = React.useState<CopyValue>(savedCopies);
+  const senderEmail = campaign?.mailboxEmail || mailboxes.find((m) => m.id === mailboxId)?.email;
+  const copyInvalid = Object.keys(copyErrors(copy, senderEmail)).length > 0;
+  const copyChanged = copy.cc !== savedCopies.cc || copy.bcc !== savedCopies.bcc;
+  const parsedCopies = parseCopyRecipients(copy, senderEmail);
+  const copySummary = !parsedCopies.ok
+    ? "needs a fix"
+    : copyLabel(parsedCopies.value.cc.length + parsedCopies.value.bcc.length);
 
   async function next() {
     if (!tpl) return;
@@ -107,6 +127,14 @@ export function EmailStep({
         setError(res.error);
         if (!campaign) router.replace(stepHref(id, "email"));
         return;
+      }
+      if (copyChanged) {
+        const saved = await saveCopiesAction(id, copy.cc, copy.bcc);
+        if (!saved.ok) {
+          setError(saved.error);
+          if (!campaign) router.replace(stepHref(id, "email"));
+          return;
+        }
       }
       router.push(stepHref(id, "people"));
     } catch {
@@ -217,6 +245,12 @@ export function EmailStep({
               )}
             </div>
           )}
+          <Disclosure
+            summary={`Copy teammates (CC and BCC): ${copySummary}`}
+            defaultOpen={savedCopies.cc !== "" || savedCopies.bcc !== ""}
+          >
+            <CopyFields bare value={copy} onChange={setCopy} senderEmail={senderEmail} />
+          </Disclosure>
         </div>
         {tpl && (
           <TemplatePreview
@@ -233,7 +267,7 @@ export function EmailStep({
         )}
       </div>
       <WizardFooter back={{ href: "/campaigns", label: "Campaigns" }}>
-        <Button variant="primary" disabled={!tpl || blocking.length > 0} loading={busy} onClick={next}>
+        <Button variant="primary" disabled={!tpl || blocking.length > 0 || copyInvalid} loading={busy} onClick={next}>
           Continue
         </Button>
       </WizardFooter>

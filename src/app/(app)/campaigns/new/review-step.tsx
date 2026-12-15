@@ -184,6 +184,12 @@ export function ReviewStep({
               <Row label="From">
                 <span className="font-mono">{camp.mailbox.email}</span>
               </Row>
+              <Row label="CC" href={stepHref(id, "email")}>
+                {camp.copies.cc.length ? <span className="font-mono">{camp.copies.cc.join(", ")}</span> : "None"}
+              </Row>
+              <Row label="BCC" href={stepHref(id, "email")}>
+                {camp.copies.bcc.length ? <span className="font-mono">{camp.copies.bcc.join(", ")}</span> : "None"}
+              </Row>
               <Row label="How">{MODE[camp.mode].label}</Row>
               <Row label="When">
                 {startsNow ? "Right away" : `From ${formatWhenIST(first, now)}`}

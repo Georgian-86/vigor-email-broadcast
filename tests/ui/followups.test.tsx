@@ -369,7 +369,7 @@ describe("Task 21 fix 1: a follow-up template picked as the first email", () => 
   const step = (subject: string) =>
     render(
       <EmailStep
-        campaign={{ id: "c1", templateId: A }}
+        campaign={{ id: "c1", templateId: A, copies: { cc: [], bcc: [] }, mailboxEmail: "rita@vigor.test" }}
         mailboxes={[]}
         templates={[{ id: A, name: "Nudge 2", subject, body_text: "Hi {{first_name|there}}", body_html: null, attachments: [] }]}
         contacts={[]}
@@ -412,6 +412,8 @@ describe("review step", () => {
     contacts: 3,
     counts: {},
     attachmentFailures: 0,
+    copies: { cc: [], bcc: [] },
+    copiesVary: false,
     ...over,
   });
   const review = (c: CampaignView, access: "ok" | "no_readonly" = "ok") =>
@@ -447,6 +449,13 @@ describe("review step", () => {
     expect(review(camp({ followups: [] }))).toMatch(/Follow-ups.*<\/dt><dd[^>]*>None/);
     expect(review(camp({ followups: [] }))).not.toContain("follow-ups (day");
     expect(review(camp({ mode: "draft", followups: [] }))).toContain("None (drafts)");
+  });
+
+  it("restates CC and BCC with a link back to the Email step, where they are set (2026-12-15)", () => {
+    const html = review(camp({ copies: { cc: ["sam@vigor.test", "lee@vigor.test"], bcc: [] } }));
+    expect(html).toMatch(/>CC<a[^>]*aria-label="Change cc"[^>]*>Change<\/a><\/dt><dd[^>]*><span[^>]*>sam@vigor.test, lee@vigor.test/);
+    expect(html).toMatch(/>BCC<a[^>]*aria-label="Change bcc"[^>]*>Change<\/a><\/dt><dd[^>]*>None/);
+    expect(html).toMatch(/aria-label="Change cc" href="\/campaigns\/new\?id=c1&amp;step=email"/);
   });
 
   it("warns when the mailbox cannot send follow-ups", () => {

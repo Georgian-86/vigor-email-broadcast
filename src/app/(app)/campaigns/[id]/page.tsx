@@ -6,6 +6,7 @@ import { Callout } from "@/components/ui/callout";
 import { EmptyState } from "@/components/ui/empty-state";
 import { ICON } from "@/components/ui/icon";
 import { Meter } from "@/components/ui/meter";
+import { CopySummary } from "@/components/campaigns/copy-summary";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { Table, TableBody, TableCell, TableEmpty, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { requireUser } from "@/lib/auth/require";
@@ -300,6 +301,7 @@ export default async function CampaignPage({ params }: { params: Promise<{ id: s
               <dt className="text-xs text-muted">People</dt>
               <dd className="tabular text-text">{camp.contacts}</dd>
             </div>
+            <CopySummary copies={camp.copies} vary={camp.copiesVary} />
             <div className="flex flex-col gap-1 py-3">
               <dt className="text-xs text-muted">How</dt>
               <dd className="text-text">{MODE[camp.mode].label}</dd>

@@ -23,6 +23,7 @@ import { saveTemplateStep, setFollowupSteps, type FollowupStepInput } from "@/li
 import { addContactsToCampaign, type AddContactsResult } from "@/lib/campaign/add-contacts";
 import type { Refusal } from "@/lib/campaign/candidates";
 import { recentContacts } from "@/lib/campaign/recent";
+import { setDraftCopies } from "@/lib/campaign/copies";
 import { toRecentView, type RecentView } from "@/lib/campaign/recent-view";
 
 /** One panel lookup covers at most this many selected contacts (looked up in batches). */
@@ -119,6 +120,15 @@ export async function saveModeAction(id: string, mode: CampaignMode): Promise<Do
   });
 }
 
+/** The wizard's CC and BCC for a draft (owner request 2026-12-15). Validated again on the server. */
+export async function saveCopiesAction(id: string, cc: string, bcc: string): Promise<Done> {
+  const user = await requireUser();
+  return run("save copies", async () => {
+    await setDraftCopies(user.id, id, { cc: String(cc ?? ""), bcc: String(bcc ?? "") });
+    return {};
+  });
+}
+
 export async function saveScheduleAction(id: string, input: ScheduleInput): Promise<Done> {
   const user = await requireUser();
   return run("save schedule", async () => {
@@ -193,10 +203,15 @@ export async function addContactsAction(
   id: string,
   contactIds: string[],
   ackUnknown: boolean,
+  /** This batch's CC and BCC (kept, edited or cleared); omitted keeps the campaign's latest. */
+  copies?: { cc: string; bcc: string },
 ): Promise<AddContactsActionResult> {
   const user = await requireUser();
   try {
-    const res = await addContactsToCampaign(user.id, id, contactIds, { ackUnknown: ackUnknown === true });
+    const res = await addContactsToCampaign(user.id, id, contactIds, {
+      ackUnknown: ackUnknown === true,
+      ...(copies ? { copies: { cc: String(copies.cc ?? ""), bcc: String(copies.bcc ?? "") } } : {}),
+    });
     refresh(id);
     return { ok: true, ...res };
   } catch (e) {

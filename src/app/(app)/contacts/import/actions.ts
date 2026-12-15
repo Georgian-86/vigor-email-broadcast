@@ -1,5 +1,6 @@
 "use server";
 
+import { copyProblemText, parseCopyRecipients } from "@/lib/campaign/copy-recipients";
 import { revalidatePath } from "next/cache";
 import { requireUser } from "@/lib/auth/require";
 import { addContactsToCampaign, type AddRefusal } from "@/lib/campaign/add-contacts";
@@ -117,6 +118,8 @@ export async function confirmImport(
   filename: string,
   mapping: ColumnMapping,
   campaignId?: string,
+  /** CC and BCC for the contacts added to a live campaign (omitted: the campaign's last). */
+  copies?: { cc: string; bcc: string },
 ): Promise<ConfirmResult | Failure> {
   const user = await requireUser();
   const sheet = await parse(fileBase64, filename);
@@ -124,6 +127,12 @@ export async function confirmImport(
   const m = validMapping(mapping, sheet.headers);
   if (!m) return BAD_MAPPING;
   if (campaignId !== undefined && !UUID.test(campaignId)) return { ok: false, error: "That campaign link is not valid." };
+  const copyInput = copies ? { cc: String(copies.cc ?? ""), bcc: String(copies.bcc ?? "") } : undefined;
+  // Checked before anything is saved (addContactsToCampaign checks again, with the sending mailbox).
+  const copyCheck = copyInput ? parseCopyRecipients(copyInput) : undefined;
+  if (copyCheck && !copyCheck.ok) {
+    return { ok: false, error: `Check CC and BCC. ${copyCheck.problems.map(copyProblemText).join(" ")}` };
+  }
 
   const p = await buildImportPreview(sheet.rows, m, user.id, previewOptions(CONFIRM_MX_MS));
   let res: Awaited<ReturnType<typeof commitImport>>;
@@ -140,7 +149,7 @@ export async function confirmImport(
   }
   if (!res.pendingAdd || !campaignId) return { ok: true, saved: res.saved, linked: res.linked, ...(res.refused ? { refused: res.refused } : {}) };
   try {
-    const added = await addContactsToCampaign(user.id, campaignId, res.pendingAdd);
+    const added = await addContactsToCampaign(user.id, campaignId, res.pendingAdd, copyInput ? { copies: copyInput } : {});
     revalidatePath(`/campaigns/${campaignId}`);
     return { ok: true, saved: res.saved, linked: added.added, refused: added.refused };
   } catch (e) {

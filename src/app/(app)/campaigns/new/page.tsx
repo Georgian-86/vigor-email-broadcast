@@ -153,7 +153,7 @@ export default async function NewCampaignPage({
     ]);
     body = (
       <EmailStep
-        campaign={{ id: camp.id, templateId: camp.template?.id ?? null }}
+        campaign={{ id: camp.id, templateId: camp.template?.id ?? null, copies: camp.copies, mailboxEmail: camp.mailbox.email }}
         mailboxes={[]}
         templates={templates}
         contacts={contacts}

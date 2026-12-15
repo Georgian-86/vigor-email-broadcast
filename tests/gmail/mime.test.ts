@@ -361,3 +361,26 @@ describe("buildMimeMessage with attachments (Task 14)", () => {
     expect(MAX_ENCODED_BYTES).toBe(25_000_000); // review M4 ruling
   });
 });
+
+describe("buildMime CC and BCC (owner request 2026-12-15)", () => {
+  it("sets Cc and keeps the Bcc header for Gmail to deliver the blind copies", async () => {
+    const h = headers(await decode({ ...base, cc: ["sam@vigor.com", "lee@vigor.com"], bcc: ["crm@logs.example.com"] }));
+    expect(h).toContain("To: lead@example.com");
+    expect(h).toContain("Cc: sam@vigor.com, lee@vigor.com");
+    expect(h).toContain("Bcc: crm@logs.example.com");
+  });
+
+  it("emits neither header when there are none", async () => {
+    const h = headers(await decode({ ...base, cc: [], bcc: [] }));
+    expect(h).not.toMatch(/^Cc:|^Bcc:/im);
+  });
+
+  it("refuses anything but bare distinct addresses, at most 5", async () => {
+    await expect(buildMime({ ...base, cc: ["a@x.com, b@x.com"] })).rejects.toThrow(MimeError);
+    await expect(buildMime({ ...base, bcc: ["a@x.com\r\nBcc: evil@x.com"] })).rejects.toThrow(MimeError);
+    await expect(buildMime({ ...base, cc: ["a@x.com", "A@x.com"] })).rejects.toThrow(MimeError);
+    await expect(buildMime({ ...base, cc: ["1@x.com", "2@x.com", "3@x.com", "4@x.com", "5@x.com", "6@x.com"] })).rejects.toThrow(
+      MimeError,
+    );
+  });
+});
