@@ -10,6 +10,7 @@ import { useToast } from "@/components/ui/toast";
 import type { UnresolvedRow } from "@/lib/campaign/schedule";
 import { scheduleAction } from "../actions";
 import { Unresolved } from "./unresolved";
+import { useReviewPending } from "./review-client";
 import { WizardFooter } from "./wizard-footer";
 
 /** The Review step's primary action; server-side failures show above the footer. */
@@ -29,6 +30,7 @@ export function ScheduleButton({
 }) {
   const router = useRouter();
   const toast = useToast();
+  const pending = useReviewPending();
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const [unresolved, setUnresolved] = React.useState<{ rows: UnresolvedRow[]; total: number; step: number } | null>(null);
@@ -45,7 +47,7 @@ export function ScheduleButton({
           title: startsNow ? `Started ${what}` : `Scheduled ${what}`,
           // Re-checked at schedule time (suppressed, queued elsewhere, unconfirmed delivery): marked skipped.
           description: res.skipped
-            ? `${res.skipped} ${res.skipped === 1 ? "contact was" : "contacts were"} skipped: suppressed, already queued elsewhere, or last delivery unconfirmed.`
+            ? `${res.skipped} ${res.skipped === 1 ? "person was" : "people were"} skipped: on the do-not-email list, already being emailed in another campaign, or Gmail didn't confirm their last email.`
             : undefined,
           tone: "success",
         });
@@ -55,7 +57,7 @@ export function ScheduleButton({
       if ("unresolved" in res) setUnresolved(res.unresolved);
       else setError(res.error);
     } catch {
-      setError("We could not schedule the campaign. Nothing was queued. Try again in a moment.");
+      setError("We couldn't start the campaign. Nothing was sent. Try again in a moment.");
     } finally {
       setBusy(false);
     }
@@ -65,7 +67,7 @@ export function ScheduleButton({
     <>
       {unresolved && <Unresolved rows={unresolved.rows} total={unresolved.total} step={unresolved.step} />}
       {error && (
-        <Callout tone="danger" title="Not scheduled">
+        <Callout tone="danger" title="Not started">
           {error}
         </Callout>
       )}
@@ -73,7 +75,7 @@ export function ScheduleButton({
         <Button
           variant="primary"
           icon={startsNow ? <Send {...ICON} /> : <CalendarClock {...ICON} />}
-          disabled={disabled}
+          disabled={disabled || pending}
           loading={busy}
           onClick={schedule}
         >

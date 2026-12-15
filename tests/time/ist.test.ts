@@ -24,3 +24,20 @@ describe("IST helpers", () => {
     expect(formatDateIST("2026-12-13T22:00:00Z")).toBe("14 Dec 2026");
   });
 });
+
+describe("IST sentences", () => {
+  // 09:13Z = 14:43 IST on Tue 15 Dec 2026.
+  const now = new Date("2026-12-15T09:13:00Z");
+  it("says today, tomorrow, a weekday date, and the year only when it differs", async () => {
+    const { formatDayIST, formatWhenIST } = await import("@/lib/time/ist");
+    expect(formatWhenIST(now, now)).toBe("today at 2:43 PM");
+    expect(formatWhenIST(new Date("2026-12-16T04:30:00Z"), now)).toBe("tomorrow at 10:00 AM");
+    expect(formatWhenIST(new Date("2026-12-18T04:30:00Z"), now)).toBe("Fri 18 Dec at 10:00 AM");
+    expect(formatDayIST(new Date("2027-01-06T04:30:00Z"), now)).toBe("Wed 6 Jan 2027");
+  });
+  it("reads the day in IST, not UTC: 18:29Z is still today, 18:30Z is tomorrow", async () => {
+    const { formatDayIST } = await import("@/lib/time/ist");
+    expect(formatDayIST(new Date("2026-12-15T18:29:00Z"), now)).toBe("today");
+    expect(formatDayIST(new Date("2026-12-15T18:30:00Z"), now)).toBe("tomorrow");
+  });
+});

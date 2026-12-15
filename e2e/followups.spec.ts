@@ -173,33 +173,31 @@ test("wizard → review: follow-ups are optional, default to days 1, 3, 7 and 9,
 }) => {
   await useDark(page);
   await page.goto("/campaigns/new");
+  await page.getByRole("radio", { name: /^Opener/ }).click();
   await page.getByLabel("Campaign name").fill(CAMPAIGN_NAMES[0]);
-  await page.getByRole("button", { name: "Start with contacts" }).click();
+  await page.getByRole("button", { name: "Continue" }).click();
+  await expect(page.locator('[aria-current="step"]')).toContainText("People");
   for (const email of CONTACTS.slice(0, 2)) {
     await page.getByRole("row", { name: new RegExp(email.replace(/\./g, "\\.")) }).click();
   }
-  await page.getByRole("button", { name: "Continue with 2 contacts" }).click();
+  await page.getByRole("button", { name: "Continue with 2 people" }).click();
 
-  // Template: a delegated mailbox starts in Gmail drafts mode, so follow-ups are hidden with a reason.
-  await expect(page.locator('[aria-current="step"]')).toContainText("Template");
-  await expect(page.getByText("Choose Send automatically on the next step, then come back here to add follow-ups.")).toBeVisible();
+  // Follow-ups: a delegated mailbox starts in Gmail drafts mode, so follow-ups are hidden with a reason.
+  await expect(page.locator('[aria-current="step"]')).toContainText("Follow-ups");
+  await expect(page.getByText("drafts can't have follow-ups. To use them, choose Send for me")).toBeVisible();
   await expect(page.getByRole("switch", { name: "Set follow-ups" })).toHaveCount(0);
-  await page.getByRole("combobox", { name: "Template" }).click();
-  await page.getByRole("option", { name: "Opener" }).click();
   await page.getByRole("button", { name: "Continue" }).click();
 
-  await page.getByRole("radio", { name: /Send automatically/ }).click();
-  await page.getByRole("button", { name: "Continue" }).click();
-  await expect(page.locator('[aria-current="step"]')).toContainText("Schedule");
-  await page.getByRole("button", { name: "Continue" }).click();
-
-  // Review: none yet; Change goes back to the Template step, where they now show.
+  // Review: switch to Send for me; none yet; Change goes back to the Follow-ups step, where they now show.
+  await expect(page.locator('[aria-current="step"]')).toContainText("Review & start");
+  await page.getByRole("radio", { name: /^Send for me/ }).click();
   const review = page.getByRole("region", { name: "Review" });
-  const row = review.locator("dl > div").filter({ has: page.locator("dt", { hasText: /^Follow-ups$/ }) });
+  const row = review.locator("dl > div").filter({ has: page.locator("dt", { hasText: /^Follow-ups/ }) });
   await expect(row).toContainText("None");
-  await row.getByRole("link", { name: "Change" }).click();
+  await expect(row).not.toContainText("drafts");
+  await row.getByRole("link", { name: "Change follow-ups" }).click();
 
-  await expect(page.locator('[aria-current="step"]')).toContainText("Template");
+  await expect(page.locator('[aria-current="step"]')).toContainText("Follow-ups");
   const toggle = page.getByRole("switch", { name: "Set follow-ups" });
   await expect(toggle).toHaveAttribute("aria-checked", "false");
   await expect(dayInputs(page)).toHaveCount(0); // collapsed
@@ -218,7 +216,7 @@ test("wizard → review: follow-ups are optional, default to days 1, 3, 7 and 9,
   await page.getByRole("option", { name: "Quick nudge" }).click();
   await expect(page.getByRole("combobox", { name: "Template for all follow-ups" })).toHaveText(/Quick nudge/);
   await settle(page);
-  await shot(page, "wizard-template-followups-dark");
+  await shot(page, "wizard-followups-on-dark");
 
   // A bad day is caught before saving.
   await dayInputs(page).nth(1).fill("1");
@@ -226,14 +224,12 @@ test("wizard → review: follow-ups are optional, default to days 1, 3, 7 and 9,
   await expect(page.getByRole("alert").filter({ hasText: "Each follow-up must come later than the one before it." })).toBeVisible();
   await dayInputs(page).nth(1).fill("3");
   await page.getByRole("button", { name: "Continue" }).click();
-  await expect(page.locator('[aria-current="step"]')).toContainText("Mode");
-  await page.getByRole("button", { name: "Continue" }).click();
-  await expect(page.locator('[aria-current="step"]')).toContainText("Schedule");
-  await page.getByRole("button", { name: "Continue" }).click();
 
-  await expect(page.locator('[aria-current="step"]')).toContainText("Review");
+  await expect(page.locator('[aria-current="step"]')).toContainText("Review & start");
   await expect(row).toContainText("Days 1, 3, 7 and 9, using Quick nudge");
-  await expect(review.getByText("Follow-ups add sends up to 9 days after each first email.")).toBeVisible();
+  await expect(page.getByRole("region", { name: "What will happen" })).toContainText(
+    "If someone doesn't reply, they get up to 4 follow-ups (day 1, day 3, day 7 and day 9).",
+  );
   const id = new URL(page.url()).searchParams.get("id")!;
   expect(await steps(id)).toEqual([
     [1, 1, seeded.nudge],
@@ -243,10 +239,11 @@ test("wizard → review: follow-ups are optional, default to days 1, 3, 7 and 9,
   ]);
   await settle(page);
   await shot(page, "wizard-review-followups-dark");
-  await page.getByRole("button", { name: "Send 2 emails now" }).click();
+  await page.getByRole("button", { name: "Start sending to 2 people" }).click();
 
-  // Live: the same editor, on, with the saved days; edits apply to follow-ups not sent yet.
+  // Live: the same editor, one click away, on, with the saved days; edits apply to follow-ups not sent yet.
   await expect(page).toHaveURL(new RegExp(`/campaigns/${id}$`));
+  await page.getByText(/^Follow-ups:/).click();
   await expect(page.getByRole("switch", { name: "Set follow-ups" })).toHaveAttribute("aria-checked", "true");
   for (const [i, d] of ["1", "3", "7", "9"].entries()) await expect(dayInputs(page).nth(i)).toHaveValue(d);
   await page.getByRole("button", { name: "Remove follow-up 4" }).click();
@@ -261,12 +258,14 @@ test("wizard → review: follow-ups are optional, default to days 1, 3, 7 and 9,
   // Leave the contacts free.
   await page.getByRole("button", { name: "Cancel campaign" }).click();
   await page.getByRole("alertdialog").getByRole("button", { name: "Cancel campaign" }).click();
-  await expect(page.locator("main header").getByText("Cancelled", { exact: true })).toBeVisible();
+  await expect(page.locator("main header").getByText("Stopped", { exact: true })).toBeVisible();
+  // The Follow-ups section is still open from the edit above.
   await expect(page.getByText("This campaign was cancelled, so its follow-ups cannot change.")).toBeVisible();
 });
 
 test("a live campaign without follow-ups can add them after launch", async ({ page }) => {
   await page.goto(`/campaigns/${seeded.bare}`);
+  await page.getByText(/^Follow-ups:/).click();
   const toggle = page.getByRole("switch", { name: "Set follow-ups" });
   await expect(toggle).toHaveAttribute("aria-checked", "false");
   await expect(page.getByRole("button", { name: "Save follow-ups" })).toHaveCount(0);
@@ -277,6 +276,7 @@ test("a live campaign without follow-ups can add them after launch", async ({ pa
   await expect(page.getByText("Follow-ups saved: 4 steps", { exact: true })).toBeVisible();
   await expect.poll(() => steps(seeded.bare)).toHaveLength(4);
   // The first email went 5 hours ago: follow-up 1 is due a day after it.
+  await page.getByText("Show details", { exact: true }).click();
   const progress = page.getByRole("region", { name: "Contact progress" });
   await expect(progress.getByRole("row", { name: /leah\.park/ })).toContainText(/First email sent .* IST, next not before \d{1,2} \w{3} \d{4}/);
 });
@@ -284,6 +284,7 @@ test("a live campaign without follow-ups can add them after launch", async ({ pa
 test("per-contact progress reads 'Stopped: replied' and the next follow-up, in IST", async ({ page }) => {
   await useDark(page);
   await page.goto(`/campaigns/${seeded.withFollowups}`);
+  await page.getByText("Show details", { exact: true }).click();
   const progress = page.getByRole("region", { name: "Contact progress" });
   await expect(progress.getByRole("row", { name: /omar\.haddad/ })).toContainText("Stopped: replied");
   await expect(progress.getByRole("row", { name: /ines\.roth/ })).toContainText(/Follow-up 1 of 2 sent .* IST, next not before \d{1,2} \w{3} \d{4}/);
@@ -296,6 +297,7 @@ test("per-contact progress reads 'Stopped: replied' and the next follow-up, in I
 test("Task 21: the summary counts every contact, and a follow-up template can be written in place", async ({ page }) => {
   await useDark(page);
   await page.goto(`/campaigns/${seeded.withFollowups}`);
+  await page.getByText("Show details", { exact: true }).click();
 
   // Summary: Omar replied before follow-up 1; Ines got follow-up 1 and waits for follow-up 2.
   const summary = page.getByRole("region", { name: "Follow-up summary" });
@@ -308,6 +310,7 @@ test("Task 21: the summary counts every contact, and a follow-up template can be
   expect(await cells(2)).toEqual(["Follow-up 2", "0", "1", "1", "0", "0"]);
 
   // Write a template from the follow-ups editor.
+  await page.getByText(/^Follow-ups:/).click();
   await page.getByRole("button", { name: "New follow-up template", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "New follow-up template" });
   await expect(dialog).toBeVisible();

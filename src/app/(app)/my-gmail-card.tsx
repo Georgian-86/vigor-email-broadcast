@@ -12,12 +12,12 @@ export function MyGmailCard({ mailboxes }: { mailboxes: MyGmailMailbox[] }) {
   if (!mailboxes.length) return null;
   return (
     <section aria-label="My Gmail" className="flex flex-col gap-3">
-      <h2 className="text-lg text-text">My Gmail</h2>
+      <h2 className="text-base font-medium text-text">Your Gmail</h2>
       {mailboxes.map((m) => {
         const state = m.oauth_status;
         return (
           <div key={m.id} className="flex flex-col gap-4 rounded-md bg-surface-1 p-6 shadow-raised">
-            <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex flex-col gap-4 ">
               <div className="flex min-w-0 flex-col gap-2">
                 <div className="flex flex-wrap items-center gap-3">
                   <Mail {...ICON} className="shrink-0 text-muted" />

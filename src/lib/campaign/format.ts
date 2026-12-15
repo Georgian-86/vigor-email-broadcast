@@ -1,5 +1,5 @@
 import { formatInTimeZone } from "date-fns-tz";
-import { isAlwaysOpen, isWithinWindow, type WindowConfig } from "@/lib/engine/pacing";
+import { gapBounds, isAlwaysOpen, isWithinWindow, type WindowConfig } from "@/lib/engine/pacing";
 
 /** Common sending timezones for the Schedule step; the campaign's own zone is always added. */
 export const TIMEZONES = [
@@ -155,4 +155,44 @@ export function recentLabel(daysAgo: number, by: string, kind: keyof typeof RECE
   const d = Math.round(daysAgo);
   const when = d <= 0 ? "today" : d === 1 ? "1 day ago" : `${d} days ago`;
   return `${RECENT_PREFIX[kind]} ${when} by ${by}`;
+}
+
+const DAY_LONG = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+
+/** "14:30" → "2:30 PM"; "24:00" → "midnight". */
+export function clock12(t: string): string {
+  const [h, m] = t.slice(0, 5).split(":").map(Number);
+  if (h === 24 || (h === 0 && m === 0)) return "midnight";
+  const hh = h % 12 === 0 ? 12 : h % 12;
+  return `${hh}:${String(m).padStart(2, "0")} ${h < 12 ? "AM" : "PM"}`;
+}
+
+/** [1..5] → "Monday to Friday"; [1,3,5] → "Monday, Wednesday and Friday"; all → "every day". */
+export function dayListLong(days: number[]): string {
+  const d = [...new Set(days)].filter((x) => x >= 1 && x <= 7).sort((a, b) => a - b);
+  if (d.length === 7) return "every day";
+  if (d.length === 0) return "on no days";
+  const contiguous = d.length > 2 && d.every((x, i) => i === 0 || x === d[i - 1] + 1);
+  if (contiguous) return `${DAY_LONG[d[0] - 1]} to ${DAY_LONG[d[d.length - 1] - 1]}`;
+  const names = d.map((x) => DAY_LONG[x - 1]);
+  return names.length === 1 ? `on ${names[0]}` : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+}
+
+/**
+ * The sending hours as a phrase: "any time" for Send now, else
+ * "between 10:00 AM and 6:00 PM, Monday to Friday" (plus "(New York time)" outside IST).
+ */
+export function sendingHours(c: WindowConfig): string {
+  if (isAlwaysOpen(c)) return "any time";
+  const zone = c.timezone === "Asia/Kolkata" ? "" : ` (${tzLabel(c.timezone)} time)`;
+  return `between ${clock12(c.window_start)} and ${clock12(c.window_end)}, ${dayListLong(c.send_days)}${zone}`;
+}
+
+/** Tick latency the engine adds on top of the drawn gap (owner decision 2026-12-12: ≈ 25–35 s). */
+export const TICK_LATENCY_S = 5;
+
+/** "about 1 every {n} seconds": the middle of the mailbox's real spacing, gap plus tick latency. */
+export function typicalGapSeconds(m: { min_gap_s: number; max_gap_s: number }): number {
+  const { lo, hi } = gapBounds(m.min_gap_s, m.max_gap_s);
+  return Math.round((lo + hi + TICK_LATENCY_S) / 2);
 }

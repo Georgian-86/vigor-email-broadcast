@@ -36,12 +36,15 @@ export function CopyFields({
   onChange,
   senderEmail,
   description,
+  bare = false,
 }: {
   value: CopyValue;
   onChange: (v: CopyValue) => void;
   senderEmail?: string;
   /** One line under the heading; defaults to the wizard's wording. */
   description?: string;
+  /** Inside a Disclosure that already names the section: no card and no heading of its own. */
+  bare?: boolean;
 }) {
   const [touched, setTouched] = React.useState<Partial<Record<CopyField, boolean>>>({});
   const errors = copyErrors(value, senderEmail);
@@ -61,10 +64,16 @@ export function CopyFields({
     </Field>
   );
   return (
-    <fieldset className="flex max-w-3xl flex-col gap-4 rounded-md border border-border bg-surface-1 p-6 shadow-raised">
+    <fieldset
+      className={
+        bare
+          ? "flex flex-col gap-4"
+          : "flex max-w-3xl flex-col gap-4 rounded-md border border-border bg-surface-1 p-6 shadow-raised"
+      }
+    >
       <legend className="sr-only">CC and BCC</legend>
       <div className="flex flex-col gap-1">
-        <h3 className="text-base font-medium text-text">CC and BCC</h3>
+        {!bare && <h3 className="text-base font-medium text-text">CC and BCC</h3>}
         <p className="text-sm text-muted">
           {description ??
             "Copy teammates on every email in this campaign, follow-ups included. Leave both empty to send to the contact only."}
