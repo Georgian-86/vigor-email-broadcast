@@ -105,7 +105,7 @@ export function AddContactsForm({
         contacts={contacts.map((c) => ({
           ...c,
           tags: [
-            ...(c.in_campaign ? [{ label: "In this campaign", tone: "neutral" as const }] : []),
+            ...(c.in_campaign ? [{ label: "Already in this campaign", tone: "neutral" as const }] : []),
             ...(c.latest_unknown ? [UNKNOWN_TAG] : []),
           ],
         }))}

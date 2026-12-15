@@ -26,6 +26,8 @@ export interface TemplatePreviewProps {
   emptyHint?: string;
   /** Task 14: files every email from this template carries (name and size). */
   attachments?: { filename: string; size_bytes: number }[];
+  /** A heading over the preview for the contact shown, e.g. "What Clara will see". */
+  heading?: (contact: PreviewContact | undefined) => string;
 }
 
 function contactLabel(c: PreviewContact) {
@@ -46,6 +48,7 @@ export function TemplatePreview({
   signature,
   emptyHint,
   attachments = [],
+  heading,
 }: TemplatePreviewProps) {
   const [contactId, setContactId] = React.useState(contacts[0]?.id ?? "");
   const [view, setView] = React.useState<"text" | "html">("text");
@@ -71,6 +74,7 @@ export function TemplatePreview({
 
   return (
     <section aria-label="Preview" className="flex flex-col gap-4">
+      {heading && <h2 className="text-base font-medium text-text">{heading(contact)}</h2>}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         {contacts.length > 0 ? (
           <div className="flex min-w-0 flex-col gap-2 sm:w-72">
@@ -84,6 +88,8 @@ export function TemplatePreview({
               options={contacts.map((c) => ({ value: c.id, label: contactLabel(c) }))}
             />
           </div>
+        ) : heading ? (
+          <span />
         ) : (
           <h2 className="text-base font-medium text-text">Preview</h2>
         )}

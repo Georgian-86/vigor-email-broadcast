@@ -2,6 +2,7 @@ import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { NextStepCard, draftResumeHref, pickNextStep, type NextStepInput } from "@/app/(app)/next-step-card";
+import { WIZARD_STEPS } from "@/app/(app)/campaigns/new/wizard-footer";
 
 // Task 2: Home shows exactly one next step, in the plan's priority order.
 const READY: NextStepInput = {
@@ -72,7 +73,7 @@ describe("pickNextStep priority", () => {
     expect(pickNextStep({ ...READY, drafts: [draft, { ...draft, id: "d0", name: "Older" }] })).toEqual({
       title: "Finish “Spring outreach”",
       body: "You started this campaign but haven't sent it yet.",
-      action: { kind: "link", label: "Finish setting up", href: "/campaigns/new?id=d1&step=template" },
+      action: { kind: "link", label: "Finish setting up", href: "/campaigns/new?id=d1&step=email" },
     });
   });
 
@@ -86,10 +87,18 @@ describe("pickNextStep priority", () => {
 });
 
 describe("draftResumeHref", () => {
-  it("goes to the first step that is not done yet", () => {
-    expect(draftResumeHref({ id: "x", contacts: 0, hasTemplate: false })).toBe("/campaigns/new?id=x&step=contacts");
-    expect(draftResumeHref({ id: "x", contacts: 3, hasTemplate: false })).toBe("/campaigns/new?id=x&step=template");
+  it("goes to the first step that is not done yet, in the order Email, People, Review & start", () => {
+    expect(draftResumeHref({ id: "x", contacts: 0, hasTemplate: false })).toBe("/campaigns/new?id=x&step=email");
+    expect(draftResumeHref({ id: "x", contacts: 3, hasTemplate: false })).toBe("/campaigns/new?id=x&step=email");
+    expect(draftResumeHref({ id: "x", contacts: 0, hasTemplate: true })).toBe("/campaigns/new?id=x&step=people");
     expect(draftResumeHref({ id: "x", contacts: 3, hasTemplate: true })).toBe("/campaigns/new?id=x&step=review");
+  });
+  it("only ever names a step the wizard has", () => {
+    for (const contacts of [0, 3])
+      for (const hasTemplate of [false, true]) {
+        const step = new URL(draftResumeHref({ id: "x", contacts, hasTemplate }), "http://x").searchParams.get("step");
+        expect(WIZARD_STEPS).toContain(step);
+      }
   });
 });
 

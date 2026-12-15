@@ -21,7 +21,7 @@ const STATE_TEXT: Record<StepState, string> = {
   error: "needs attention",
 };
 
-/** Horizontal wizard progress: Contacts → Template → Mode → Schedule → Review. */
+/** Horizontal wizard progress: Email → People → Follow-ups → Review & start. */
 export function Stepper({ steps, className }: { steps: Step[]; className?: string }) {
   return (
     <ol className={cn("flex w-full items-center gap-3", className)}>
@@ -67,5 +67,29 @@ export function Stepper({ steps, className }: { steps: Step[]; className?: strin
         </li>
       ))}
     </ol>
+  );
+}
+
+/**
+ * The phone version (plan 2026-12-15 simple UI, Task 4): "Step 2 of 4: People" over a bar with one
+ * segment per step, filled up to the current one. The bar is decoration; the words carry it.
+ */
+export function StepperCompact({ steps, className }: { steps: Step[]; className?: string }) {
+  const at = Math.max(0, steps.findIndex((s) => s.state === "current"));
+  return (
+    <div className={cn("flex flex-col gap-2", className)}>
+      <p className="text-sm text-muted">
+        Step {at + 1} of {steps.length}: <span className="font-medium text-text">{steps[at]?.label}</span>
+      </p>
+      <div aria-hidden className="flex gap-1">
+        {steps.map((s, i) => (
+          <span
+            key={s.label}
+            data-segment={i <= at ? "done" : "todo"}
+            className={cn("h-1 flex-1 rounded-full", s.state === "error" ? "bg-danger" : i <= at ? "bg-accent-text" : "bg-border")}
+          />
+        ))}
+      </div>
+    </div>
   );
 }

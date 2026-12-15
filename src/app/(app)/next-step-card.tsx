@@ -6,6 +6,7 @@ import { ConnectGmailForm } from "@/components/gmail/connect-gmail-form";
 import type { FollowupAccess } from "@/lib/campaign/followup-editor";
 import type { HomeSummary } from "@/lib/campaign/queries";
 import { NEXT_STEP } from "@/lib/copy/plain";
+import { resumeStep, stepHref } from "./campaigns/new/wizard-footer";
 
 export type NextStepInput = Pick<HomeSummary, "hasMailbox" | "contacts" | "templates" | "drafts"> & {
   gmailAccess: FollowupAccess | null;
@@ -19,12 +20,11 @@ export type NextStep = {
 };
 
 /**
- * The wizard step a draft should reopen at: the first one not done yet, in the wizard's current
- * order (contacts, template, then the rest, checked on Review).
+ * The wizard step a draft should reopen at: the first one not done yet, in the wizard's order
+ * (email, people, then Review & start; follow-ups are optional). Shared with the wizard itself.
  */
 export function draftResumeHref(d: { id: string; contacts: number; hasTemplate: boolean }): string {
-  const step = d.contacts === 0 ? "contacts" : !d.hasTemplate ? "template" : "review";
-  return `/campaigns/new?id=${encodeURIComponent(d.id)}&step=${step}`;
+  return stepHref(d.id, resumeStep(d));
 }
 
 /** Exactly one next step, in the plan's priority order (Task 2). */

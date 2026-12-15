@@ -7,9 +7,27 @@ import { TemplateForm } from "./template-form";
 
 export const metadata = { title: "Template" };
 
-export default async function TemplatePage({ params }: { params: Promise<{ id: string }> }) {
+const UUID = /^[\da-f]{8}(?:\x2d[\da-f]{4}){3}\x2d[\da-f]{12}$/i;
+
+/**
+ * "Write a new email" in the campaign wizard links here with ?return=wizard (and the draft's id):
+ * saving goes back to the wizard's email step. Only paths built here are used, never the raw value.
+ */
+function wizardReturn(q: { return?: string; campaign?: string }): string | undefined {
+  if (q.return !== "wizard") return undefined;
+  return q.campaign && UUID.test(q.campaign) ? `/campaigns/new?id=${q.campaign}&step=email` : "/campaigns/new";
+}
+
+export default async function TemplatePage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ id: string }>;
+  searchParams: Promise<{ return?: string; campaign?: string }>;
+}) {
   const user = await requireUser();
   const { id } = await params;
+  const returnTo = wizardReturn(await searchParams);
   const isNew = id === "new";
   const [template, contacts, sender, attachments] = await Promise.all([
     isNew ? null : getTemplate(user.id, id),
@@ -39,6 +57,7 @@ export default async function TemplatePage({ params }: { params: Promise<{ id: s
         contacts={contacts}
         sender={sender}
         attachments={attachments}
+        returnTo={isNew ? returnTo : undefined}
       />
     </>
   );

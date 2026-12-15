@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { Pool } from "pg";
@@ -38,6 +38,7 @@ const CAMPAIGN_NAMES = [
   "Q1 studio outreach",
   "Harbor studios, January",
   "Harbor studios, now",
+  "Harbor studios, keyboard",
 ];
 
 const LINT_TEMPLATE = {
@@ -194,6 +195,15 @@ async function noSideScroll(page: Page) {
   expect(overflow).toBeLessThanOrEqual(0);
 }
 const step = (s: string) => `/campaigns/new?id=${seeded.draft}&step=${s}`;
+const STEP_LABEL: Record<string, string> = { email: "Email", people: "People", followups: "Follow-ups", review: "Review & start" };
+/** Keyboard only: Tab until `target` has focus. */
+async function tabTo(page: Page, target: Locator, max = 80) {
+  for (let i = 0; i < max; i++) {
+    await page.keyboard.press("Tab");
+    if (await target.evaluate((el) => el === document.activeElement).catch(() => false)) return;
+  }
+  throw new Error("not reachable with Tab");
+}
 
 for (const theme of THEMES) {
   test.describe(`${theme} screens`, () => {
@@ -247,20 +257,32 @@ for (const theme of THEMES) {
       await shot(page, `campaigns-list-${theme}`, false);
     });
 
-    for (const s of ["contacts", "template", "mode", "schedule", "review"]) {
+    for (const s of ["email", "people", "followups", "review"]) {
       test(`wizard ${s} step`, async ({ page }) => {
         await useTheme(page, theme);
         await page.goto(step(s));
-        await expect(page.locator('[aria-current="step"]')).toContainText(new RegExp(s, "i"));
-        if (s === "contacts") await expect(page.getByText(/^5 of \d+ selected$/)).toBeVisible();
+        await expect(page.locator('[aria-current="step"]')).toContainText(STEP_LABEL[s]);
+        if (s === "email") {
+          await expect(page.getByRole("radio", { name: /Agency intro/ })).toHaveAttribute("aria-checked", "true");
+          await expect(page.getByRole("heading", { name: /^What [A-Z][a-z]+ will see$/ })).toBeVisible();
+          await expect(page.getByRole("heading", { name: "Spam check" })).toBeVisible();
+        }
+        if (s === "people") await expect(page.getByText(/^5 of \d+ selected$/)).toBeVisible();
+        if (s === "followups") {
+          await expect(page.getByRole("radio", { name: /No follow-ups/ })).toHaveAttribute("aria-checked", "true");
+        }
         if (s === "review") {
           await expect(page.getByText("Test mode: no real emails go out here")).toBeVisible();
-          // I2: one figure for the start day. The draft starts 4 Jan 2027, past the warm-up ramp.
-          const cap = page.locator("dl, div").filter({ has: page.getByText("Cap on start day", { exact: true }) }).last();
-          await expect(cap).toContainText("100");
-          await expect(cap).toContainText("Warm-up finished by then");
-          await expect(page.getByText(/^100 on the first day, ending about/)).toBeVisible();
-          await expect(page.getByRole("button", { name: "Schedule 5 emails" })).toBeEnabled();
+          // The plan in one sentence: 4 Jan 2027 09:30 New York is 8:00 PM IST; 5 people fit in one day.
+          const plan = page.getByRole("group", { name: "Your plan" });
+          await expect(plan).toContainText(
+            `5 people will get this email from ${MAILBOX}, starting Mon 4 Jan 2027 at 8:00 PM, about 1 every 30 seconds.`,
+          );
+          await expect(plan).toContainText("Emails go out between 9:30 AM and 5:30 PM (New York), Mon to Fri.");
+          await expect(plan).not.toContainText("days and finishes");
+          await expect(page.getByText("Cap on start day")).toHaveCount(0);
+          await expect(page.getByRole("radio", { name: /Pick a day and time/ })).toHaveAttribute("aria-checked", "true");
+          await expect(page.getByRole("button", { name: "Schedule for Mon 4 Jan 2027 at 8:00 PM" })).toBeEnabled();
         }
         await settle(page);
         await shot(page, `wizard-${s}-${theme}`);
@@ -353,7 +375,7 @@ for (const theme of THEMES) {
       await noSideScroll(page);
       await shot(page, `template-editor-mobile-${theme}`);
       await page.goto(step("review"));
-      await expect(page.getByText("Step 5 of 5: Review")).toBeVisible();
+      await expect(page.getByText("Step 4 of 4: Review & start")).toBeVisible();
       await settle(page);
       await noSideScroll(page);
       await shot(page, `wizard-review-mobile-${theme}`);
@@ -404,11 +426,17 @@ test.describe("end to end", () => {
 
   test("the wizard schedules a campaign; pause, resume and cancel work", async ({ page }) => {
     await page.goto("/campaigns/new");
-    await page.getByLabel("Campaign name").fill("Harbor studios, January");
-    await page.getByRole("button", { name: "Start with contacts" }).click();
 
-    // Contacts
-    await expect(page.locator('[aria-current="step"]')).toContainText("Contacts");
+    // Email: no start screen; the draft is created on Continue.
+    await expect(page.locator('[aria-current="step"]')).toContainText("Email");
+    await page.getByRole("radio", { name: /Studio intro/ }).click();
+    await expect(page.getByLabel("Campaign name")).toHaveValue(/^Studio intro, \d{1,2} [A-Z][a-z]{2}$/);
+    await expect(page.getByRole("article", { name: "Email preview" })).toContainText(/Launch faster at /);
+    await page.getByLabel("Campaign name").fill("Harbor studios, January");
+    await page.getByRole("button", { name: "Continue" }).click();
+
+    // People
+    await expect(page.locator('[aria-current="step"]')).toContainText("People");
     await page.getByLabel("Search contacts").fill("studio");
     await expect(page.getByRole("row")).toHaveCount(2); // header + Marrowgate Studio
     await page.getByLabel("Search contacts").fill("");
@@ -417,50 +445,42 @@ test.describe("end to end", () => {
     }
     await expect(page.getByText(/^4 of \d+ selected$/)).toBeVisible();
     // Task 13: a contact emailed recently is offered with a badge; one still queued is not offered.
-    await expect(page.getByRole("row", { name: new RegExp(`${SET_B[0].replace(/\./g, "\\.")}.*Emailed`) })).toBeVisible();
+    await expect(page.getByRole("row", { name: new RegExp(`Emailed.*${SET_B[0].replace(/\./g, "\\.")}`) })).toBeVisible();
     await expect(page.getByText(SET_B[4])).toHaveCount(0);
-    await page.getByRole("button", { name: "Continue with 4 contacts" }).click();
+    await page.getByRole("button", { name: "Continue with 4 people" }).click();
 
-    // Template
-    await expect(page.locator('[aria-current="step"]')).toContainText("Template");
-    await page.getByRole("combobox", { name: "Template" }).click();
-    await page.getByRole("option", { name: "Studio intro" }).click();
-    await expect(page.getByRole("article", { name: "Email preview" })).toContainText("Launch faster at your studio");
+    // Follow-ups: none by default.
+    await expect(page.locator('[aria-current="step"]')).toContainText("Follow-ups");
+    await expect(page.getByRole("radio", { name: /No follow-ups/ })).toHaveAttribute("aria-checked", "true");
     await page.getByRole("button", { name: "Continue" }).click();
 
-    // Mode
-    await expect(page.locator('[aria-current="step"]')).toContainText("Mode");
-    await page.getByRole("radio", { name: /Send automatically/ }).click();
-    await page.getByRole("button", { name: "Continue" }).click();
-
-    // Schedule: Send now is the default; Schedule for later reveals the fields, with the
-    // IST picked for a fresh draft whatever the browser's zone (this spec runs the browser in New York).
-    await expect(page.locator('[aria-current="step"]')).toContainText("Schedule");
-    await expect(page.getByRole("radio", { name: /Send now/ })).toHaveAttribute("aria-checked", "true");
+    // Review & start: Start now is the default; Pick a day and time reveals the fields, with IST
+    // picked for a fresh draft whatever the browser's zone (this spec runs the browser in New York).
+    await expect(page.locator('[aria-current="step"]')).toContainText("Review & start");
+    await expect(page.getByRole("radio", { name: /Start now/ })).toHaveAttribute("aria-checked", "true");
     await expect(page.getByLabel("Start date")).toHaveCount(0);
-    await page.getByRole("radio", { name: /Schedule for later/ }).click();
-    await expect(page.getByRole("combobox", { name: "Timezone" })).toHaveText(/IST/);
-    await page.getByRole("combobox", { name: "Timezone" }).click();
+    await page.getByRole("radio", { name: /Pick a day and time/ }).click();
+    await page.getByText(/^Sending hours: /).click();
+    await expect(page.getByRole("combobox", { name: "Time zone" })).toHaveText(/IST/);
+    await page.getByRole("combobox", { name: "Time zone" }).click();
     await page.getByRole("option", { name: /New York/ }).click();
-    await expect(page.getByRole("combobox", { name: "Timezone" })).toHaveText(/New York/);
+    await expect(page.getByRole("combobox", { name: "Time zone" })).toHaveText(/New York/);
     await page.getByLabel("Start date").fill("2027-02-01");
     await page.getByLabel("Start time").fill("10:00");
     await page.getByLabel("Window opens").fill("09:30");
     await page.getByLabel("Window closes").fill("16:30");
     await page.getByRole("button", { name: "Fri", exact: true }).click(); // Mon to Thu
-    await expect(page.getByText(/between 09:30 and 16:30 \(New York\), Mon to Thu/)).toBeVisible();
-    await page.getByRole("button", { name: "Continue" }).click();
-
-    // Review
-    await expect(page.locator('[aria-current="step"]')).toContainText("Review");
+    await expect(page.getByText("Sending hours: between 9:30 AM and 4:30 PM (New York), Mon to Thu")).toBeVisible();
     await expect(page.getByText("Test mode: no real emails go out here")).toBeVisible();
-    const stats = page.getByRole("region", { name: "Review" });
-    // Starts 1 Feb 2027, after the ramp: the cap shown is that day's, the same one the ETA uses (I2).
-    await expect(stats.getByText("Warm-up finished by then")).toBeVisible();
-    await expect(stats.locator("dd").filter({ hasText: "≈ 1" })).toBeVisible(); // 4 contacts at 100/day
-    await expect(stats.getByText(/^100 on the first day/)).toBeVisible();
-    await expect(page.getByText("09:30 to 16:30")).toBeVisible();
-    await page.getByRole("button", { name: "Schedule 4 emails" }).click();
+    // The plan is recomputed on the server from what was saved: 1 Feb 2027 10:00 New York = 8:30 PM IST.
+    const plan = page.getByRole("group", { name: "Your plan" });
+    await expect(plan).toContainText(
+      `4 people will get this email from ${MAILBOX}, starting Mon 1 Feb 2027 at 8:30 PM, about 1 every 30 seconds.`,
+    );
+    await expect(plan).toContainText("Emails go out between 9:30 AM and 4:30 PM (New York), Mon to Thu.");
+    await settle(page);
+    await shot(page, "wizard-review-later-dark");
+    await page.getByRole("button", { name: "Schedule for Mon 1 Feb 2027 at 8:30 PM" }).click();
 
     // Detail
     await expect(page).toHaveURL(/\/campaigns\/[0-9a-f-]{36}$/);
@@ -512,41 +532,36 @@ test.describe("end to end", () => {
 
   test("Send now is the default: scheduling without touching a field starts now, still paced", async ({ page }) => {
     await page.goto("/campaigns/new");
+    await page.getByRole("radio", { name: /Studio intro/ }).click();
     await page.getByLabel("Campaign name").fill("Harbor studios, now");
-    await page.getByRole("button", { name: "Start with contacts" }).click();
+    await page.getByRole("button", { name: "Continue" }).click();
 
-    await expect(page.locator('[aria-current="step"]')).toContainText("Contacts");
+    await expect(page.locator('[aria-current="step"]')).toContainText("People");
     for (const email of [SET_A[3][0], SET_A[4][0]]) {
       await page.getByRole("row", { name: new RegExp(email.replace(/\./g, "\\.")) }).click();
     }
-    await page.getByRole("button", { name: "Continue with 2 contacts" }).click();
+    await page.getByRole("button", { name: "Continue with 2 people" }).click();
 
-    await expect(page.locator('[aria-current="step"]')).toContainText("Template");
-    await page.getByRole("combobox", { name: "Template" }).click();
-    await page.getByRole("option", { name: "Studio intro" }).click();
+    await expect(page.locator('[aria-current="step"]')).toContainText("Follow-ups");
     await page.getByRole("button", { name: "Continue" }).click();
 
-    await expect(page.locator('[aria-current="step"]')).toContainText("Mode");
-    await page.getByRole("radio", { name: /Send automatically/ }).click();
-    await page.getByRole("button", { name: "Continue" }).click();
-
-    // Schedule: Send now is preselected, with no fields and the pacing note.
-    await expect(page.locator('[aria-current="step"]')).toContainText("Schedule");
-    const sendNow = page.getByRole("radio", { name: /Send now/ });
+    // Review & start: Start now and Send for me are preselected, with no fields and the pacing note.
+    await expect(page.locator('[aria-current="step"]')).toContainText("Review & start");
+    const sendNow = page.getByRole("radio", { name: /Start now/ });
     await expect(sendNow).toHaveAttribute("aria-checked", "true");
-    await expect(sendNow).toContainText("Emails go out one at a time, about 25–35 seconds apart, within today's limit.");
+    await expect(sendNow).toContainText("The first email goes out within a minute, then about 1 every 30 seconds.");
     await expect(page.getByLabel("Window opens")).toHaveCount(0);
+    await page.getByText("More options").click();
+    await expect(page.getByRole("radio", { name: /Send for me/ })).toHaveAttribute("aria-checked", "true");
+    const plan = page.getByRole("group", { name: "Your plan" });
+    await expect(plan).toContainText(
+      new RegExp(`^2 people will get this email from ${MAILBOX.replace(/\./g, "\\.")}, starting today at \\d{1,2}:\\d{2} [AP]M, about 1 every 30 seconds\\.`),
+    );
+    await expect(plan).toContainText("Emails go out any time.");
     await settle(page);
-    await shot(page, "wizard-schedule-send-now-dark");
-    await page.getByRole("button", { name: "Continue" }).click();
-
-    // Review
-    await expect(page.locator('[aria-current="step"]')).toContainText("Review");
-    const review = page.getByRole("region", { name: "Review" });
-    await expect(review.getByText("Any time, every day")).toBeVisible();
-    await expect(review.getByText("Right away")).toBeVisible();
+    await shot(page, "wizard-review-send-now-dark");
     const before = Date.now();
-    await page.getByRole("button", { name: "Send 2 emails now" }).click();
+    await page.getByRole("button", { name: "Start sending to 2 people" }).click();
 
     // Detail: queued due now, the start recorded, the window reads "any time".
     await expect(page).toHaveURL(/\/campaigns\/[0-9a-f-]{36}$/);
@@ -585,6 +600,86 @@ test.describe("end to end", () => {
     await expect(page.locator("main header").getByText("Stopped", { exact: true })).toBeVisible();
   });
 
+  test("keyboard only: Tab, Space, Enter and arrow keys take a campaign from New campaign to its page", async ({ page }) => {
+    await page.goto("/campaigns/new");
+    // Each step's heading takes focus, so Tab starts from the top of the step.
+    await expect(page.getByRole("heading", { name: "Which email do you want to send?" })).toBeFocused();
+    const studio = page.getByRole("radio", { name: /Studio intro/ });
+    await tabTo(page, page.getByRole("radiogroup", { name: "Email" }).locator('[aria-checked="true"]'));
+    for (let i = 0; i < 6 && (await studio.getAttribute("aria-checked")) !== "true"; i++) await page.keyboard.press("ArrowDown");
+    await expect(studio).toHaveAttribute("aria-checked", "true");
+    await expect(studio).toBeFocused();
+    await tabTo(page, page.getByLabel("Campaign name"));
+    await page.keyboard.press("ControlOrMeta+a");
+    await page.keyboard.type("Harbor studios, keyboard");
+    await tabTo(page, page.getByRole("button", { name: "Continue" }));
+    await page.keyboard.press("Enter");
+
+    await expect(page.getByRole("heading", { name: "Who should get it?" })).toBeFocused();
+    await tabTo(page, page.getByLabel("Search contacts"));
+    await page.keyboard.type("maren");
+    await tabTo(page, page.getByRole("checkbox", { name: `Select ${SET_A[4][0]}` }));
+    await page.keyboard.press("Space");
+    await expect(page.getByText(/^1 of \d+ selected$/)).toBeVisible();
+    await tabTo(page, page.getByRole("button", { name: "Continue with 1 person" }));
+    await page.keyboard.press("Enter");
+
+    await expect(page.getByRole("heading", { name: "Follow up if they don't reply?" })).toBeFocused();
+    await tabTo(page, page.getByRole("button", { name: "Continue" }));
+    await page.keyboard.press("Enter");
+
+    await expect(page.getByRole("heading", { name: "Check and start" })).toBeFocused();
+    await tabTo(page, page.getByRole("button", { name: "Start sending to 1 person" }));
+    await page.keyboard.press("Enter");
+
+    await expect(page).toHaveURL(/\/campaigns\/[0-9a-f-]{36}$/);
+    await expect(page.getByRole("heading", { name: "Harbor studios, keyboard" })).toBeVisible();
+    await expect(page.locator("main header").getByText("Scheduled", { exact: true })).toBeVisible();
+    // Leave the contact free for the specs that follow.
+    await page.getByRole("button", { name: "Cancel campaign" }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Cancel campaign" }).click();
+    await expect(page.locator("main header").getByText("Stopped", { exact: true })).toBeVisible();
+  });
+
+  test("old step links open the step that holds them now", async ({ page }) => {
+    await page.goto(step("schedule"));
+    await expect(page).toHaveURL(new RegExp(`id=${seeded.draft}&step=review$`));
+    await expect(page.locator('[aria-current="step"]')).toContainText("Review & start");
+    for (const [old, now] of [["mode", "review"], ["contacts", "people"], ["template", "email"]]) {
+      await page.goto(step(old));
+      await expect(page).toHaveURL(new RegExp(`step=${now}$`));
+    }
+  });
+
+  test("picking Gmail drafts with follow-ups asks first; Keep sending for me changes nothing", async ({ page }) => {
+    await pool.query("insert into campaign_steps (campaign_id, step_no, template_id, delay_days) values ($1, 1, $2, 3)", [
+      seeded.draft,
+      seeded.template,
+    ]);
+    try {
+      await page.goto(step("review"));
+      await page.getByText("More options").click();
+      await page.getByRole("radio", { name: /Save as Gmail drafts/ }).click();
+      const dialog = page.getByRole("alertdialog", {
+        name: "Gmail drafts can't have follow-ups. Remove your 1 follow-up and save as drafts?",
+      });
+      await expect(dialog.getByRole("button", { name: "Remove follow-ups" })).toBeVisible();
+      await expect(dialog.getByRole("button", { name: "Keep sending for me" })).toBeFocused();
+      await settle(page);
+      await shot(page, "wizard-review-drafts-dialog-dark", false);
+      await dialog.getByRole("button", { name: "Keep sending for me" }).click();
+      await expect(dialog).toHaveCount(0);
+      await expect(page.getByRole("radio", { name: /Send for me/ })).toHaveAttribute("aria-checked", "true");
+      const row = await pool.query<{ mode: string; steps: number }>(
+        "select mode, (select count(*)::int from campaign_steps where campaign_id = c.id and step_no > 0) as steps from campaigns c where id = $1",
+        [seeded.draft],
+      );
+      expect(row.rows[0]).toEqual({ mode: "send", steps: 1 });
+    } finally {
+      await pool.query("delete from campaign_steps where campaign_id = $1 and step_no > 0", [seeded.draft]);
+    }
+  });
+
   test("review lists contacts that would render with a blank", async ({ page }) => {
     // Bram Kessler has no company, and this template has no fallback for it.
     await pool.query("update templates set body_text = 'Hi {{first_name}}, about {{company}}.' where id = $1", [
@@ -597,7 +692,7 @@ test.describe("end to end", () => {
     await page.goto(step("review"));
     await expect(page.getByText("1 contact is missing a value the template needs")).toBeVisible();
     await expect(page.getByRole("row", { name: /bram\.kessler.*\{\{company\}\}/ })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Schedule 6 emails" })).toBeDisabled();
+    await expect(page.getByRole("button", { name: "Schedule for Mon 4 Jan 2027 at 8:00 PM" })).toBeDisabled();
     await settle(page);
     await shot(page, "wizard-review-unresolved-dark");
   });
@@ -624,7 +719,7 @@ test.describe("end to end", () => {
     await expect(page.getByRole("heading", { name: "Add contacts to Q1 studio outreach" })).toBeVisible();
     // Queued elsewhere: not offered. Already in this campaign: offered for a new round.
     await expect(page.getByText(SET_B[4])).toHaveCount(0);
-    await expect(page.getByRole("row", { name: new RegExp(`${SET_B[0].replace(/\./g, "\\.")}.*In this campaign`) })).toBeVisible();
+    await expect(page.getByRole("row", { name: new RegExp(`${SET_B[0].replace(/\./g, "\\.")}.*Already in this campaign|Already in this campaign.*${SET_B[0].replace(/\./g, "\\.")}`) })).toBeVisible();
 
     for (const email of [SET_A[3][0], SET_B[0], SET_B[1]]) {
       await page.getByRole("row", { name: new RegExp(email.replace(/\./g, "\\.")) }).click();

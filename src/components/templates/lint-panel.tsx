@@ -4,12 +4,21 @@ import { ICON } from "@/components/ui/icon";
 import type { LintIssue } from "@/lib/template/lint";
 
 /** Deliverability warnings (lintTemplate) and blocking policy errors, in one place. */
-export function LintPanel({ issues, blocking }: { issues: LintIssue[]; blocking: string[] }) {
+export function LintPanel({
+  issues,
+  blocking,
+  okText = "No deliverability problems found.",
+}: {
+  issues: LintIssue[];
+  blocking: string[];
+  /** The all-clear line (the wizard's Spam check words it for a first-time rep). */
+  okText?: string;
+}) {
   if (issues.length === 0 && blocking.length === 0) {
     return (
       <p role="status" className="flex items-center gap-2 text-sm text-success">
         <CircleCheck {...ICON} />
-        No deliverability problems found.
+        {okText}
       </p>
     );
   }

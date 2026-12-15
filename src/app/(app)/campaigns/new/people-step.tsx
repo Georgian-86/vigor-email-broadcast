@@ -14,10 +14,10 @@ import { UNKNOWN_TAG, UnknownAck } from "@/components/campaigns/unknown-ack";
 import type { Refusal } from "@/lib/campaign/candidates";
 import type { EligibleContact } from "@/lib/campaign/draft";
 import { saveContactsAction } from "../actions";
-import { WizardFooter, stepHref } from "./wizard-footer";
+import { WizardFooter, backTo, stepHref } from "./wizard-footer";
 
 /**
- * Pick prospects from the team's contacts that can be emailed now (see listEligibleContacts).
+ * Step 2, "Who should get it?" (plan 2026-12-15 simple UI, Task 4). Pick prospects from the team's contacts that can be emailed now (see listEligibleContacts).
  * Task 13: contacts the team emailed in the last 14 days are listed with a badge and, once
  * selected, a warning panel showing what they already received; the rep can still continue.
  * A contact whose latest email Gmail never confirmed needs the "may already have been delivered"
@@ -25,7 +25,7 @@ import { WizardFooter, stepHref } from "./wizard-footer";
  * A searchable, selectable table is the simplest thing that works: contacts carry no owner or
  * import-batch column, and imports linked with ?campaign= arrive here preselected.
  */
-export function ContactsStep({ campaignId, contacts, limited }: { campaignId: string; contacts: EligibleContact[]; limited: boolean }) {
+export function PeopleStep({ campaignId, contacts, limited }: { campaignId: string; contacts: EligibleContact[]; limited: boolean }) {
   const router = useRouter();
   const [selected, setSelected] = React.useState(() => new Set(contacts.filter((c) => c.selected).map((c) => c.id)));
   const [busy, setBusy] = React.useState(false);
@@ -51,7 +51,7 @@ export function ContactsStep({ campaignId, contacts, limited }: { campaignId: st
         const out = new Set(res.refused.map((r) => r.contactId));
         setSelected(new Set([...selected].filter((id) => !out.has(id))));
         router.refresh();
-      } else router.push(stepHref(campaignId, "template"));
+      } else router.push(stepHref(campaignId, "followups"));
     } catch {
       setError("We could not save the selection. Try again in a moment.");
     } finally {
@@ -61,26 +61,29 @@ export function ContactsStep({ campaignId, contacts, limited }: { campaignId: st
 
   if (contacts.length === 0) {
     return (
-      <section aria-label="Contacts" className="rounded-md bg-surface-1 shadow-raised">
-        <EmptyState
-          icon={<Users {...ICON} />}
-          title="No contacts ready to email"
-          description="Import a list for this campaign. Suppressed contacts and contacts with an email still queued are left out."
-          action={
-            <Button asChild variant="primary">
-              <Link href={importHref}>
-                <Upload {...ICON} />
-                Import contacts
-              </Link>
-            </Button>
-          }
-        />
-      </section>
+      <>
+        <section aria-label="People" className="rounded-md bg-surface-1 shadow-raised">
+          <EmptyState
+            icon={<Users {...ICON} />}
+            title="Nobody ready to email yet"
+            description="Upload a list for this campaign. People on the do-not-email list, and people with an email still waiting to go out, are left out."
+            action={
+              <Button asChild variant="primary">
+                <Link href={importHref}>
+                  <Upload {...ICON} />
+                  Upload a list
+                </Link>
+              </Button>
+            }
+          />
+        </section>
+        <WizardFooter back={backTo(campaignId, "email")}>{null}</WizardFooter>
+      </>
     );
   }
 
   return (
-    <section aria-label="Contacts" className="flex flex-col gap-4">
+    <section aria-label="People" className="flex flex-col gap-4">
       {error && (
         <Callout tone="danger" title="Selection not saved">
           {error}
@@ -106,16 +109,16 @@ export function ContactsStep({ campaignId, contacts, limited }: { campaignId: st
           <Button asChild variant="ghost" size="sm">
             <Link href={importHref}>
               <Upload {...ICON} />
-              Import more
+              Upload a list
             </Link>
           </Button>
         }
       />
       <RecentContactsPanel contactIds={recentSelected} />
       <UnknownAck count={unknownSelected} ack={ack} onAck={setAck} />
-      <WizardFooter back={{ href: "/campaigns", label: "Campaigns" }}>
+      <WizardFooter back={backTo(campaignId, "email")}>
         <Button variant="primary" disabled={selected.size === 0 || blocked} loading={busy} onClick={next}>
-          Continue with {selected.size} {selected.size === 1 ? "contact" : "contacts"}
+          Continue with {selected.size} {selected.size === 1 ? "person" : "people"}
         </Button>
       </WizardFooter>
     </section>

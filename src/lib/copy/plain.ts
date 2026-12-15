@@ -224,6 +224,12 @@ export function sendingHours(c: WindowConfig): string {
   return `Sends ${clock(c.window_start)} to ${clock(c.window_end)} (${tzLabel(c.timezone)}), ${dayList(c.send_days)}`;
 }
 
+/** The sending hours as a phrase for a sentence: "between 9:00 AM and 5:00 PM (IST), Mon to Fri", or "any time". */
+export function sendingHoursPhrase(c: WindowConfig): string {
+  if (isAlwaysOpen(c)) return "any time";
+  return `between ${clock(c.window_start)} and ${clock(c.window_end)} (${tzLabel(c.timezone)}), ${dayList(c.send_days)}`;
+}
+
 /** The small facts under a campaign's status sentence, shown only when non-zero. */
 export const CAMPAIGN_FACT = {
   replied: (n: number) => `${n} replied`,

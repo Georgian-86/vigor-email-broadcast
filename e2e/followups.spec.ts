@@ -173,37 +173,31 @@ test("wizard → review: follow-ups are optional, default to days 1, 3, 7 and 9,
 }) => {
   await useDark(page);
   await page.goto("/campaigns/new");
+  await page.getByRole("radio", { name: /Opener/ }).click();
   await page.getByLabel("Campaign name").fill(CAMPAIGN_NAMES[0]);
-  await page.getByRole("button", { name: "Start with contacts" }).click();
+  await page.getByRole("button", { name: "Continue" }).click();
   for (const email of CONTACTS.slice(0, 2)) {
     await page.getByRole("row", { name: new RegExp(email.replace(/\./g, "\\.")) }).click();
   }
-  await page.getByRole("button", { name: "Continue with 2 contacts" }).click();
+  await page.getByRole("button", { name: "Continue with 2 people" }).click();
 
-  // Template: a delegated mailbox starts in Gmail drafts mode, so follow-ups are hidden with a reason.
-  await expect(page.locator('[aria-current="step"]')).toContainText("Template");
-  await expect(page.getByText("Choose Send automatically on the next step, then come back here to add follow-ups.")).toBeVisible();
-  await expect(page.getByRole("switch", { name: "Set follow-ups" })).toHaveCount(0);
-  await page.getByRole("combobox", { name: "Template" }).click();
-  await page.getByRole("option", { name: "Opener" }).click();
+  // Follow-ups: their own step, off by default ("No follow-ups"), the editor closed. A delegated
+  // mailbox's new draft is set to Send for me on step 1, so follow-ups are offered.
+  await expect(page.locator('[aria-current="step"]')).toContainText("Follow-ups");
+  await expect(page.getByRole("radio", { name: /No follow-ups/ })).toHaveAttribute("aria-checked", "true");
+  await expect(dayInputs(page)).toHaveCount(0);
   await page.getByRole("button", { name: "Continue" }).click();
 
-  await page.getByRole("radio", { name: /Send automatically/ }).click();
-  await page.getByRole("button", { name: "Continue" }).click();
-  await expect(page.locator('[aria-current="step"]')).toContainText("Schedule");
-  await page.getByRole("button", { name: "Continue" }).click();
-
-  // Review: none yet; Change goes back to the Template step, where they now show.
+  // Review: none yet; Change goes back to the Follow-ups step.
+  await expect(page.locator('[aria-current="step"]')).toContainText("Review & start");
   const review = page.getByRole("region", { name: "Review" });
   const row = review.locator("dl > div").filter({ has: page.locator("dt", { hasText: /^Follow-ups$/ }) });
   await expect(row).toContainText("None");
-  await row.getByRole("link", { name: "Change" }).click();
+  await row.getByRole("link", { name: "Change follow-ups" }).click();
 
-  await expect(page.locator('[aria-current="step"]')).toContainText("Template");
-  const toggle = page.getByRole("switch", { name: "Set follow-ups" });
-  await expect(toggle).toHaveAttribute("aria-checked", "false");
-  await expect(dayInputs(page)).toHaveCount(0); // collapsed
-  await toggle.click();
+  await expect(page.locator('[aria-current="step"]')).toContainText("Follow-ups");
+  await expect(page.getByRole("switch", { name: "Set follow-ups" })).toHaveCount(0); // the cards replace the switch
+  await page.getByRole("radio", { name: /Yes, follow up if they don't reply/ }).click();
   await expect(dayInputs(page)).toHaveCount(4);
   for (const [i, d] of ["1", "3", "7", "9"].entries()) await expect(dayInputs(page).nth(i)).toHaveValue(d);
   // Fixed subject, no subject field.
@@ -218,7 +212,7 @@ test("wizard → review: follow-ups are optional, default to days 1, 3, 7 and 9,
   await page.getByRole("option", { name: "Quick nudge" }).click();
   await expect(page.getByRole("combobox", { name: "Template for all follow-ups" })).toHaveText(/Quick nudge/);
   await settle(page);
-  await shot(page, "wizard-template-followups-dark");
+  await shot(page, "wizard-followups-editor-dark");
 
   // A bad day is caught before saving.
   await dayInputs(page).nth(1).fill("1");
@@ -226,14 +220,12 @@ test("wizard → review: follow-ups are optional, default to days 1, 3, 7 and 9,
   await expect(page.getByRole("alert").filter({ hasText: "Each follow-up must come later than the one before it." })).toBeVisible();
   await dayInputs(page).nth(1).fill("3");
   await page.getByRole("button", { name: "Continue" }).click();
-  await expect(page.locator('[aria-current="step"]')).toContainText("Mode");
-  await page.getByRole("button", { name: "Continue" }).click();
-  await expect(page.locator('[aria-current="step"]')).toContainText("Schedule");
-  await page.getByRole("button", { name: "Continue" }).click();
 
-  await expect(page.locator('[aria-current="step"]')).toContainText("Review");
+  await expect(page.locator('[aria-current="step"]')).toContainText("Review & start");
   await expect(row).toContainText("Days 1, 3, 7 and 9, using Quick nudge");
-  await expect(review.getByText("Follow-ups add sends up to 9 days after each first email.")).toBeVisible();
+  await expect(page.getByRole("group", { name: "Your plan" })).toContainText(
+    "If someone doesn't reply, they get up to 4 follow-ups: days 1, 3, 7 and 9 after the first email. Follow-ups stop as soon as they reply.",
+  );
   const id = new URL(page.url()).searchParams.get("id")!;
   expect(await steps(id)).toEqual([
     [1, 1, seeded.nudge],
@@ -243,7 +235,7 @@ test("wizard → review: follow-ups are optional, default to days 1, 3, 7 and 9,
   ]);
   await settle(page);
   await shot(page, "wizard-review-followups-dark");
-  await page.getByRole("button", { name: "Send 2 emails now" }).click();
+  await page.getByRole("button", { name: "Start sending to 2 people" }).click();
 
   // Live: the same editor, on, with the saved days; edits apply to follow-ups not sent yet.
   await expect(page).toHaveURL(new RegExp(`/campaigns/${id}$`));

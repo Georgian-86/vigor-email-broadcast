@@ -10,7 +10,7 @@ import { Toaster } from "@/components/ui/toast";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { FollowupsPanel } from "@/app/(app)/campaigns/[id]/followups-panel";
 import { ReviewStep } from "@/app/(app)/campaigns/new/review-step";
-import { TemplateStep } from "@/app/(app)/campaigns/new/template-step";
+import { EmailStep } from "@/app/(app)/campaigns/new/email-step";
 import { initialFollowupDraft } from "@/lib/campaign/followup-editor";
 import type { CampaignView } from "@/lib/campaign/queries";
 
@@ -376,16 +376,18 @@ describe("Task 21 fix 2: the table on a cancelled campaign", () => {
 describe("Task 21 fix 1: a follow-up template picked as the first email", () => {
   const step = (subject: string) =>
     render(
-      <TemplateStep
-        campaignId="c1"
+      <EmailStep
+        campaign={{ id: "c1", mailboxId: "m1" }}
+        mailboxes={[{ id: "m1", email: "rita@vigor.test" }]}
         templates={[{ id: A, name: "Nudge 2", subject, body_text: "Hi {{first_name|there}}", body_html: null, attachments: [] }]}
         selectedId={A}
         contacts={[]}
-        sender={{ name: "Rita", email: "rita@vigor.test", signature: null }}
-        followups={{ mode: "send", saved: [], access: "ok", mailboxEmail: "rita@vigor.test", canReconnect: true }}
+        senderName="Rita"
+        signatures={{ m1: null }}
+        today="15 Dec"
       />,
     );
-  it("warns in the wizard's checks", () => {
+  it("warns in the wizard's spam check", () => {
     expect(step("Following up")).toContain(
       "This template was written as a follow-up. Give it a real subject before using it as a first email.",
     );
@@ -426,17 +428,19 @@ describe("review step", () => {
   const review = (c: CampaignView, access: "ok" | "no_readonly" = "ok") =>
     render(<ReviewStep camp={c} check={{ ok: true }} sendingEnabled={false} now={new Date("2026-12-14T00:00:00Z")} access={access} canReconnect />);
 
-  it("restates the follow-ups with a link back to the template step", () => {
+  it("restates the follow-ups with a link back to the Follow-ups step, and says when they go in the plan", () => {
     const html = review(camp());
     expect(html).toContain("Follow-ups");
     expect(html).toContain("Days 1, 3, 7 and 9, using Nudge");
-    expect(html).toContain("/campaigns/new?id=c1&amp;step=template");
-    expect(html).toContain("Follow-ups add sends up to 9 days after each first email.");
+    expect(html).toContain("/campaigns/new?id=c1&amp;step=followups");
+    expect(html).toContain(
+      "If someone doesn&#x27;t reply, they get up to 4 follow-ups: days 1, 3, 7 and 9 after the first email. Follow-ups stop as soon as they reply.",
+    );
   });
 
   it("says None when there are none, and nothing in draft mode", () => {
     expect(review(camp({ followups: [] }))).toMatch(/Follow-ups<\/dt>.*None/);
-    expect(review(camp({ followups: [] }))).not.toContain("Follow-ups add sends");
+    expect(review(camp({ followups: [] }))).not.toContain("they get up to");
     expect(review(camp({ mode: "draft", followups: [] }))).not.toContain("Follow-ups</dt>");
   });
 

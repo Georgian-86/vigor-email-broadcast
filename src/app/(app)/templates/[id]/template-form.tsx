@@ -42,6 +42,7 @@ export function TemplateForm({
   contacts,
   sender,
   attachments = [],
+  returnTo,
 }: {
   template: Draft | null;
   /** R28: live campaigns using this template. Above zero, the template is read-only. */
@@ -50,6 +51,8 @@ export function TemplateForm({
   sender: { name: string; email: string; signature: { text: string; html: string } | null };
   /** Task 14: the saved template's files (attachments belong to the template). */
   attachments?: TemplateAttachment[];
+  /** A new email written from the campaign wizard goes back there once saved. */
+  returnTo?: string;
 }) {
   const router = useRouter();
   const toast = useToast();
@@ -151,7 +154,8 @@ export function TemplateForm({
         return;
       }
       toast({ title: "Template saved", tone: "success" });
-      if (!template) router.replace(`/templates/${res.id}`);
+      if (!template && returnTo) router.push(returnTo);
+      else if (!template) router.replace(`/templates/${res.id}`);
       else router.refresh();
     } catch {
       setError("We could not save the template. Try again in a moment.");

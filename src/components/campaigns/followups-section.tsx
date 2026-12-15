@@ -98,6 +98,11 @@ export interface FollowupsSectionProps {
    * editor drops its card and heading; everything else (switch, notices, rules) is unchanged.
    */
   embedded?: boolean;
+  /**
+   * Simple UI Task 4: the wizard's Follow-ups step asks "Follow up if they don't reply?" with two
+   * cards, which turn the editor on and off, so its own "Set follow-ups" switch is not shown.
+   */
+  hideSwitch?: boolean;
 }
 
 /**
@@ -106,7 +111,7 @@ export interface FollowupsSectionProps {
  * live campaign page. Hidden, with a one-line reason, for draft-mode campaigns.
  */
 export function FollowupsSection(props: FollowupsSectionProps) {
-  const { value, onChange, firstSubject, mode, access, mailboxEmail, canReconnect, error, locked, footer, draftReason, onCreateTemplate, embedded } =
+  const { value, onChange, firstSubject, mode, access, mailboxEmail, canReconnect, error, locked, footer, draftReason, onCreateTemplate, embedded, hideSwitch } =
     props;
   const headingId = React.useId();
   // Templates written here join the pickers at once; the server list has them after a refresh.
@@ -168,7 +173,7 @@ export function FollowupsSection(props: FollowupsSectionProps) {
             Up to {MAX_FOLLOWUPS} more emails in the same thread, sent automatically on the days you choose.
           </p>
         </div>
-        {!locked && <Switch aria-label="Set follow-ups" checked={value.enabled} onCheckedChange={toggle} />}
+        {!locked && !hideSwitch && <Switch aria-label="Set follow-ups" checked={value.enabled} onCheckedChange={toggle} />}
       </div>
       {locked && <p className="text-sm text-muted">{locked}</p>}
       {value.enabled && !locked && (

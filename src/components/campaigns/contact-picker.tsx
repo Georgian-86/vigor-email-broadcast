@@ -31,6 +31,7 @@ function Checkbox(props: React.InputHTMLAttributes<HTMLInputElement> & { indeter
   return <input ref={ref} type="checkbox" className="focus-ring size-4 cursor-pointer rounded-sm accent-accent" {...rest} />;
 }
 
+const fullName = (c: PickerContact) => [c.first_name, c.last_name].filter(Boolean).join(" ");
 const daysAgo = (iso: string) => Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 86_400_000));
 const recentBadge = (iso: string) => {
   const d = daysAgo(iso);
@@ -108,14 +109,12 @@ export function ContactPicker({
                 onChange={(e) => setAll(e.target.checked)}
               />
             </TableHead>
-            <TableHead>Email</TableHead>
-            <TableHead className="max-sm:hidden">Name</TableHead>
-            <TableHead className="max-md:hidden">Company</TableHead>
+            <TableHead>Person</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
           {shown.length === 0 ? (
-            <TableEmpty columns={4}>
+            <TableEmpty columns={2}>
               <EmptyState
                 icon={<Users {...ICON} />}
                 title="No matches"
@@ -135,22 +134,21 @@ export function ContactPicker({
                       onChange={() => toggle(c.id)}
                     />
                   </TableCell>
-                  <TableCell mono className="max-w-96">
-                    <span className="flex flex-wrap items-center gap-2">
-                      <span className="truncate">{c.email}</span>
-                      {c.recent_at && <Badge tone="warning">{recentBadge(c.recent_at)}</Badge>}
-                      {c.tags?.map((t) => (
-                        <Badge key={t.label} tone={t.tone}>
-                          {t.label}
-                        </Badge>
-                      ))}
+                  <TableCell className="min-w-0 max-w-xl whitespace-normal">
+                    {/* Simple UI Task 4: who they are first, the address beneath. */}
+                    <span className="flex min-w-0 flex-col gap-1">
+                      <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                        <span className="font-medium text-text">{fullName(c) || <span className="text-faint">No name</span>}</span>
+                        {c.company && <span className="text-muted">{c.company}</span>}
+                        {c.recent_at && <Badge tone="warning">{recentBadge(c.recent_at)}</Badge>}
+                        {c.tags?.map((t) => (
+                          <Badge key={t.label} tone={t.tone}>
+                            {t.label}
+                          </Badge>
+                        ))}
+                      </span>
+                      <span className="break-all font-mono text-xs text-muted">{c.email}</span>
                     </span>
-                  </TableCell>
-                  <TableCell className="max-w-48 truncate max-sm:hidden">
-                    {[c.first_name, c.last_name].filter(Boolean).join(" ") || <span className="text-faint">No name</span>}
-                  </TableCell>
-                  <TableCell className="max-w-48 truncate text-muted max-md:hidden">
-                    {c.company || <span className="text-faint">No company</span>}
                   </TableCell>
                 </TableRow>
               );
