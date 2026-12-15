@@ -413,6 +413,8 @@ describe("review step", () => {
     contacts: 3,
     counts: {},
     attachmentFailures: 0,
+    copies: { cc: [], bcc: [] },
+    copiesVary: false,
     ...over,
   });
   const review = (c: CampaignView, access: "ok" | "no_readonly" = "ok") =>
@@ -430,6 +432,13 @@ describe("review step", () => {
     expect(review(camp({ followups: [] }))).toMatch(/Follow-ups<\/dt>.*None/);
     expect(review(camp({ followups: [] }))).not.toContain("Follow-ups add sends");
     expect(review(camp({ mode: "draft", followups: [] }))).not.toContain("Follow-ups</dt>");
+  });
+
+  it("restates CC and BCC with a link back to the mode step (2026-12-15)", () => {
+    const html = review(camp({ copies: { cc: ["sam@vigor.test", "lee@vigor.test"], bcc: [] } }));
+    expect(html).toMatch(/CC<\/dt>.*sam@vigor.test, lee@vigor.test/);
+    expect(html).toMatch(/BCC<\/dt>.*None/);
+    expect(html).toContain("/campaigns/new?id=c1&amp;step=mode");
   });
 
   it("warns when the mailbox cannot send follow-ups", () => {

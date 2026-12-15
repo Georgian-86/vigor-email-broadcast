@@ -35,6 +35,7 @@ import { COMPOSE_SCOPE, READONLY_SCOPE } from "@/lib/gmail/oauth";
 import { dropStoredScope } from "@/lib/gmail/oauth-store";
 import { cleanSignature, mailboxDomain } from "@/lib/gmail/signature-policy";
 import { suppressionCandidates } from "@/lib/suppression/match";
+import { copiesForSend } from "@/lib/campaign/copy-recipients";
 import { renderTemplate } from "@/lib/template/render";
 import { templateVars } from "@/lib/template/vars";
 import { htmlPolicyViolations } from "@/lib/template/html-policy";
@@ -305,6 +306,9 @@ interface MessageContext extends WindowConfig {
   subject_tpl: string | null;
   body_text_tpl: string | null;
   body_html_tpl: string | null;
+  /** CC and BCC of this contact's round (migration 0014); null = none (unstamped or older row). */
+  copy_cc: string[] | null;
+  copy_bcc: string[] | null;
 }
 
 /** Task 19: an earlier message of a follow-up's chain (same campaign_contacts row, lower step). */
@@ -973,7 +977,7 @@ async function prepare(
       `select ca.id as campaign_id, ca.owner_id as campaign_owner_id, ca.status as campaign_status,
               ca.mode, ca.timezone, ca.window_start::text as window_start,
               ca.window_end::text as window_end, ca.send_days,
-              cc.status as cc_status, cc.vars as cc_vars,
+              cc.status as cc_status, cc.vars as cc_vars, cc.cc as copy_cc, cc.bcc as copy_bcc,
               co.id as contact_id, co.email, co.first_name, co.last_name, co.company, co.domain,
               co.custom, co.status as contact_status,
               st.id as step_id, st.delay_days,
@@ -1092,6 +1096,32 @@ async function prepare(
     return cancel(`contact_status:${ctx.contact_status}`);
   }
   if (ctx.cc_status !== "active") return cancel(`campaign_contact_status:${ctx.cc_status}`);
+
+  // CC and BCC of this contact's round (owner request 2026-12-15), on the first email and every
+  // follow-up. Suppression is re-checked for them too: a suppressed address (or parent domain) is
+  // left out of this email, which still goes to the contact. The contact is never copied on their own.
+  const savedCopies = { cc: ctx.copy_cc ?? [], bcc: ctx.copy_bcc ?? [] };
+  let copies = { cc: [] as string[], bcc: [] as string[] };
+  if (savedCopies.cc.length || savedCopies.bcc.length) {
+    const all = [...savedCopies.cc, ...savedCopies.bcc];
+    const cands = all.map(suppressionCandidates);
+    const hits = await c.query<{ kind: string; value: string }>(
+      `select kind, value from suppressions
+        where (kind = 'email' and value = any($1::text[])) or (kind = 'domain' and value = any($2::text[]))`,
+      [all, [...new Set(cands.flatMap((x) => x.domains))]],
+    );
+    const emails = new Set(hits.rows.filter((h) => h.kind === "email").map((h) => h.value));
+    const domains = new Set(hits.rows.filter((h) => h.kind === "domain").map((h) => h.value));
+    const picked = copiesForSend(savedCopies, ctx.email, (a) => {
+      const cand = suppressionCandidates(a);
+      return emails.has(cand.email) || cand.domains.some((d) => domains.has(d));
+    });
+    copies = { cc: picked.cc, bcc: picked.bcc };
+    if (picked.dropped) {
+      // Count only: no addresses in the audit log.
+      await auditWith(c, "message.copies_suppressed", "message", messageId, { dropped: picked.dropped });
+    }
+  }
 
   // Task 13 race guard (replaces the 90-day cooldown: a recent contact is a warning, not a block).
   // Cancel if another message to this contact, from another campaign_contacts row, was claimed or
@@ -1245,6 +1275,8 @@ async function prepare(
     ({ rfc822: mime, text: bodyText } = await buildMimeMessage({
       from: { name: fromName, email: mb.email },
       to: ctx.email,
+      ...(copies.cc.length ? { cc: copies.cc } : {}),
+      ...(copies.bcc.length ? { bcc: copies.bcc } : {}),
       subject: renderedSubject,
       text: text.output,
       ...(html ? { html: html.output } : {}),

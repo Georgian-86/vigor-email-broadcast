@@ -8,7 +8,8 @@ import { Callout } from "@/components/ui/callout";
 import { ICON } from "@/components/ui/icon";
 import type { CampaignMode } from "@/lib/db/types";
 import { cn } from "@/lib/utils";
-import { saveModeAction } from "../actions";
+import { CopyFields, copyErrors, copyValue, type CopyValue } from "@/components/campaigns/copy-fields";
+import { saveCopiesAction, saveModeAction } from "../actions";
 import { WizardFooter, stepHref } from "./wizard-footer";
 
 const OPTIONS: { value: CampaignMode; title: string; body: string; Icon: typeof Send }[] = [
@@ -30,14 +31,22 @@ export function ModeStep({
   campaignId,
   mode,
   followups = 0,
+  copies = { cc: [], bcc: [] },
+  senderEmail,
 }: {
   campaignId: string;
   mode: CampaignMode;
   /** Follow-up steps already set (Task 20): Gmail drafts drop them. */
   followups?: number;
+  /** The saved CC and BCC (owner request 2026-12-15). */
+  copies?: { cc: string[]; bcc: string[] };
+  /** The campaign's mailbox, which cannot be copied on its own emails. */
+  senderEmail?: string;
 }) {
   const router = useRouter();
   const [value, setValue] = React.useState<CampaignMode>(mode);
+  const [copy, setCopy] = React.useState<CopyValue>(() => copyValue(copies));
+  const copyInvalid = Object.keys(copyErrors(copy, senderEmail)).length > 0;
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
 
@@ -46,7 +55,8 @@ export function ModeStep({
     setError(null);
     try {
       const res = await saveModeAction(campaignId, value);
-      if (!res.ok) setError(res.error);
+      const saved = res.ok ? await saveCopiesAction(campaignId, copy.cc, copy.bcc) : res;
+      if (!saved.ok) setError(saved.error);
       else router.push(stepHref(campaignId, "schedule"));
     } catch {
       setError("We could not save the mode. Try again in a moment.");
@@ -107,8 +117,9 @@ export function ModeStep({
           The {followups === 1 ? "follow-up" : `${followups} follow-ups`} you set will be removed.
         </Callout>
       )}
+      <CopyFields value={copy} onChange={setCopy} senderEmail={senderEmail} />
       <WizardFooter back={{ href: stepHref(campaignId, "template"), label: "Template" }}>
-        <Button variant="primary" loading={busy} onClick={next}>
+        <Button variant="primary" loading={busy} disabled={copyInvalid} onClick={next}>
           Continue
         </Button>
       </WizardFooter>

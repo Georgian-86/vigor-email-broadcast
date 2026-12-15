@@ -3,6 +3,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { ArrowLeft, CircleCheck } from "lucide-react";
+import { CopyFields, copyErrors, copyValue, type CopyValue } from "@/components/campaigns/copy-fields";
 import { Button } from "@/components/ui/button";
 import { Callout } from "@/components/ui/callout";
 import { Dropzone, type DropzoneState } from "@/components/ui/dropzone";
@@ -38,7 +39,14 @@ function readFile(file: File, onProgress: (pct: number) => void): Promise<string
   });
 }
 
-export function ImportFlow({ campaignId }: { campaignId?: string }) {
+export function ImportFlow({
+  campaignId,
+  copies,
+}: {
+  campaignId?: string;
+  /** Importing into a live campaign: this batch's CC and BCC start from the campaign's last. */
+  copies?: { cc: string[]; bcc: string[]; senderEmail?: string };
+}) {
   const toast = useToast();
   const [stage, setStage] = React.useState<Stage>("upload");
   const [drop, setDrop] = React.useState<DropzoneState>({ status: "idle" });
@@ -48,6 +56,8 @@ export function ImportFlow({ campaignId }: { campaignId?: string }) {
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const [saved, setSaved] = React.useState<ConfirmResult | null>(null);
+  const [copy, setCopy] = React.useState<CopyValue>(() => copyValue(copies ?? { cc: [], bcc: [] }));
+  const copyInvalid = copies !== undefined && Object.keys(copyErrors(copy, copies.senderEmail)).length > 0;
 
   const steps: Step[] = (["Upload", "Map columns", "Review"] as const).map((label, i) => {
     const at = { upload: 0, map: 1, review: 2, done: 3 }[stage];
@@ -98,7 +108,13 @@ export function ImportFlow({ campaignId }: { campaignId?: string }) {
     setBusy(true);
     setError(null);
     try {
-      const res = await confirmImport(upload.base64, upload.filename, fullMapping(), campaignId);
+      const res = await confirmImport(
+        upload.base64,
+        upload.filename,
+        fullMapping(),
+        campaignId,
+        copies ? copy : undefined,
+      );
       if (!res.ok) setError(res.error);
       else {
         setSaved(res);
@@ -211,11 +227,19 @@ export function ImportFlow({ campaignId }: { campaignId?: string }) {
               ` ${preview.recentlyContacted} of them ${preview.recentlyContacted === 1 ? "was" : "were"} emailed by the team in the last 14 days: check the badges before you send.`}
           </p>
           <PreviewTabs preview={preview} />
+          {copies && (
+            <CopyFields
+              value={copy}
+              onChange={setCopy}
+              senderEmail={copies.senderEmail}
+              description="Copied on every email to the contacts you add from this file, follow-ups included. They start as this campaign's last CC and BCC: keep, change or clear them. Contacts already in the campaign keep theirs."
+            />
+          )}
           <div className="flex items-center gap-2">
             <Button variant="ghost" icon={<ArrowLeft {...ICON} />} onClick={() => setStage("map")}>
               Back to columns
             </Button>
-            <Button variant="primary" disabled={preview.new.length === 0} loading={busy} onClick={save}>
+            <Button variant="primary" disabled={preview.new.length === 0 || copyInvalid} loading={busy} onClick={save}>
               Save {preview.new.length} {preview.new.length === 1 ? "contact" : "contacts"}
             </Button>
           </div>

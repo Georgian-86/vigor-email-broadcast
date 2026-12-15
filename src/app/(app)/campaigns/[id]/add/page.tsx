@@ -28,6 +28,8 @@ export default async function AddContactsPage({ params }: { params: Promise<{ id
         campaignName={camp.name}
         contacts={contacts}
         limited={contacts.length >= ELIGIBLE_LIMIT}
+        copies={camp.copies}
+        senderEmail={camp.mailbox.email || undefined}
       />
     </>
   );

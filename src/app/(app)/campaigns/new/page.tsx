@@ -117,7 +117,15 @@ export default async function NewCampaignPage({
       />
     );
   } else if (current === "mode") {
-    body = <ModeStep campaignId={camp.id} mode={camp.mode} followups={camp.followups.length} />;
+    body = (
+      <ModeStep
+        campaignId={camp.id}
+        mode={camp.mode}
+        followups={camp.followups.length}
+        copies={camp.copies}
+        senderEmail={camp.mailbox.email}
+      />
+    );
   } else if (current === "schedule") {
     // Send now is the default, and stays chosen once saved (always-open window, no start_at).
     const sendNow = isAlwaysOpen(camp);

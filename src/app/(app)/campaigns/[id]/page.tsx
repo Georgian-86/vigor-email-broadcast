@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { CopySummary } from "@/components/campaigns/copy-summary";
 import { notFound, redirect } from "next/navigation";
 import { Inbox } from "lucide-react";
 import { PageHeader } from "@/components/shell/page-header";
@@ -176,6 +177,7 @@ export default async function CampaignPage({ params }: { params: Promise<{ id: s
               <dt className="text-muted">Contacts</dt>
               <dd className="tabular font-mono text-text">{camp.contacts}</dd>
             </div>
+            <CopySummary copies={camp.copies} vary={camp.copiesVary} />
             <div className="flex justify-between gap-4">
               <dt className="text-muted">Starts</dt>
               <dd className="tabular font-mono text-text">

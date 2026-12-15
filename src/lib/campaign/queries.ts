@@ -85,15 +85,19 @@ export type CampaignView = Campaign & {
   counts: Partial<Record<MessageStatus, number>>;
   /** Task 14 (review I2): messages failed because a file could not be read (missing or damaged). */
   attachmentFailures: number;
+  /** The latest CC and BCC (migration 0014): the wizard's, or the last batch added. */
+  copies: { cc: string[]; bcc: string[] };
+  /** Some contacts were queued with a different CC or BCC than the latest (an earlier batch). */
+  copiesVary: boolean;
 };
 
 export function getCampaign(userId: string, id: string): Promise<CampaignView | null> {
   if (!UUID.test(id)) return Promise.resolve(null);
   return withUser(userId, async (c) => {
-    const { rows } = await c.query<Campaign>(
+    const { rows } = await c.query<Campaign & { cc: string[]; bcc: string[] }>(
       `select id, created_at, owner_id, mailbox_id, name, mode, status, timezone,
               to_char(window_start, 'HH24:MI') as window_start, to_char(window_end, 'HH24:MI') as window_end,
-              send_days, start_at
+              send_days, start_at, cc, bcc
          from campaigns where id = $1`,
       [id],
     );
@@ -135,8 +139,16 @@ export function getCampaign(userId: string, id: string): Promise<CampaignView | 
         where cc.campaign_id = $1 and m.status = 'failed' and m.error = 'attachment_unavailable'`,
       [id],
     );
+    const vary = await c.query<{ hit: boolean }>(
+      `select exists (select 1 from campaign_contacts
+                       where campaign_id = $1 and cc is not null and (cc <> $2 or bcc <> $3)) as hit`,
+      [id, camp.cc, camp.bcc],
+    );
+    const { cc, bcc, ...rest } = camp;
     return {
-      ...camp,
+      ...rest,
+      copies: { cc, bcc },
+      copiesVary: vary.rows[0].hit,
       // A teammate's mailbox is invisible to a rep; the page still renders without it.
       mailbox: mb.rows[0] ?? {
         id: camp.mailbox_id,
