@@ -247,6 +247,8 @@ test("wizard → review: follow-ups are optional, default to days 1, 3, 7 and 9,
 
   // Live: the same editor, on, with the saved days; edits apply to follow-ups not sent yet.
   await expect(page).toHaveURL(new RegExp(`/campaigns/${id}$`));
+  await expect(page.getByText("Follow-ups: day 1 (Quick nudge), day 3 (Quick nudge), day 7 (Quick nudge) and day 9 (Quick nudge).")).toBeVisible();
+  await page.getByText("Change follow-ups").click();
   await expect(page.getByRole("switch", { name: "Set follow-ups" })).toHaveAttribute("aria-checked", "true");
   for (const [i, d] of ["1", "3", "7", "9"].entries()) await expect(dayInputs(page).nth(i)).toHaveValue(d);
   await page.getByRole("button", { name: "Remove follow-up 4" }).click();
@@ -262,11 +264,15 @@ test("wizard → review: follow-ups are optional, default to days 1, 3, 7 and 9,
   await page.getByRole("button", { name: "Cancel campaign" }).click();
   await page.getByRole("alertdialog").getByRole("button", { name: "Cancel campaign" }).click();
   await expect(page.locator("main header").getByText("Stopped", { exact: true })).toBeVisible();
-  await expect(page.getByText("This campaign was cancelled, so its follow-ups cannot change.")).toBeVisible();
+  // Stopped: the follow-ups card is gone, so nothing can change them.
+  await expect(page.getByText("Change follow-ups")).toHaveCount(0);
+  await expect(page.getByRole("switch", { name: "Set follow-ups" })).toHaveCount(0);
 });
 
 test("a live campaign without follow-ups can add them after launch", async ({ page }) => {
   await page.goto(`/campaigns/${seeded.bare}`);
+  await expect(page.getByText("No follow-ups. Vigor can email people again in the same thread if they don't reply.")).toBeVisible();
+  await page.getByText("Change follow-ups").click();
   const toggle = page.getByRole("switch", { name: "Set follow-ups" });
   await expect(toggle).toHaveAttribute("aria-checked", "false");
   await expect(page.getByRole("button", { name: "Save follow-ups" })).toHaveCount(0);
@@ -277,16 +283,27 @@ test("a live campaign without follow-ups can add them after launch", async ({ pa
   await expect(page.getByText("Follow-ups saved: 4 steps", { exact: true })).toBeVisible();
   await expect.poll(() => steps(seeded.bare)).toHaveLength(4);
   // The first email went 5 hours ago: follow-up 1 is due a day after it.
-  const progress = page.getByRole("region", { name: "Contact progress" });
-  await expect(progress.getByRole("row", { name: /leah\.park/ })).toContainText(/First email sent .* IST, next not before \d{1,2} \w{3} \d{4}/);
+  await page.getByText("Show details").click();
+  const progress = page.getByRole("region", { name: "Each person" });
+  await expect(progress.getByRole("row", { name: /leah\.park/ })).toContainText(
+    /First email sent (today|tomorrow|\w{3} \d{1,2} \w{3}( \d{4})?) at \d{1,2}:\d{2} [AP]M, next not before (today|tomorrow|\w{3} \d{1,2} \w{3}( \d{4})?)$/,
+  );
 });
 
 test("per-contact progress reads 'Stopped: replied' and the next follow-up, in IST", async ({ page }) => {
   await useDark(page);
   await page.goto(`/campaigns/${seeded.withFollowups}`);
-  const progress = page.getByRole("region", { name: "Contact progress" });
+  const card = page.getByRole("region", { name: "Follow-ups" });
+  await expect(card).toContainText("Follow-ups: day 1 (Quick nudge) and day 3 (Quick nudge). They stop when someone replies.");
+  // Ines got follow-up 1: started follow-ups keep their email.
+  await expect(card).toContainText("Follow-ups that have started can't change their email.");
+  await expect(page.getByRole("region", { name: "Status", exact: true })).toContainText("1 replied");
+  await page.getByText("Show details").click();
+  const progress = page.getByRole("region", { name: "Each person" });
   await expect(progress.getByRole("row", { name: /omar\.haddad/ })).toContainText("Stopped: replied");
-  await expect(progress.getByRole("row", { name: /ines\.roth/ })).toContainText(/Follow-up 1 of 2 sent .* IST, next not before \d{1,2} \w{3} \d{4}/);
+  await expect(progress.getByRole("row", { name: /ines\.roth/ })).toContainText(
+    /Follow-up 1 of 2 sent (today|tomorrow|\w{3} \d{1,2} \w{3}( \d{4})?) at \d{1,2}:\d{2} [AP]M, next not before (today|tomorrow|\w{3} \d{1,2} \w{3}( \d{4})?)$/,
+  );
   await expect(page.getByText("Days 1 and 3, using Quick nudge")).toBeVisible();
   await expect(page.getByRole("row", { name: /omar\.haddad.*Follow-up 1: Contact replied/ })).toBeVisible();
   await settle(page);
@@ -298,16 +315,19 @@ test("Task 21: the summary counts every contact, and a follow-up template can be
   await page.goto(`/campaigns/${seeded.withFollowups}`);
 
   // Summary: Omar replied before follow-up 1; Ines got follow-up 1 and waits for follow-up 2.
-  const summary = page.getByRole("region", { name: "Follow-up summary" });
-  await expect(summary.getByText("First email sent to 2 of 2 contacts")).toBeVisible();
+  await page.getByText("Show details").click();
+  const summary = page.getByRole("region", { name: "Follow-up progress" });
+  await expect(summary.getByText("First email sent to 2 of 2 people")).toBeVisible();
   const cells = async (step: number) =>
     (await summary.getByRole("row", { name: new RegExp(`^Follow-up ${step}\\b`) }).getByRole("cell").allTextContents()).map((t) =>
       t.trim(),
     );
-  expect(await cells(1)).toEqual(["Follow-up 1", "1", "0", "1", "0", "0"]);
-  expect(await cells(2)).toEqual(["Follow-up 2", "0", "1", "1", "0", "0"]);
+  // Step · Sent · Waiting · Replied · Stopped
+  expect(await cells(1)).toEqual(["Follow-up 1", "1", "0", "1", "0"]);
+  expect(await cells(2)).toEqual(["Follow-up 2", "0", "1", "1", "0"]);
 
   // Write a template from the follow-ups editor.
+  await page.getByText("Change follow-ups").click();
   await page.getByRole("button", { name: "New follow-up template", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "New follow-up template" });
   await expect(dialog).toBeVisible();

@@ -130,10 +130,11 @@ async function seed() {
     [seeded.draft, contactIds.slice(0, 5)],
   );
 
-  // A running campaign with real-looking progress, for the detail screenshots.
+  // A running campaign with real-looking progress, for the detail screenshots. It sends any time, so
+  // its status sentence reads "Sending now" whenever the spec runs.
   const live = await pool.query<{ id: string }>(
     `insert into campaigns (owner_id, mailbox_id, name, mode, status, timezone, window_start, window_end, send_days, start_at)
-     values ($1, $2, 'Q1 studio outreach', 'send', 'draft', 'America/New_York', '09:00', '17:00', '{1,2,3,4,5}',
+     values ($1, $2, 'Q1 studio outreach', 'send', 'draft', 'America/New_York', '00:00', '24:00', '{1,2,3,4,5,6,7}',
              now() - interval '2 days') returning id`,
     [userId, mailboxId],
   );
@@ -270,12 +271,39 @@ for (const theme of THEMES) {
       await useTheme(page, theme);
       await page.goto(`/campaigns/${seeded.live}`);
       await expect(page.getByRole("heading", { name: "Q1 studio outreach" })).toBeVisible();
-      await expect(page.getByRole("row", { name: /IST/ }).first()).toBeVisible(); // times are always IST
       await expect(page.locator("main header").getByText("Sending", { exact: true })).toBeVisible();
-      await expect(page.getByRole("row", { name: /Didn.t send 1/ })).toBeVisible();
-      await expect(page.getByText("Gmail refused the message")).toBeVisible();
+      // One sentence and one bar lead the page; the pace comes from the mailbox's gap.
+      const status = page.getByRole("region", { name: "Status", exact: true });
+      await expect(status).toContainText("Sending now. 3 of 6 emails sent. The rest go out about 1 every 30 seconds.");
+      await expect(status.getByRole("meter", { name: "Campaign progress" })).toBeVisible();
+      await expect(status).toContainText("1 needs a look");
+      // Needs a look is open: the person, a status word and a plain reason, no error code.
+      const look = page.locator("details#needs-a-look");
+      await expect(look).toHaveAttribute("open", "");
+      await expect(look).toContainText("ivo.petrak@greyfield-media.example");
+      await expect(look).toContainText("Gmail rejected this email.");
+      await expect(look).not.toContainText("gmail_400");
+      // One primary action.
+      await expect(page.locator("main header").getByRole("link", { name: "Add people" })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Pause sending" })).toBeVisible();
+      // The tables wait behind "Show details".
+      await expect(page.getByRole("region", { name: "Emails by status" })).toBeHidden();
       await settle(page);
       await shot(page, `campaign-detail-${theme}`);
+      await page.getByText("Show details").click();
+      await expect(page.getByRole("row", { name: /IST/ }).first()).toBeVisible(); // times are always IST
+      const byStatus = page.getByRole("region", { name: "Emails by status" });
+      await expect(byStatus.getByRole("row", { name: /Didn.t send 1/ })).toBeVisible();
+      // Only non-zero statuses.
+      await expect(byStatus.getByRole("row", { name: /Sending now/ })).toHaveCount(0);
+      const latest = page.getByRole("region", { name: "Latest emails" });
+      await expect(latest.getByRole("cell", { name: "Gmail rejected this email." })).toHaveAttribute(
+        "title",
+        "gmail_400:invalidArgument",
+      );
+      await settle(page);
+      if (theme === "dark") await shot(page, "campaign-detail-details-open-dark");
+      await page.getByText("Show details").click();
       await page.getByRole("button", { name: "Cancel campaign" }).click();
       const dialog = page.getByRole("alertdialog", { name: "Cancel this campaign?" });
       await expect(dialog).toContainText("Cancels 2 queued emails.");
@@ -283,10 +311,40 @@ for (const theme of THEMES) {
       await shot(page, `campaign-cancel-dialog-${theme}`, false);
       await dialog.getByRole("button", { name: "Keep campaign" }).click();
     });
+
+    test("finished campaign: success bar, never red", async ({ page }) => {
+      await useTheme(page, theme);
+      await pool.query("update campaigns set status = 'completed' where id = $1", [seeded.live]);
+      try {
+        await page.goto(`/campaigns/${seeded.live}`);
+        await expect(page.locator("main header").getByText("Finished", { exact: true })).toBeVisible();
+        const status = page.getByRole("region", { name: "Status", exact: true });
+        await expect(status).toContainText("Finished. 3 of 6 emails were sent.");
+        const fill = status.getByRole("meter", { name: "Campaign progress" }).locator("div");
+        await expect(fill).toHaveClass(/bg-success/);
+        await expect(fill).not.toHaveClass(/bg-danger/);
+        // Finished takes more people: Add people is the one primary.
+        await expect(page.locator("main header").getByRole("link", { name: "Add people" })).toBeVisible();
+        await expect(page.getByRole("button", { name: "Pause sending" })).toHaveCount(0);
+        await settle(page);
+        await shot(page, `campaign-detail-finished-${theme}`);
+      } finally {
+        await pool.query("update campaigns set status = 'running' where id = $1", [seeded.live]);
+      }
+    });
   });
 
   test.describe(`${theme} mobile`, () => {
     test.use({ viewport: MOBILE });
+    test("campaign detail fits 390 px with its primary in the first viewport", async ({ page }) => {
+      await useTheme(page, theme);
+      await page.goto(`/campaigns/${seeded.live}`);
+      await expect(page.getByRole("region", { name: "Status", exact: true })).toContainText("Sending now. 3 of 6");
+      await expect(page.getByRole("link", { name: "Add people" })).toBeInViewport();
+      await noSideScroll(page);
+      await page.getByText("Show details").click();
+      await noSideScroll(page);
+    });
     test("editor and review", async ({ page }) => {
       await useTheme(page, theme);
       await page.goto(`/templates/${seeded.template}`);
@@ -409,7 +467,11 @@ test.describe("end to end", () => {
     const id = page.url().split("/").pop()!;
     await expect(page.getByRole("heading", { name: "Harbor studios, January" })).toBeVisible();
     await expect(page.locator("main header").getByText("Scheduled", { exact: true })).toBeVisible();
-    // Times show in IST whatever the campaign's zone or the browser's: 1 Feb 2027 10:00 New York = 20:30 IST.
+    // Times show in IST whatever the campaign's zone or the browser's: 1 Feb 2027 10:00 New York = 8:30 PM IST.
+    await expect(page.getByRole("region", { name: "Status", exact: true })).toContainText(
+      "Starts Mon 1 Feb 2027 at 8:30 PM. 4 emails are ready to go.",
+    );
+    await page.getByText("Show details").click();
     await expect(page.getByText("Mon 1 Feb 2027, 20:30 IST").first()).toBeVisible();
     const msgs = await pool.query<{ status: string; due_at: Date }>(
       "select m.status, m.due_at from messages m join campaign_contacts cc on cc.id = m.campaign_contact_id where cc.campaign_id = $1",
@@ -422,13 +484,20 @@ test.describe("end to end", () => {
       expect(m.due_at.toISOString()).toBe("2027-02-01T15:00:00.000Z");
     }
 
-    await page.getByRole("button", { name: "Pause" }).click();
+    await page.getByRole("button", { name: "Pause sending" }).click();
     await expect(page.locator("main header").getByText("Paused", { exact: true })).toBeVisible();
-    await page.getByRole("button", { name: "Resume" }).click();
+    await expect(page.getByRole("region", { name: "Status", exact: true })).toContainText("Paused. 0 of 4 emails sent. Press Resume sending to carry on.");
+    await page.getByRole("button", { name: "Resume sending" }).click();
     await expect(page.locator("main header").getByText("Scheduled", { exact: true })).toBeVisible();
     await page.getByRole("button", { name: "Cancel campaign" }).click();
     await page.getByRole("alertdialog").getByRole("button", { name: "Cancel campaign" }).click();
     await expect(page.locator("main header").getByText("Stopped", { exact: true })).toBeVisible();
+    await expect(page.getByRole("region", { name: "Status", exact: true })).toContainText(
+      "Stopped. 0 of 4 emails were sent. The other 4 won't be sent.",
+    );
+    // Stopped is read-only: no actions, no follow-ups card.
+    await expect(page.locator("main header").getByRole("button")).toHaveCount(0);
+    await expect(page.getByText("Change follow-ups")).toHaveCount(0);
     await expect
       .poll(async () =>
         (
@@ -483,8 +552,8 @@ test.describe("end to end", () => {
     await expect(page).toHaveURL(/\/campaigns\/[0-9a-f-]{36}$/);
     const id = page.url().split("/").pop()!;
     await expect(page.locator("main header").getByText("Scheduled", { exact: true })).toBeVisible();
-    await expect(page.locator("main header")).toContainText(`Send automatically from ${MAILBOX}, any time.`);
-    await expect(page.getByText("Sending about 25–35 seconds apart")).toBeVisible();
+    await expect(page.locator("main header")).toContainText(`From ${MAILBOX} · Sends any time, every day`);
+    await expect(page.getByRole("region", { name: "Status", exact: true })).toContainText(/^Starts today at \d{1,2}:\d{2} [AP]M\. 2 emails are ready to go\./);
     type Row = { timezone: string; window_start: string; window_end: string; send_days: number[]; start_at: Date };
     const camp = await pool.query<Row>(
       "select timezone, window_start::text, window_end::text, send_days, start_at from campaigns where id = $1",
@@ -550,7 +619,7 @@ test.describe("end to end", () => {
       [SET_B[1]],
     );
     await page.goto(`/campaigns/${seeded.live}`);
-    await page.getByRole("link", { name: "Add contacts" }).click();
+    await page.getByRole("link", { name: "Add people" }).click();
     await expect(page).toHaveURL(new RegExp(`/campaigns/${seeded.live}/add$`));
     await expect(page.getByRole("heading", { name: "Add contacts to Q1 studio outreach" })).toBeVisible();
     // Queued elsewhere: not offered. Already in this campaign: offered for a new round.

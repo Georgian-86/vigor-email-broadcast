@@ -1,10 +1,17 @@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Tooltip } from "@/components/ui/tooltip";
 import type { FollowupCounts } from "@/lib/campaign/followup-progress";
+
+/** The explanation that used to sit under the table, now the "Stopped" header's help. */
+const STOPPED_HELP =
+  "People whose follow-ups ended before this step: they bounced, unsubscribed, or an email couldn't go out. " +
+  "Waiting includes follow-ups not queued yet. Someone added again counts once, by their latest round.";
 
 /**
  * Task 21 Part A: who has been followed up, across every contact of the campaign (the latest round
- * of each), above the per-contact table that shows only the latest rows. Counts come from
- * followupCounts, which classifies each contact exactly as its row label does.
+ * of each), above the per-person table that shows only the latest rows. Counts come from
+ * followupCounts, which classifies each contact exactly as its row label does. Simple UI Task 3:
+ * one flat header, Step · Sent · Waiting · Replied · Stopped (bounced or unsubscribed + other).
  */
 export function FollowupSummary({ counts }: { counts: FollowupCounts }) {
   const n = (v: number) => (
@@ -15,53 +22,42 @@ export function FollowupSummary({ counts }: { counts: FollowupCounts }) {
   return (
     <section aria-labelledby="followup-summary" className="flex min-w-0 flex-col gap-3">
       <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-        <h2 id="followup-summary" className="text-base font-medium text-text">
-          Follow-up summary
-        </h2>
+        <h3 id="followup-summary" className="text-sm font-medium text-text">
+          Follow-up progress
+        </h3>
         <span className="text-sm text-muted">
-          {`First email sent to ${counts.firstSent} of ${counts.contacts} ${counts.contacts === 1 ? "contact" : "contacts"}`}
+          {`First email sent to ${counts.firstSent} of ${counts.contacts} ${counts.contacts === 1 ? "person" : "people"}`}
         </span>
       </div>
       {counts.steps.length > 0 && (
-        <>
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead rowSpan={2}>Step</TableHead>
-                <TableHead rowSpan={2} numeric>
-                  Sent
-                </TableHead>
-                <TableHead rowSpan={2} numeric>
-                  Waiting
-                </TableHead>
-                <TableHead colSpan={3} className="text-center">
-                  Stopped
-                </TableHead>
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>Step</TableHead>
+              <TableHead numeric>Sent</TableHead>
+              <TableHead numeric>Waiting</TableHead>
+              <TableHead numeric>Replied</TableHead>
+              <TableHead numeric>
+                <Tooltip content={STOPPED_HELP}>
+                  <span tabIndex={0} className="focus-ring cursor-help rounded-sm underline decoration-dotted underline-offset-4">
+                    Stopped
+                  </span>
+                </Tooltip>
+              </TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {counts.steps.map((s) => (
+              <TableRow key={s.step}>
+                <TableCell>{`Follow-up ${s.step}`}</TableCell>
+                {n(s.sent)}
+                {n(s.waiting)}
+                {n(s.replied)}
+                {n(s.bouncedUnsubscribed + s.other)}
               </TableRow>
-              <TableRow>
-                <TableHead numeric>Replied</TableHead>
-                <TableHead numeric>Bounced or unsubscribed</TableHead>
-                <TableHead numeric>Other</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {counts.steps.map((s) => (
-                <TableRow key={s.step}>
-                  <TableCell>{`Follow-up ${s.step}`}</TableCell>
-                  {n(s.sent)}
-                  {n(s.waiting)}
-                  {n(s.replied)}
-                  {n(s.bouncedUnsubscribed)}
-                  {n(s.other)}
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-          <p className="text-xs text-faint">
-            Waiting includes follow-ups not queued yet. Stopped counts contacts whose follow-ups ended before that step. Other
-            covers failed, cancelled, skipped and removed. A contact added again counts once, by its latest round.
-          </p>
-        </>
+            ))}
+          </TableBody>
+        </Table>
       )}
     </section>
   );

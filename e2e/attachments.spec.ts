@@ -23,7 +23,7 @@ const sha = (b: Buffer) => createHash("sha256").update(b).digest("hex");
 const pool = new Pool({
   connectionString: process.env.DATABASE_URL ?? "postgresql://postgres:postgres@localhost:5432/vigor_dev",
 });
-const seeded = { template: "", lockedTemplate: "", draft: "" };
+const seeded = { template: "", lockedTemplate: "", draft: "", live: "", mailbox: "", contact: "" };
 
 async function cleanup() {
   await pool.query(
@@ -52,6 +52,7 @@ async function seed() {
     "insert into mailboxes (email, owner_id, status, auth_mode) values ($1, $2, 'active', 'dwd') returning id",
     [MAILBOX, userId],
   );
+  seeded.mailbox = mb.rows[0].id;
   const contactIds: string[] = [];
   for (const email of CONTACTS) {
     const [first, last] = email.split("@")[0].split(".");
@@ -106,6 +107,8 @@ async function seed() {
     seeded.lockedTemplate,
   ]);
   await pool.query("update campaigns set status = 'running' where id = $1", [live.rows[0].id]);
+  seeded.live = live.rows[0].id;
+  seeded.contact = contactIds[1];
 }
 
 test.describe.configure({ mode: "serial" });
@@ -200,4 +203,26 @@ test("removing an attachment updates the list and the budget", async ({ page }) 
   await expect(section.getByText("0 MB of 17 MB")).toBeVisible();
   // The blob stays for the daily GC (24 h grace).
   expect((await pool.query("select 1 from attachment_blobs where sha256 = $1", [sha(PDF)])).rowCount).toBe(1);
+});
+
+test("the campaign page says when a file couldn't be read: nobody received those emails", async ({ page }) => {
+  const cc = await pool.query<{ id: string }>(
+    "insert into campaign_contacts (campaign_id, contact_id) values ($1, $2) returning id",
+    [seeded.live, seeded.contact],
+  );
+  await pool.query(
+    `insert into messages (campaign_contact_id, step_no, mailbox_id, due_at, status, error)
+     values ($1, 0, $2, now() - interval '1 hour', 'failed', 'attachment_unavailable')`,
+    [cc.rows[0].id, seeded.mailbox],
+  );
+  await page.goto(`/campaigns/${seeded.live}`);
+  await expect(page.getByText("A file on this email couldn't be read", { exact: true })).toBeVisible();
+  await expect(
+    page.getByText(
+      "1 email didn't go out and nobody received it. Make a copy of the email, add the file again, and use the copy for this person.",
+    ),
+  ).toBeVisible();
+  const look = page.locator("details#needs-a-look");
+  await expect(look).toContainText(CONTACTS[1]);
+  await expect(look).toContainText("A file on the email couldn't be read.");
 });

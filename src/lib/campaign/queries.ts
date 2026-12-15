@@ -184,6 +184,57 @@ export function recentMessages(userId: string, campaignId: string, limit = 25): 
   });
 }
 
+export type AttentionRow = {
+  id: string;
+  step_no: number;
+  status: Extract<MessageStatus, "failed" | "unknown">;
+  error: string | null;
+  email: string;
+  /** "First Last" from the contact, or null when the contact has no name. */
+  name: string | null;
+};
+export type CampaignAttention = {
+  rows: AttentionRow[];
+  /** People whose latest round replied, or unsubscribed or bounced (the reply check and unsubscribe page set these). */
+  facts: { replied: number; unsubscribedOrBounced: number };
+};
+
+/**
+ * Simple UI Task 3, read-only under RLS: the emails that need a look (failed or unconfirmed),
+ * newest first, and the reply and unsubscribe counts shown under the status sentence.
+ */
+export function campaignAttention(userId: string, campaignId: string, limit = 100): Promise<CampaignAttention> {
+  const none: CampaignAttention = { rows: [], facts: { replied: 0, unsubscribedOrBounced: 0 } };
+  if (!UUID.test(campaignId)) return Promise.resolve(none);
+  return withUser(userId, async (c) => {
+    const rows = await c.query<AttentionRow>(
+      `select m.id, m.step_no, m.status, m.error, co.email,
+              nullif(trim(concat_ws(' ', co.first_name, co.last_name)), '') as name
+         from messages m
+         join campaign_contacts cc on cc.id = m.campaign_contact_id
+         join contacts co on co.id = cc.contact_id
+        where cc.campaign_id = $1 and m.status in ('failed', 'unknown')
+        order by coalesce(m.sent_at, m.claimed_at, m.due_at) desc, co.email
+        limit $2`,
+      [campaignId, limit],
+    );
+    const facts = await c.query<{ replied: number; stopped: number }>(
+      `select count(*) filter (where cc.status = 'replied')::int as replied,
+              count(*) filter (where cc.status in ('unsubscribed', 'bounced'))::int as stopped
+         from campaign_contacts cc
+        where cc.campaign_id = $1
+          and not exists (select 1 from campaign_contacts newer
+                           where newer.campaign_id = cc.campaign_id and newer.contact_id = cc.contact_id
+                             and newer.round > cc.round)`,
+      [campaignId],
+    );
+    return {
+      rows: rows.rows,
+      facts: { replied: facts.rows[0]?.replied ?? 0, unsubscribedOrBounced: facts.rows[0]?.stopped ?? 0 },
+    };
+  });
+}
+
 /**
  * Whether follow-ups can go out from this mailbox (Task 20 reconnect banner). Delegated mailboxes
  * always can. An OAuth mailbox needs a live connection and a grant that includes gmail.readonly:

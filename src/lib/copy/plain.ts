@@ -1,5 +1,6 @@
 import type { CampaignMode, CampaignStatus, ContactStatus, MailboxStatus, MessageStatus } from "@/lib/db/types";
-import { RAMP } from "@/lib/engine/pacing";
+import { RAMP, isAlwaysOpen, type WindowConfig } from "@/lib/engine/pacing";
+import { dayList, tzLabel } from "@/lib/campaign/format";
 
 /**
  * Every plain-language word the UI shows for a status, mode or rule lives here, so the copy is
@@ -154,4 +155,78 @@ export const NEXT_STEP = {
     body: "Pick an email, choose who gets it, and Vigor sends it for you.",
     action: "New campaign",
   },
+} as const;
+
+/**
+ * Why an email in "Needs a look" did not go out, from the engine's message.error code (plan Task 3).
+ * An `unknown` email may have reached Gmail (at-most-once), so it always reads "check Sent", never
+ * "didn't go out". The raw code is shown only as a title in the details table.
+ */
+export const FAILURE_REASON = {
+  rejected: "Gmail rejected this email.",
+  unconfirmed: "Gmail didn't confirm it. Check your Sent folder.",
+  attachment: "A file on the email couldn't be read.",
+  other: "It didn't go out.",
+} as const;
+
+export function failureReason(status: MessageStatus, error: string | null): string {
+  if (status === "unknown") return FAILURE_REASON.unconfirmed;
+  const e = error ?? "";
+  if (e.startsWith("attachment_")) return FAILURE_REASON.attachment;
+  if (/^gmail_4\d\d:/.test(e)) return FAILURE_REASON.rejected;
+  if (/^gmail_(5\d\d|ambiguous)/.test(e) || e.includes("timeout")) return FAILURE_REASON.unconfirmed;
+  return FAILURE_REASON.other;
+}
+
+/** A file on the first email could not be read, so those emails were never handed to Gmail. */
+export const ATTACHMENT_FAILURE = {
+  title: "A file on this email couldn't be read",
+  body: (n: number) =>
+    n === 1
+      ? "1 email didn't go out and nobody received it. Make a copy of the email, add the file again, and use the copy for this person."
+      : `${n} emails didn't go out and nobody received them. Make a copy of the email, add the file again, and use the copy for these people.`,
+} as const;
+
+/** "Save as Gmail drafts": an unsubscribe does not remove a draft already made. */
+export const DRAFTS_STAY = {
+  title: "Your drafts stay in Gmail",
+  body: "If someone unsubscribes after their draft was made, the draft is still there. Delete it before you press Send.",
+} as const;
+
+export const FOLLOWUPS_DRAFT_MODE = "Follow-ups only work when Vigor sends for you.";
+/** A follow-up step that has gone out keeps its email (R28 template lock). */
+export const FOLLOWUP_LOCK = "Follow-ups that have started can't change their email.";
+
+const joinAnd = (parts: string[]) =>
+  parts.length <= 1 ? parts.join("") : `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`;
+
+/** "Follow-ups: day 3 (Gentle nudge) and day 7 (Case study share). They stop when someone replies." */
+export function followupLine(steps: readonly { delayDays: number; templateName: string }[]): string {
+  if (steps.length === 0) return "No follow-ups. Vigor can email people again in the same thread if they don't reply.";
+  const list = joinAnd(steps.map((s) => `day ${s.delayDays} (${s.templateName})`));
+  return steps.length === 1
+    ? `Follow-up: ${list}. It stops when someone replies.`
+    : `Follow-ups: ${list}. They stop when someone replies.`;
+}
+
+/** "09:30" -> "9:30 AM"; the window's ends "00:00" and "24:00" read "midnight". */
+function clock(t: string): string {
+  const [h, m] = t.slice(0, 5).split(":").map(Number);
+  if ((h === 0 || h === 24) && m === 0) return "midnight";
+  const hour = h % 12 === 0 ? 12 : h % 12;
+  return `${hour}:${String(m).padStart(2, "0")} ${h < 12 || h === 24 ? "AM" : "PM"}`;
+}
+
+/** The campaign's sending hours as a sentence: "Sends 9:00 AM to 5:00 PM (New York), Mon to Fri". */
+export function sendingHours(c: WindowConfig): string {
+  if (isAlwaysOpen(c)) return "Sends any time, every day";
+  return `Sends ${clock(c.window_start)} to ${clock(c.window_end)} (${tzLabel(c.timezone)}), ${dayList(c.send_days)}`;
+}
+
+/** The small facts under a campaign's status sentence, shown only when non-zero. */
+export const CAMPAIGN_FACT = {
+  replied: (n: number) => `${n} replied`,
+  attention: (n: number) => `${n} ${n === 1 ? "needs" : "need"} a look`,
+  stopped: (n: number) => `${n} unsubscribed or bounced`,
+  attentionSummary: (n: number) => `${n} ${n === 1 ? "email needs" : "emails need"} a look`,
 } as const;

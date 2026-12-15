@@ -93,6 +93,11 @@ export interface FollowupsSectionProps {
    * the owner's templates), a "New follow-up template" action sits next to the template picker(s).
    */
   onCreateTemplate?: CreateTemplate;
+  /**
+   * Simple UI Task 3: inside the campaign page's Follow-ups card, which has its own heading. The
+   * editor drops its card and heading; everything else (switch, notices, rules) is unchanged.
+   */
+  embedded?: boolean;
 }
 
 /**
@@ -101,7 +106,7 @@ export interface FollowupsSectionProps {
  * live campaign page. Hidden, with a one-line reason, for draft-mode campaigns.
  */
 export function FollowupsSection(props: FollowupsSectionProps) {
-  const { value, onChange, firstSubject, mode, access, mailboxEmail, canReconnect, error, locked, footer, draftReason, onCreateTemplate } =
+  const { value, onChange, firstSubject, mode, access, mailboxEmail, canReconnect, error, locked, footer, draftReason, onCreateTemplate, embedded } =
     props;
   const headingId = React.useId();
   // Templates written here join the pickers at once; the server list has them after a refresh.
@@ -112,12 +117,15 @@ export function FollowupsSection(props: FollowupsSectionProps) {
   const withFiles = options.some((o) => "disabled" in o && o.disabled);
   const n = value.rows.length;
 
-  const shell = (children: React.ReactNode) => (
-    <section aria-labelledby={headingId} className="flex flex-col gap-4 rounded-md bg-surface-1 p-6 shadow-raised">
-      {children}
-    </section>
-  );
-  const heading = (
+  const shell = (children: React.ReactNode) =>
+    embedded ? (
+      <div className="flex flex-col gap-4">{children}</div>
+    ) : (
+      <section aria-labelledby={headingId} className="flex flex-col gap-4 rounded-md bg-surface-1 p-6 shadow-raised">
+        {children}
+      </section>
+    );
+  const heading = embedded ? null : (
     <h2 id={headingId} className="flex items-baseline gap-2 text-base font-medium text-text">
       Follow-ups
       <span className="text-xs font-normal text-faint">Optional</span>

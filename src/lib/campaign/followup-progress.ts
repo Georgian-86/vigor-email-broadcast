@@ -1,6 +1,6 @@
 import type { CampaignContactStatus, CampaignMode, CampaignStatus, MessageStatus } from "@/lib/db/types";
 import type { FollowupAccess } from "./followup-editor";
-import { formatDateIST, formatDateTimeIST } from "@/lib/time/ist";
+import { formatDateIST, formatDateTimeIST, formatDayIST, formatWhenIST } from "@/lib/time/ist";
 import { followupStopReason, messageNote } from "./format";
 
 /**
@@ -39,6 +39,11 @@ export type ProgressInput = {
    * reads "…, campaign cancelled" (or completed) and counts as stopped (other).
    */
   campaignStatus?: CampaignStatus;
+  /**
+   * Simple UI (Task 3): times as sentences ("today at 2:05 PM", "Wed 16 Dec") instead of
+   * timestamps. Wording only; the walk is the same.
+   */
+  plainTimes?: boolean;
 };
 export type Progress = { text: string; tone: "neutral" | "success" | "warning" | "danger" };
 
@@ -93,7 +98,9 @@ function analyse(input: ProgressInput): Analysis {
 }
 
 function walk(input: ProgressInput): Analysis {
-  const { ccStatus, messages, delays, mode, access = "ok", replacedBy = null, now = new Date() } = input;
+  const { ccStatus, messages, delays, mode, access = "ok", replacedBy = null, now = new Date(), plainTimes = false } = input;
+  const at = (d: Date) => (plainTimes ? formatWhenIST(d, now) : formatDateTimeIST(d));
+  const day = (d: Date) => (plainTimes ? formatDayIST(d, now) : formatDateIST(d));
   if (ccStatus === "skipped") return ended("Skipped", "neutral");
   // The reply check and the unsubscribe page set the contact row; that ends the chain.
   if (ccStatus === "replied") return stopped("replied");
@@ -105,12 +112,12 @@ function walk(input: ProgressInput): Analysis {
   const notSent = "First email not sent";
   if (!first) return ccStatus === "active" ? waiting("Not queued yet", notSent) : ended("Not queued yet", "neutral");
 
-  if (first.status === "queued") return waiting(`First email queued for ${formatDateTimeIST(first.due_at)}`, notSent);
+  if (first.status === "queued") return waiting(`First email queued for ${at(first.due_at)}`, notSent);
   if (first.status === "sending") return waiting("Sending the first email", "Sending the first email");
   // The materialiser follows up only a sent step 0, so an unconfirmed first email ends the chain.
   if (first.status === "unknown") return ended("First email not confirmed", "warning");
   if (first.status === "drafted") {
-    const text = `Drafted in Gmail ${formatDateTimeIST(first.sent_at ?? first.due_at)}`;
+    const text = `Drafted in Gmail ${at(first.sent_at ?? first.due_at)}`;
     return { progress: { text, tone: "neutral" }, chain: { kind: "done" } };
   }
   if (first.status !== "sent") {
@@ -133,7 +140,7 @@ function walk(input: ProgressInput): Analysis {
     }
   }
 
-  const head = k === 0 ? `First email sent ${formatDateTimeIST(last.sent_at!)}` : `Follow-up ${k} of ${n} sent ${formatDateTimeIST(last.sent_at!)}`;
+  const head = k === 0 ? `First email sent ${at(last.sent_at!)}` : `Follow-up ${k} of ${n} sent ${at(last.sent_at!)}`;
   if (latest.step_no > k && latest.status === "sending") return waiting(`${head}, sending the next`, head);
   const pending = latest.step_no > k && latest.status === "queued";
   if (pending || (k < delays.length && ccStatus === "active" && mode === "send")) {
@@ -149,7 +156,7 @@ function walk(input: ProgressInput): Analysis {
     const due = pending
       ? latest.due_at
       : new Date(Math.max(first.sent_at!.getTime() + delays[k] * DAY_MS, last.sent_at!.getTime() + DAY_MS));
-    const next = due.getTime() <= now.getTime() ? "next due now" : `next not before ${formatDateIST(due)}`;
+    const next = due.getTime() <= now.getTime() ? "next due now" : `next not before ${day(due)}`;
     return waiting(`${head}, ${next}`, head);
   }
   if (k >= delays.length) {

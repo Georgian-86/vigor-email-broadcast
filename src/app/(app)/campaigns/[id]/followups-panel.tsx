@@ -113,6 +113,7 @@ export function FollowupsPanel({
       canReconnect={canReconnect}
       // Follow-ups use the campaign owner's templates (R28), so only the owner writes one here.
       onCreateTemplate={canReconnect ? saveTemplateAction : undefined}
+      embedded
       error={error}
       locked={
         status === "cancelled"

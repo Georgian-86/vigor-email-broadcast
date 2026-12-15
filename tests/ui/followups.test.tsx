@@ -7,6 +7,7 @@ import { FollowupProgressTable } from "@/components/campaigns/followup-progress-
 import { FollowupSummary } from "@/components/campaigns/followup-summary";
 import { NewFollowupTemplateForm } from "@/components/campaigns/new-followup-template";
 import { Toaster } from "@/components/ui/toast";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import { FollowupsPanel } from "@/app/(app)/campaigns/[id]/followups-panel";
 import { ReviewStep } from "@/app/(app)/campaigns/new/review-step";
 import { TemplateStep } from "@/app/(app)/campaigns/new/template-step";
@@ -34,7 +35,9 @@ const router = {
 const render = (node: React.ReactNode) =>
   renderToStaticMarkup(
     <AppRouterContext.Provider value={router}>
-      <Toaster>{node}</Toaster>
+      <TooltipProvider>
+        <Toaster>{node}</Toaster>
+      </TooltipProvider>
     </AppRouterContext.Provider>,
   );
 
@@ -198,7 +201,7 @@ describe("per-contact progress", () => {
         mode="send"
         delays={[1, 3]}
         total={2}
-        now={s0}
+        now={new Date(s0.getTime() + 86_400_000)}
         rows={[
           {
             id: "a",
@@ -225,9 +228,10 @@ describe("per-contact progress", () => {
         ]}
       />,
     );
-    expect(html).toContain("Contact progress");
+    // Simple UI Task 3: "Each person", with times as IST sentences.
+    expect(html).toContain("Each person");
     expect(html).toContain("Stopped: replied");
-    expect(html).toContain("Follow-up 1 of 2 sent Tue 15 Dec 2026, 14:05 IST, next not before 17 Dec 2026");
+    expect(html).toContain("Follow-up 1 of 2 sent today at 2:05 PM, next not before Thu 17 Dec");
     expect(html).toContain("round 2");
   });
 
@@ -263,12 +267,16 @@ describe("Task 21: follow-up summary and labels", () => {
         }}
       />,
     );
-    expect(html).toContain("First email sent to 62 of 64 contacts");
-    expect(html).toContain("Follow-up summary");
-    for (const h of ["Sent", "Waiting", "Replied", "Bounced or unsubscribed", "Other"]) expect(html).toContain(`>${h}<`);
-    expect(html).toMatch(/Follow-up 1<\/td>.*>40<.*>20<.*>1<.*>2<.*>1</);
-    expect(html).toMatch(/Follow-up 2<\/td>.*>0<.*>58<.*>3<.*>2<.*>1</);
-    expect(html).toContain("Stopped");
+    expect(html).toContain("First email sent to 62 of 64 people");
+    // Simple UI Task 3: one flat header row, Step · Sent · Waiting · Replied · Stopped.
+    expect(html).toContain("Follow-up progress");
+    const heads = [...html.matchAll(/<th[^>]*>(.*?)<\/th>/g)].map((m) => m[1].replace(/<[^>]+>/g, ""));
+    expect(heads).toEqual(["Step", "Sent", "Waiting", "Replied", "Stopped"]);
+    expect(html).not.toContain("rowspan");
+    // Stopped = bounced or unsubscribed + other; its explanation is the header's help, reachable by keyboard.
+    expect(html).toMatch(/Follow-up 1<\/td>.*>40<.*>20<.*>1<.*>3</);
+    expect(html).toMatch(/Follow-up 2<\/td>.*>0<.*>58<.*>3<.*>3</);
+    expect(html).toMatch(/<span[^>]*tabindex="0"[^>]*>Stopped<\/span>/);
   });
 
   it("the table's 'Latest N of M' note says the counts above cover everyone", () => {
@@ -281,7 +289,7 @@ describe("Task 21: follow-up summary and labels", () => {
         rows={[{ id: "b", email: "ben@example.org", round: 1, replacedBy: null, status: "active", messages: [sentMsg(0, s0)] }]}
       />,
     );
-    expect(html).toContain("Latest 1 of 120. The counts above cover every contact.");
+    expect(html).toContain("Showing the latest 1 of 120 people. The counts above cover everyone.");
   });
 
   it("labels a replaced round 'Replaced by round N' and a passed due time 'due now'", () => {
@@ -298,7 +306,7 @@ describe("Task 21: follow-up summary and labels", () => {
       />,
     );
     expect(html).toContain("Replaced by round 2");
-    expect(html).toContain("First email sent Mon 14 Dec 2026, 14:05 IST, next due now");
+    expect(html).toContain("First email sent Mon 14 Dec at 2:05 PM, next due now");
     expect(html).not.toContain("not before");
   });
 });
@@ -360,7 +368,7 @@ describe("Task 21 fix 2: the table on a cancelled campaign", () => {
         ]}
       />,
     );
-    expect(html).toContain("First email sent Mon 14 Dec 2026, 14:05 IST, campaign cancelled");
+    expect(html).toContain("First email sent today at 2:05 PM, campaign cancelled");
     expect(html).not.toContain("not before");
   });
 });

@@ -10,7 +10,10 @@ import { cn } from "@/lib/utils";
 
 const TONE = { neutral: "text-muted", success: "text-success", warning: "text-warning", danger: "text-danger" } as const;
 
-/** Per-contact follow-up progress on the live campaign page, e.g. "Stopped: replied". Times in IST. */
+/**
+ * Per-person follow-up progress on the live campaign page, e.g. "Stopped: replied" or "First email
+ * sent today at 2:05 PM" (IST sentences, simple UI Task 3). Shown inside the page's "Show details".
+ */
 export function FollowupProgressTable({
   rows,
   delays,
@@ -34,26 +37,26 @@ export function FollowupProgressTable({
   return (
     <section aria-labelledby="contact-progress" className="flex min-w-0 flex-col gap-3">
       <div className="flex items-baseline justify-between gap-4">
-        <h2 id="contact-progress" className="text-base font-medium text-text">
-          Contact progress
-        </h2>
+        <h3 id="contact-progress" className="text-sm font-medium text-text">
+          Each person
+        </h3>
         {total > rows.length && (
           <span className="text-xs text-muted">
-            {`Latest ${rows.length} of ${total}. The counts above cover every contact.`}
+            {`Showing the latest ${rows.length} of ${total} people. The counts above cover everyone.`}
           </span>
         )}
       </div>
       <Table>
         <TableHeader>
           <TableRow>
-            <TableHead>Contact</TableHead>
+            <TableHead>Person</TableHead>
             <TableHead>Progress</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
           {rows.length === 0 ? (
             <TableEmpty columns={2}>
-              <EmptyState icon={<Users {...ICON} />} title="No contacts" description="Add contacts to start this campaign." />
+              <EmptyState icon={<Users {...ICON} />} title="No one yet" description="Add people to start this campaign." />
             </TableEmpty>
           ) : (
             rows.map((r) => {
@@ -66,6 +69,7 @@ export function FollowupProgressTable({
                 replacedBy: r.replacedBy,
                 now,
                 campaignStatus,
+                plainTimes: true,
               });
               return (
                 <TableRow key={r.id}>

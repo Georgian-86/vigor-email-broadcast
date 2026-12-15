@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
+  ATTACHMENT_FAILURE,
+  CAMPAIGN_FACT,
+  DRAFTS_STAY,
+  FAILURE_REASON,
+  failureReason,
+  followupLine,
+  sendingHours,
   CAMPAIGN_STATUS,
   CONTACT_STATUS,
   GLOSSARY_TOOLTIP,
@@ -122,5 +129,78 @@ describe("warmupWeek converts the engine's 0-based whole weeks to WARMUP_HELP's 
       const text = WARMUP_HELP(cap, week);
       expect(text).toContain(week >= RAMP.length ? `Your daily limit is ${cap}.` : `This week: ${cap} a day.`);
     }
+  });
+});
+
+describe("Task 3: campaign page copy", () => {
+  it("failureReason maps engine codes to plain reasons, never showing the code", () => {
+    expect(failureReason("failed", "gmail_400:invalidArgument")).toBe("Gmail rejected this email.");
+    expect(failureReason("failed", "gmail_403:forbidden")).toBe("Gmail rejected this email.");
+    expect(failureReason("unknown", "gmail_ambiguous:503")).toBe("Gmail didn't confirm it. Check your Sent folder.");
+    expect(failureReason("unknown", "gmail_ambiguous:no_status")).toBe("Gmail didn't confirm it. Check your Sent folder.");
+    // A stale `sending` row turned `unknown` by the sweeper has no error code: still "check Sent".
+    expect(failureReason("unknown", null)).toBe("Gmail didn't confirm it. Check your Sent folder.");
+    expect(failureReason("failed", "gmail_503:backendError")).toBe("Gmail didn't confirm it. Check your Sent folder.");
+    expect(failureReason("failed", "timeout after send")).toBe("Gmail didn't confirm it. Check your Sent folder.");
+    expect(failureReason("failed", "attachment_unavailable")).toBe("A file on the email couldn't be read.");
+    expect(failureReason("failed", "gmail_rate_limited")).toBe("It didn't go out.");
+    expect(failureReason("failed", null)).toBe("It didn't go out.");
+  });
+
+  it("an unconfirmed email is never described as not sent (at-most-once: it may have been delivered)", () => {
+    for (const err of [null, "attachment_unavailable", "gmail_400:x", "whatever"]) {
+      expect(failureReason("unknown", err)).toBe(FAILURE_REASON.unconfirmed);
+    }
+  });
+
+  it("attachment failure says nobody received them and how to fix it", () => {
+    expect(ATTACHMENT_FAILURE.title).toBe("A file on this email couldn't be read");
+    expect(ATTACHMENT_FAILURE.body(3)).toBe(
+      "3 emails didn't go out and nobody received them. Make a copy of the email, add the file again, and use the copy for these people.",
+    );
+    expect(ATTACHMENT_FAILURE.body(1)).toBe(
+      "1 email didn't go out and nobody received it. Make a copy of the email, add the file again, and use the copy for this person.",
+    );
+  });
+
+  it("the Gmail drafts warning keeps the unsubscribe caveat", () => {
+    expect(DRAFTS_STAY.title).toBe("Your drafts stay in Gmail");
+    expect(DRAFTS_STAY.body).toBe(
+      "If someone unsubscribes after their draft was made, the draft is still there. Delete it before you press Send.",
+    );
+  });
+
+  it("followupLine lists each step's day and email", () => {
+    expect(
+      followupLine([
+        { delayDays: 3, templateName: "Gentle nudge" },
+        { delayDays: 7, templateName: "Case study share" },
+      ]),
+    ).toBe("Follow-ups: day 3 (Gentle nudge) and day 7 (Case study share). They stop when someone replies.");
+    expect(followupLine([{ delayDays: 1, templateName: "A" }, { delayDays: 3, templateName: "B" }, { delayDays: 7, templateName: "C" }])).toBe(
+      "Follow-ups: day 1 (A), day 3 (B) and day 7 (C). They stop when someone replies.",
+    );
+    expect(followupLine([{ delayDays: 2, templateName: "A" }])).toBe("Follow-up: day 2 (A). It stops when someone replies.");
+    expect(followupLine([])).toBe("No follow-ups. Vigor can email people again in the same thread if they don't reply.");
+  });
+
+  it("sendingHours reads the window as a sentence", () => {
+    const w = { timezone: "America/New_York", window_start: "09:00", window_end: "17:00", send_days: [1, 2, 3, 4, 5] };
+    expect(sendingHours(w)).toBe("Sends 9:00 AM to 5:00 PM (New York), Mon to Fri");
+    expect(sendingHours({ ...w, timezone: "Asia/Kolkata", window_start: "09:30", window_end: "24:00" })).toBe(
+      "Sends 9:30 AM to midnight (IST), Mon to Fri",
+    );
+    expect(sendingHours({ timezone: "Asia/Kolkata", window_start: "00:00", window_end: "24:00", send_days: [1, 2, 3, 4, 5, 6, 7] })).toBe(
+      "Sends any time, every day",
+    );
+  });
+
+  it("campaign facts are plain counts", () => {
+    expect(CAMPAIGN_FACT.replied(2)).toBe("2 replied");
+    expect(CAMPAIGN_FACT.attention(1)).toBe("1 needs a look");
+    expect(CAMPAIGN_FACT.attention(3)).toBe("3 need a look");
+    expect(CAMPAIGN_FACT.stopped(4)).toBe("4 unsubscribed or bounced");
+    expect(CAMPAIGN_FACT.attentionSummary(1)).toBe("1 email needs a look");
+    expect(CAMPAIGN_FACT.attentionSummary(2)).toBe("2 emails need a look");
   });
 });

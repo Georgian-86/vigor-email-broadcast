@@ -337,3 +337,32 @@ describe("followupCounts (Part A summary)", () => {
     expect(followupCounts([row("active", [sent(0, S0)])], [], "send")).toEqual({ contacts: 1, firstSent: 1, steps: [] });
   });
 });
+
+describe("followupProgress plain times (simple UI Task 3: the 'Each person' table)", () => {
+  // 30 hours after the first send: formatWhenIST names the day (it has no "yesterday").
+  const now = new Date(S0.getTime() + 30 * H);
+  const plain = { ...base, now, plainTimes: true } satisfies Omit<ProgressInput, "messages">;
+
+  it("says when in a 12-hour IST sentence instead of a timestamp", () => {
+    expect(followupProgress({ ...plain, delays: [], messages: [sent(0, S0)] }).text).toBe(
+      "First email sent Mon 14 Dec at 2:05 PM",
+    );
+    expect(followupProgress({ ...plain, now: S0, delays: [], messages: [sent(0, S0)] }).text).toBe(
+      "First email sent today at 2:05 PM",
+    );
+    expect(followupProgress({ ...plain, now: S0, messages: [msg(0, "queued")] }).text).toBe(
+      "First email queued for today at 2:05 PM",
+    );
+  });
+
+  it("names the next follow-up's day in words", () => {
+    const f1 = new Date(S0.getTime() + 24 * H);
+    expect(followupProgress({ ...plain, now: f1, delays: [1, 5], messages: [sent(0, S0), sent(1, f1)] }).text).toBe(
+      "Follow-up 1 of 2 sent today at 2:05 PM, next not before Sat 19 Dec",
+    );
+  });
+
+  it("leaves the stop reasons as they are", () => {
+    expect(followupProgress({ ...plain, ccStatus: "replied", messages: [sent(0, S0)] }).text).toBe("Stopped: replied");
+  });
+});

@@ -43,6 +43,11 @@ describe("campaignStatusSentence", () => {
     });
   });
 
+  it("without the mailbox's gap (a teammate's mailbox the viewer cannot see) it names no pace", () => {
+    const hidden = { ...base, mailbox: { min_gap_s: 0, max_gap_s: 0 } };
+    expect(campaignStatusSentence(hidden, counts, "ok", INSIDE).text).toBe("Sending now. 3 of 6 emails sent.");
+  });
+
   it("running but at the daily limit", () => {
     expect(campaignStatusSentence(base, counts, "ok", INSIDE, { sent: 40, cap: 40 })).toEqual({
       text: "Today's limit is reached (40 emails). Sending carries on tomorrow at 9:00 AM.",

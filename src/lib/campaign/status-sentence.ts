@@ -108,7 +108,10 @@ export function campaignStatusSentence(
         return {
           text: drafts
             ? `Making Gmail drafts. ${progress}.`
-            : `Sending now. ${progress}. The rest go out about 1 every ${sendGapSeconds(c.mailbox)} seconds.`,
+            : c.mailbox.max_gap_s > 0
+              ? `Sending now. ${progress}. The rest go out about 1 every ${sendGapSeconds(c.mailbox)} seconds.`
+              : // The mailbox is not visible to this viewer: no pace rather than a made-up one.
+                `Sending now. ${progress}.`,
           tone: "info",
         };
       }

@@ -11,7 +11,11 @@ import { useToast } from "@/components/ui/toast";
 import type { CampaignStatus } from "@/lib/db/types";
 import { cancelAction, pauseAction, resumeAction } from "../actions";
 
-/** Pause / Resume and Cancel (AlertDialog with the consequence spelled out). */
+/**
+ * The campaign page's actions, one primary per status (simple UI Ruling 3): Add people while it
+ * is scheduled, running or finished, Resume sending while paused, Finish setting up for a draft,
+ * none once stopped. Cancel keeps its AlertDialog with the consequence spelled out.
+ */
 export function CampaignControls({ id, status, queued }: { id: string; status: CampaignStatus; queued: number }) {
   const router = useRouter();
   const toast = useToast();
@@ -25,12 +29,13 @@ export function CampaignControls({ id, status, queued }: { id: string; status: C
         toast({ title: "Nothing changed", description: res.error, tone: "danger" });
         return;
       }
+      const stopped = "cancelled" in res ? res.cancelled : 0;
       const title =
         kind === "pause"
-          ? "Campaign paused. Queued emails wait until you resume."
+          ? "Sending paused. Waiting emails stay in line until you resume."
           : kind === "resume"
-            ? "Campaign resumed"
-            : `Campaign cancelled. ${"cancelled" in res ? res.cancelled : 0} queued emails will not be sent.`;
+            ? "Sending resumed"
+            : `Campaign stopped. ${stopped} waiting ${stopped === 1 ? "email" : "emails"} won't be sent.`;
       toast({ title, tone: "success" });
       router.refresh();
     } catch {
@@ -48,22 +53,28 @@ export function CampaignControls({ id, status, queued }: { id: string; status: C
 
   return (
     <div className="flex flex-wrap items-center gap-2">
-      {addable && (
-        <Button asChild variant={status === "completed" ? "primary" : "secondary"}>
-          <Link href={status === "draft" ? `/campaigns/new?id=${id}` : `/campaigns/${id}/add`}>
-            <UserPlus {...ICON} />
-            Add contacts
-          </Link>
+      {status === "paused" && (
+        <Button variant="primary" icon={<Play {...ICON} />} loading={busy === "resume"} onClick={() => act("resume")}>
+          Resume sending
         </Button>
+      )}
+      {status === "draft" ? (
+        <Button asChild variant="primary">
+          <Link href={`/campaigns/new?id=${id}`}>Finish setting up</Link>
+        </Button>
+      ) : (
+        addable && (
+          <Button asChild variant={status === "paused" ? "secondary" : "primary"}>
+            <Link href={`/campaigns/${id}/add`}>
+              <UserPlus {...ICON} />
+              Add people
+            </Link>
+          </Button>
+        )
       )}
       {live && (
         <Button icon={<Pause {...ICON} />} loading={busy === "pause"} onClick={() => act("pause")}>
-          Pause
-        </Button>
-      )}
-      {status === "paused" && (
-        <Button variant="primary" icon={<Play {...ICON} />} loading={busy === "resume"} onClick={() => act("resume")}>
-          Resume
+          Pause sending
         </Button>
       )}
       {cancellable && (
