@@ -36,7 +36,7 @@ export function FollowupProgressTable({
 }) {
   return (
     <section aria-labelledby="contact-progress" className="flex min-w-0 flex-col gap-3">
-      <div className="flex items-baseline justify-between gap-4">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
         <h3 id="contact-progress" className="text-sm font-medium text-text">
           Each person
         </h3>
@@ -46,7 +46,7 @@ export function FollowupProgressTable({
           </span>
         )}
       </div>
-      <Table>
+      <Table stack>
         <TableHeader>
           <TableRow>
             <TableHead>Person</TableHead>
@@ -77,7 +77,9 @@ export function FollowupProgressTable({
                     {r.email}
                     {r.round > 1 && <span className="ml-2 font-sans text-xs text-muted">round {r.round}</span>}
                   </TableCell>
-                  <TableCell className={cn("text-sm", TONE[p.tone])}>{p.text}</TableCell>
+                  <TableCell label="Progress" className={cn("text-sm", TONE[p.tone])}>
+                    {p.text}
+                  </TableCell>
                 </TableRow>
               );
             })

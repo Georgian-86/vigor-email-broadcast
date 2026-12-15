@@ -31,7 +31,7 @@ export default async function TemplatesPage() {
         description="The emails your campaigns send. Each has a plain-text version and an optional HTML version."
         actions={templates.length > 0 ? newButton : undefined}
       />
-      <Table>
+      <Table stack>
         <TableHeader>
           <TableRow>
             <TableHead>Name</TableHead>
@@ -58,7 +58,7 @@ export default async function TemplatesPage() {
                   <div className="flex min-w-0 items-center gap-2">
                     <Link
                       href={`/templates/${t.id}`}
-                      className="focus-ring block truncate rounded-sm font-medium text-text hover:text-accent-text"
+                      className="focus-ring block truncate rounded-sm font-medium text-text hover:text-accent-text max-md:flex max-md:min-h-11 max-md:items-center max-md:whitespace-normal"
                     >
                       {t.name}
                     </Link>
@@ -70,14 +70,16 @@ export default async function TemplatesPage() {
                     )}
                   </div>
                 </TableCell>
-                <TableCell className="max-w-96 truncate text-muted max-md:hidden">{t.subject}</TableCell>
-                <TableCell className="max-sm:hidden">
+                <TableCell label="Subject" className="max-w-96 truncate text-muted max-md:hidden">
+                  {t.subject}
+                </TableCell>
+                <TableCell label="Format" className="max-sm:hidden">
                   <Badge>{t.has_html ? "Text and HTML" : "Plain text"}</Badge>
                 </TableCell>
-                <TableCell numeric className="max-sm:hidden">
+                <TableCell label="Campaigns" numeric className="max-sm:hidden">
                   {t.campaigns}
                 </TableCell>
-                <TableCell mono className="text-muted max-md:hidden">
+                <TableCell label="Created" hideOnMobile mono className="text-muted max-md:hidden">
                   {formatDateIST(t.created_at)}
                 </TableCell>
               </TableRow>

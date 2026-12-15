@@ -165,7 +165,7 @@ export function TemplateForm({
   }
 
   return (
-    <div className="grid gap-8 xl:grid-cols-2">
+    <div className="grid grid-cols-1 gap-8 xl:grid-cols-2">
       <form onSubmit={save} noValidate className="flex min-w-0 flex-col gap-6" aria-label="Template">
         {error && (
           <Callout tone="danger" title="Not saved">
@@ -242,7 +242,8 @@ export function TemplateForm({
 
         <AttachmentsSection templateId={template?.id ?? null} initial={attachments} locked={locked} />
 
-        <div className="flex flex-wrap items-center gap-2">
+        {/* On phones Save stays in reach: the bar sticks to the bottom of the screen (simple UI Task 5). */}
+        <div data-sticky-actions className="flex flex-wrap items-center gap-2 max-sm:sticky max-sm:bottom-0 max-sm:z-10 max-sm:-mx-4 max-sm:border-t max-sm:border-border max-sm:bg-bg max-sm:px-4 max-sm:pt-4 max-sm:pb-safe">
           {locked ? (
             <Button variant="primary" icon={<Copy {...ICON} />} loading={duplicating} onClick={duplicate}>
               Duplicate

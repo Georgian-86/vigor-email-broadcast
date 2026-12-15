@@ -14,8 +14,8 @@ const STOPPED_HELP =
  * one flat header, Step · Sent · Waiting · Replied · Stopped (bounced or unsubscribed + other).
  */
 export function FollowupSummary({ counts }: { counts: FollowupCounts }) {
-  const n = (v: number) => (
-    <TableCell numeric className={v === 0 ? "text-faint" : undefined}>
+  const n = (label: string, v: number) => (
+    <TableCell label={label} numeric className={v === 0 ? "text-faint" : undefined}>
       {v}
     </TableCell>
   );
@@ -30,7 +30,7 @@ export function FollowupSummary({ counts }: { counts: FollowupCounts }) {
         </span>
       </div>
       {counts.steps.length > 0 && (
-        <Table>
+        <Table stack>
           <TableHeader>
             <TableRow>
               <TableHead>Step</TableHead>
@@ -38,11 +38,15 @@ export function FollowupSummary({ counts }: { counts: FollowupCounts }) {
               <TableHead numeric>Waiting</TableHead>
               <TableHead numeric>Replied</TableHead>
               <TableHead numeric>
-                <Tooltip content={STOPPED_HELP}>
-                  <span tabIndex={0} className="focus-ring cursor-help rounded-sm underline decoration-dotted underline-offset-4">
-                    Stopped
-                  </span>
-                </Tooltip>
+                {/* Stacked on phones the header is visually hidden, so the help is a line under the table. */}
+                <span className="max-md:hidden">
+                  <Tooltip content={STOPPED_HELP}>
+                    <span tabIndex={0} className="focus-ring cursor-help rounded-sm underline decoration-dotted underline-offset-4">
+                      Stopped
+                    </span>
+                  </Tooltip>
+                </span>
+                <span className="md:hidden">Stopped</span>
               </TableHead>
             </TableRow>
           </TableHeader>
@@ -50,15 +54,16 @@ export function FollowupSummary({ counts }: { counts: FollowupCounts }) {
             {counts.steps.map((s) => (
               <TableRow key={s.step}>
                 <TableCell>{`Follow-up ${s.step}`}</TableCell>
-                {n(s.sent)}
-                {n(s.waiting)}
-                {n(s.replied)}
-                {n(s.bouncedUnsubscribed + s.other)}
+                {n("Sent", s.sent)}
+                {n("Waiting", s.waiting)}
+                {n("Replied", s.replied)}
+                {n("Stopped", s.bouncedUnsubscribed + s.other)}
               </TableRow>
             ))}
           </TableBody>
         </Table>
       )}
+      {counts.steps.length > 0 && <p className="text-xs text-muted md:hidden">Stopped: {STOPPED_HELP}</p>}
     </section>
   );
 }

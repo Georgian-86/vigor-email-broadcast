@@ -73,7 +73,7 @@ export function TemplatePreview({
   }, [contact, subject, text, html, hasHtml]);
 
   return (
-    <section aria-label="Preview" className="flex flex-col gap-4">
+    <section aria-label="Preview" className="flex min-w-0 flex-col gap-4">
       {heading && <h2 className="text-base font-medium text-text">{heading(contact)}</h2>}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         {contacts.length > 0 ? (

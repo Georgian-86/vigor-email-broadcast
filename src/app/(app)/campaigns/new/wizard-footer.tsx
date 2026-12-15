@@ -43,10 +43,12 @@ export const backTo = (id: string, step: WizardStep) => ({ href: stepHref(id, st
 export function WizardFooter({ back, children }: { back: { href: string; label: string } | null; children: React.ReactNode }) {
   return (
     // Below sm the primary goes full width under the Back link, so a long label ("Schedule for
-    // Mon 4 Jan 2027 at 8:00 PM") never makes the page scroll sideways.
+    // Mon 4 Jan 2027 at 8:00 PM") never makes the page scroll sideways. It clears the phone's home
+    // indicator (safe area). Sticky, not fixed: at the end of the page it sits in the flow, so it
+    // never covers the last field.
     <div
       data-wizard-footer
-      className="sticky bottom-0 z-10 -mx-4 flex items-center justify-between gap-3 border-t border-border bg-bg px-4 py-4 max-sm:flex-col max-sm:items-stretch md:-mx-8 md:px-8"
+      className="sticky bottom-0 z-10 -mx-4 flex items-center justify-between gap-3 border-t border-border bg-bg px-4 py-4 max-sm:flex-col max-sm:items-stretch max-sm:pb-safe md:-mx-8 md:px-8"
     >
       {back ? (
         <Button asChild variant="ghost">
@@ -56,7 +58,7 @@ export function WizardFooter({ back, children }: { back: { href: string; label: 
           </Link>
         </Button>
       ) : (
-        <span />
+        <span className="max-sm:hidden" />
       )}
       <div className="flex items-center gap-2 max-sm:flex-col max-sm:items-stretch">{children}</div>
     </div>

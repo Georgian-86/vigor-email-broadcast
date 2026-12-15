@@ -53,7 +53,7 @@ export default async function SuppressionsPage({
         <Input name="q" defaultValue={q} placeholder="Search by email or domain" aria-label="Search suppressions" />
         <Button type="submit">Search</Button>
       </form>
-      <Table>
+      <Table stack>
         <TableHeader>
           <TableRow>
             <TableHead>Value</TableHead>
@@ -84,16 +84,18 @@ export default async function SuppressionsPage({
                 <TableCell mono className="max-w-72 truncate">
                   {r.value}
                 </TableCell>
-                <TableCell className="text-muted max-sm:hidden">{r.kind === "domain" ? "Domain" : "Email"}</TableCell>
-                <TableCell>
+                <TableCell label="Type" className="text-muted max-sm:hidden">
+                  {r.kind === "domain" ? "Domain" : "Email"}
+                </TableCell>
+                <TableCell label="Reason">
                   <Badge tone={r.reason === "unsubscribe" || r.reason === "complaint" ? "warning" : "neutral"}>
                     {REASON[r.reason]}
                   </Badge>
                 </TableCell>
-                <TableCell mono className="text-xs whitespace-nowrap text-muted max-md:hidden">
+                <TableCell label="Added" mono className="text-xs whitespace-nowrap text-muted max-md:hidden">
                   {formatDateIST(r.created_at)}
                 </TableCell>
-                <TableCell className="text-right">
+                <TableCell actions className="text-right">
                   <RemoveSuppressionButton id={r.id} value={r.value} />
                 </TableCell>
               </TableRow>

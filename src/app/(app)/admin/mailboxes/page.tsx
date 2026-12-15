@@ -41,7 +41,7 @@ export default async function MailboxesPage() {
           {TEST_MODE.body} Connection tests build and check the message but don&apos;t reach Gmail.
         </Callout>
       )}
-      <Table>
+      <Table stack>
         <TableHeader>
           <TableRow>
             <TableHead>Mailbox</TableHead>
@@ -72,11 +72,13 @@ export default async function MailboxesPage() {
                   <TableCell mono className="max-w-64 truncate">
                     {m.email}
                   </TableCell>
-                  <TableCell className="max-w-56 truncate text-muted max-md:hidden">{m.owner_email}</TableCell>
-                  <TableCell>
+                  <TableCell label="Owner" className="max-w-56 truncate text-muted max-md:hidden">
+                    {m.owner_email}
+                  </TableCell>
+                  <TableCell label="Status">
                     <Badge tone={s.tone}>{s.label}</Badge>
                   </TableCell>
-                  <TableCell className="max-md:hidden">
+                  <TableCell label="Auth" className="max-md:hidden">
                     {m.auth_mode === "dwd" ? (
                       <span className="text-muted">Delegation</span>
                     ) : m.oauth_status === "connected" ? (
@@ -87,10 +89,10 @@ export default async function MailboxesPage() {
                       <Badge tone="neutral" icon={<CircleDashed {...ICON} />}>Not connected</Badge>
                     )}
                   </TableCell>
-                  <TableCell numeric className="whitespace-nowrap">
+                  <TableCell label="Today" numeric className="whitespace-nowrap">
                     {m.sent} <span className="text-faint">/ {dailyCap(m, now)}</span>
                   </TableCell>
-                  <TableCell className="text-right whitespace-nowrap">
+                  <TableCell actions className="text-right whitespace-nowrap">
                     {m.auth_mode === "oauth" && m.oauth_status && <DisconnectGmailButton id={m.id} email={m.email} size="sm" />}
                     <ChangeAuthModeButton id={m.id} email={m.email} mode={m.auth_mode} activeCampaigns={m.active_campaigns} />
                     <TestMailboxButton id={m.id} />

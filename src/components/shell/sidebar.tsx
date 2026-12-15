@@ -44,13 +44,14 @@ function Logo({ size = "full", className }: { size?: keyof typeof LOGO_SIZE; cla
     <Link
       href="/"
       aria-label="Vigor Outreach home"
-      className={cn(
-        "focus-ring inline-flex shrink-0 rounded-md light:bg-brand-tile",
-        size === "rail" ? "light:p-0.5" : "light:px-2 light:py-1",
-        className,
-      )}
+      // The phone bar's logo is a 44px touch target; the tile keeps its size inside it.
+      className={cn("focus-ring inline-flex shrink-0 items-center rounded-md", size === "bar" && "min-h-11 min-w-11", className)}
     >
-      <Image src="/brand/vigor-logo-dark.png" alt="Vigor Launchpad" width={width} height={height} priority />
+      <span
+        className={cn("inline-flex rounded-md light:bg-brand-tile", size === "rail" ? "light:p-0.5" : "light:px-2 light:py-1")}
+      >
+        <Image src="/brand/vigor-logo-dark.png" alt="Vigor Launchpad" width={width} height={height} priority />
+      </span>
     </Link>
   );
 }
@@ -66,7 +67,7 @@ function NavLink({ item, pathname, onNavigate }: { item: NavItem; pathname: stri
         aria-current={active ? "page" : undefined}
         onClick={onNavigate}
         className={cn(
-          "focus-ring relative flex h-9 items-center gap-3 rounded-md px-3 text-sm text-muted transition-colors hover:bg-surface-2 hover:text-text md:max-lg:justify-center md:max-lg:px-0",
+          "focus-ring relative flex h-9 max-md:h-11 items-center gap-3 rounded-md px-3 text-sm text-muted transition-colors hover:bg-surface-2 hover:text-text md:max-lg:justify-center md:max-lg:px-0",
           "active-nav:bg-accent-subtle active-nav:text-text",
           "active-nav:before:absolute active-nav:before:inset-y-2 active-nav:before:left-0 active-nav:before:w-0.5 active-nav:before:rounded-sm active-nav:before:bg-accent-text",
         )}

@@ -15,11 +15,12 @@ export const buttonVariants = cva(
         ghost: "border-transparent bg-transparent text-muted hover:bg-surface-2 hover:text-text",
         danger: "border-transparent bg-danger text-bg",
       },
+      // Phones (below sm) get 44px touch targets (simple UI Task 5); desktop keeps the dense sizes.
       size: {
-        sm: "h-8 px-3 text-sm",
-        md: "h-9 px-4 text-sm",
-        icon: "size-9",
-        "icon-sm": "size-8",
+        sm: "h-8 px-3 text-sm max-sm:h-11",
+        md: "h-9 px-4 text-sm max-sm:h-11",
+        icon: "size-9 max-sm:size-11",
+        "icon-sm": "size-8 max-sm:size-11",
       },
     },
     defaultVariants: { variant: "secondary", size: "md" },
@@ -47,6 +48,7 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(function 
     return (
       <Slot
         ref={ref}
+        data-variant={variant ?? "secondary"}
         className={classes}
         aria-disabled={disabled || undefined}
         onClick={disabled ? (e: React.MouseEvent<HTMLButtonElement>) => e.preventDefault() : onClick}
@@ -64,6 +66,7 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(function 
     <button
       ref={ref}
       type={type ?? "button"}
+      data-variant={variant ?? "secondary"}
       className={classes}
       disabled={disabled}
       aria-busy={loading || undefined}

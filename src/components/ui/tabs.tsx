@@ -20,7 +20,7 @@ export function TabsTrigger({
   return (
     <RadixTabs.Trigger
       className={cn(
-        "focus-ring-inset relative -mb-px flex h-10 cursor-pointer items-center gap-2 border-b-2 border-transparent text-sm text-muted transition-colors hover:text-text state-active:border-accent-text state-active:text-text disabled:cursor-not-allowed disabled:opacity-50",
+        "focus-ring-inset relative -mb-px flex h-10 cursor-pointer items-center justify-center gap-2 max-sm:h-11 max-sm:min-w-11 border-b-2 border-transparent text-sm text-muted transition-colors hover:text-text state-active:border-accent-text state-active:text-text disabled:cursor-not-allowed disabled:opacity-50",
         className,
       )}
       {...props}

@@ -5,21 +5,32 @@ import { Skeleton } from "./skeleton";
 /**
  * Dense data table (40px rows). The container scrolls; the header sticks to the top of it.
  * Put mono + tabular figures on email and numeric columns (`<TableCell numeric>` / `mono`).
+ *
+ * `stack` (simple UI Task 5): below `md` each row becomes a card. The first cell (or the one
+ * marked `primary`) is the row's title; every other cell shows its column name (`label`) in front
+ * of its value; `hideOnMobile` cells are hidden. Pure CSS (`table[data-stack]` in globals.css), the
+ * same DOM. Every part carries its ARIA table role explicitly, so a stacked table (display:block
+ * and grid) still reads as a table to screen readers.
  */
-export function Table({ className, ...props }: React.HTMLAttributes<HTMLTableElement>) {
+export function Table({ className, stack = false, ...props }: React.HTMLAttributes<HTMLTableElement> & { stack?: boolean }) {
   return (
     <div className="relative w-full overflow-auto rounded-md border border-border bg-surface-1 shadow-raised">
-      <table className={cn("w-full caption-bottom border-collapse text-sm", className)} {...props} />
+      <table
+        data-stack={stack || undefined}
+        role="table"
+        className={cn("w-full caption-bottom border-collapse text-sm", className)}
+        {...props}
+      />
     </div>
   );
 }
 
 export function TableHeader({ className, ...props }: React.HTMLAttributes<HTMLTableSectionElement>) {
-  return <thead className={cn("sticky top-0 z-10 bg-surface-1", className)} {...props} />;
+  return <thead role="rowgroup" className={cn("sticky top-0 z-10 bg-surface-1", className)} {...props} />;
 }
 
 export function TableBody(props: React.HTMLAttributes<HTMLTableSectionElement>) {
-  return <tbody {...props} />;
+  return <tbody role="rowgroup" {...props} />;
 }
 
 export function TableRow({
@@ -29,6 +40,7 @@ export function TableRow({
 }: React.HTMLAttributes<HTMLTableRowElement> & { selected?: boolean }) {
   return (
     <tr
+      role="row"
       aria-selected={selected || undefined}
       className={cn(
         "h-10 border-b border-border transition-colors last:border-b-0 hover:bg-surface-2 aria-selected:bg-accent-subtle",
@@ -51,6 +63,7 @@ export function TableHead({
   return (
     <th
       scope="col"
+      role="columnheader"
       className={cn(
         "h-10 border-b border-border px-4 text-left align-middle text-xs tracking-caps text-muted uppercase",
         numeric && "text-right",
@@ -61,8 +74,38 @@ export function TableHead({
   );
 }
 
-export function TableCell({ className, numeric, mono, ...props }: React.TdHTMLAttributes<HTMLTableCellElement> & Align) {
-  return <td className={cn("px-4 align-middle text-text", align({ numeric, mono }), className)} {...props} />;
+type StackCell = {
+  /** Column name shown before the value in a stacked row (`<Table stack>`, below `md`). */
+  label?: string;
+  /** The row's title in a stacked row. Defaults to the first cell. */
+  primary?: boolean;
+  /** Hidden in a stacked row. */
+  hideOnMobile?: boolean;
+  /** Buttons: in a stacked row they wrap onto their own line. */
+  actions?: boolean;
+};
+
+export function TableCell({
+  className,
+  numeric,
+  mono,
+  label,
+  primary,
+  hideOnMobile,
+  actions,
+  ...props
+}: React.TdHTMLAttributes<HTMLTableCellElement> & Align & StackCell) {
+  return (
+    <td
+      role="cell"
+      data-label={label}
+      data-primary={primary || undefined}
+      data-hide-mobile={hideOnMobile || undefined}
+      data-actions={actions || undefined}
+      className={cn("px-4 align-middle text-text", align({ numeric, mono }), className)}
+      {...props}
+    />
+  );
 }
 
 /** Skeleton rows in the table's final shape while data loads. */
@@ -97,8 +140,8 @@ export function TableSkeletonRows({
 /** Full-width row hosting an EmptyState (or an error Callout); a table is never blank. */
 export function TableEmpty({ columns, children }: { columns: number; children: React.ReactNode }) {
   return (
-    <tr>
-      <td colSpan={columns} className="p-0">
+    <tr role="row" data-empty>
+      <td role="cell" colSpan={columns} className="p-0">
         {children}
       </td>
     </tr>

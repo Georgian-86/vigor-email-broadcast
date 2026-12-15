@@ -7,6 +7,6 @@ export const controlClasses =
 
 export const Input = React.forwardRef<HTMLInputElement, React.InputHTMLAttributes<HTMLInputElement>>(
   function Input({ className, type = "text", ...props }, ref) {
-    return <input ref={ref} type={type} className={cn(controlClasses, "h-9", className)} {...props} />;
+    return <input ref={ref} type={type} className={cn(controlClasses, "h-9 max-sm:h-11", className)} {...props} />;
   },
 );

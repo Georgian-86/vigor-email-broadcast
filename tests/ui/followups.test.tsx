@@ -270,13 +270,18 @@ describe("Task 21: follow-up summary and labels", () => {
     expect(html).toContain("First email sent to 62 of 64 people");
     // Simple UI Task 3: one flat header row, Step · Sent · Waiting · Replied · Stopped.
     expect(html).toContain("Follow-up progress");
-    const heads = [...html.matchAll(/<th[^>]*>(.*?)<\/th>/g)].map((m) => m[1].replace(/<[^>]+>/g, ""));
+    // Simple UI Task 5: the phone copy of "Stopped" (md:hidden, the help is a line under the table) is skipped.
+    const heads = [...html.matchAll(/<th[^>]*>(.*?)<\/th>/g)].map((m) =>
+      m[1].replace(/<span class="md:hidden">[^<]*<\/span>/g, "").replace(/<[^>]+>/g, ""),
+    );
     expect(heads).toEqual(["Step", "Sent", "Waiting", "Replied", "Stopped"]);
     expect(html).not.toContain("rowspan");
     // Stopped = bounced or unsubscribed + other; its explanation is the header's help, reachable by keyboard.
     expect(html).toMatch(/Follow-up 1<\/td>.*>40<.*>20<.*>1<.*>3</);
     expect(html).toMatch(/Follow-up 2<\/td>.*>0<.*>58<.*>3<.*>3</);
     expect(html).toMatch(/<span[^>]*tabindex="0"[^>]*>Stopped<\/span>/);
+    // Phones: the header is visually hidden when stacked, so the same help is a line under the table.
+    expect(html).toContain("Stopped: People whose follow-ups ended before this step");
   });
 
   it("the table's 'Latest N of M' note says the counts above cover everyone", () => {

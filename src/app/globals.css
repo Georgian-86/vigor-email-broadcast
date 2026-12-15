@@ -206,6 +206,10 @@
     --tint: color-mix(in srgb, var(--text) 8%, transparent);
   }
 }
+/* Bottom padding that clears a phone's home indicator (sticky action bars, Task 5). */
+@utility pb-safe {
+  padding-bottom: calc(1rem + env(safe-area-inset-bottom));
+}
 @utility tabular {
   font-variant-numeric: tabular-nums;
 }
@@ -220,6 +224,89 @@
   &:focus-visible {
     outline: 2px solid var(--accent-text);
     outline-offset: -2px;
+  }
+}
+
+/*
+ * Stacked tables (simple UI Task 5): below md, `<Table stack>` shows each row as a card. The
+ * title cell (data-primary, else the first) leads; every other cell is "label ... value" with the
+ * column name from data-label. Same DOM; the explicit ARIA roles keep it a table for screen
+ * readers, so the label is decorative (empty alt text where the browser supports it). Unlayered on
+ * purpose: it must beat the cells' desktop utilities (truncate, max-w-*, whitespace-nowrap).
+ */
+@media (width < 48rem) {
+  table[data-stack],
+  table[data-stack] > tbody {
+    display: block;
+    width: 100%;
+  }
+  table[data-stack] > thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  table[data-stack] > tbody > tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.75rem;
+    height: auto;
+    padding: 1rem;
+  }
+  table[data-stack] > tbody > tr[data-empty] {
+    display: block;
+    padding: 0;
+  }
+  table[data-stack] > tbody > tr > td {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    min-width: 0;
+    max-width: none;
+    width: auto;
+    padding: 0;
+    text-align: right;
+    white-space: normal;
+    overflow: visible;
+    overflow-wrap: anywhere;
+  }
+  table[data-stack] > tbody > tr > td[data-label]::before {
+    content: attr(data-label);
+    content: attr(data-label) / "";
+    flex: none;
+    margin-right: auto;
+    font-family: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
+    font-size: 0.75rem;
+    line-height: 1rem;
+    font-weight: 500;
+    letter-spacing: normal;
+    color: var(--text-muted);
+    text-align: left;
+  }
+  table[data-stack] > tbody > tr > td[data-primary],
+  table[data-stack] > tbody > tr:not(:has(> td[data-primary])) > td:first-child {
+    display: block;
+    text-align: left;
+  }
+  table[data-stack] > tbody > tr > td[data-actions] {
+    flex-wrap: wrap;
+    justify-content: flex-start;
+    gap: 0.5rem;
+  }
+  table[data-stack] > tbody > tr > td[data-hide-mobile] {
+    display: none;
+  }
+}
+
+/* Phones: the page header's actions take the full width, its primary button too (Task 5). */
+@media (width < 40rem) {
+  [data-page-actions],
+  [data-page-actions] > div,
+  [data-page-actions] [data-variant="primary"] {
+    width: 100%;
   }
 }
 

@@ -159,7 +159,8 @@ export function EmailStep({
           {error}
         </Callout>
       )}
-      <div className="grid gap-8 xl:grid-cols-2">
+      {/* grid-cols-1 (minmax(0,1fr)): neither column may push the page wider than a phone. */}
+      <div className="grid grid-cols-1 gap-8 xl:grid-cols-2">
         <div className="flex min-w-0 flex-col gap-6">
           <div className="flex flex-col gap-3">
             <OptionCards

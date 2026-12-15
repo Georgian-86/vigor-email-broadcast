@@ -102,24 +102,25 @@ export function EmailPreview({ from, to, subject, text, html, view = "text", sig
   const htmlWithSig = previewHtml({ text, html, signature: sig });
   const showHtml = view === "html" && htmlWithSig !== null;
   return (
-    <article aria-label="Email preview" className={cn("flex flex-col rounded-md bg-surface-1 shadow-raised", className)}>
-      <dl className="flex flex-col gap-1 border-b border-border px-6 py-4 text-sm">
-        <div className="flex gap-4">
-          <dt className="w-16 shrink-0 text-muted">From</dt>
-          <dd className="min-w-0 truncate text-text">{from}</dd>
+    <article aria-label="Email preview" className={cn("flex min-w-0 flex-col rounded-md bg-surface-1 shadow-raised", className)}>
+      {/* Below sm each label sits above its value and long values wrap (simple UI Task 5). */}
+      <dl className="flex min-w-0 flex-col gap-1 border-b border-border px-6 py-4 text-sm max-sm:gap-2 max-sm:px-4">
+        <div className="flex min-w-0 gap-4 max-sm:flex-col max-sm:gap-0">
+          <dt className="w-16 shrink-0 text-muted max-sm:w-auto">From</dt>
+          <dd className="min-w-0 truncate text-text max-sm:whitespace-normal max-sm:wrap-anywhere">{from}</dd>
         </div>
-        <div className="flex gap-4">
-          <dt className="w-16 shrink-0 text-muted">To</dt>
-          <dd className="min-w-0 truncate font-mono text-text">{to}</dd>
+        <div className="flex min-w-0 gap-4 max-sm:flex-col max-sm:gap-0">
+          <dt className="w-16 shrink-0 text-muted max-sm:w-auto">To</dt>
+          <dd className="min-w-0 truncate font-mono text-text max-sm:whitespace-normal max-sm:wrap-anywhere">{to}</dd>
         </div>
-        <div className="flex gap-4">
-          <dt className="w-16 shrink-0 text-muted">Subject</dt>
+        <div className="flex min-w-0 gap-4 max-sm:flex-col max-sm:gap-0">
+          <dt className="w-16 shrink-0 text-muted max-sm:w-auto">Subject</dt>
           <dd className="min-w-0 font-medium wrap-break-word text-text">
             {subject || <span className="font-normal text-faint">No subject</span>}
           </dd>
         </div>
       </dl>
-      <div className="px-6 py-6">
+      <div className="px-6 py-6 max-sm:px-4">
         {showHtml ? (
           palette && (
             <iframe

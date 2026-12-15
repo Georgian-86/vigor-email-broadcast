@@ -50,7 +50,7 @@ export default async function ContactsPage({
           <Button type="submit">Search</Button>
         </form>
       )}
-      <Table>
+      <Table stack>
         <TableHeader>
           <TableRow>
             <TableHead>Email</TableHead>
@@ -82,16 +82,16 @@ export default async function ContactsPage({
                   <TableCell mono className="max-w-72 truncate">
                     {r.email}
                   </TableCell>
-                  <TableCell className="max-w-48 truncate max-sm:hidden">
+                  <TableCell label="Name" className="max-w-48 truncate max-sm:hidden">
                     {name || <span className="text-faint">—</span>}
                   </TableCell>
-                  <TableCell className="max-w-48 truncate text-muted max-md:hidden">
+                  <TableCell label="Company" className="max-w-48 truncate text-muted max-md:hidden">
                     {r.company || <span className="text-faint">—</span>}
                   </TableCell>
-                  <TableCell mono className="text-xs whitespace-nowrap text-muted max-lg:hidden">
+                  <TableCell label="Added" hideOnMobile mono className="text-xs whitespace-nowrap text-muted max-lg:hidden">
                     {formatDateIST(r.created_at)}
                   </TableCell>
-                  <TableCell className="text-sm whitespace-nowrap">
+                  <TableCell label="Last contacted" className="text-sm whitespace-nowrap">
                     {r.last_contacted_at ? (
                       <>
                         <span className="tabular font-mono text-xs">{formatDateIST(r.last_contacted_at)}</span>

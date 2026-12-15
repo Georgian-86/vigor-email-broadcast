@@ -54,7 +54,7 @@ export function Select({
       <RadixSelect.Trigger
         className={cn(
           controlClasses,
-          "flex h-9 cursor-pointer items-center justify-between gap-2 text-left placeholder-shown:text-faint state-open:border-border-strong",
+          "flex h-9 max-sm:h-11 cursor-pointer items-center justify-between gap-2 text-left placeholder-shown:text-faint state-open:border-border-strong",
           className,
         )}
         {...trigger}
@@ -78,7 +78,7 @@ export function Select({
                 key={o.value}
                 value={o.value}
                 disabled={o.disabled}
-                className="relative flex h-8 cursor-pointer select-none items-center rounded-sm pr-8 pl-2 text-sm text-text outline-none highlighted:bg-surface-2 data-disabled:cursor-not-allowed data-disabled:text-faint"
+                className="relative flex h-8 max-sm:h-11 cursor-pointer select-none items-center rounded-sm pr-8 pl-2 text-sm text-text outline-none highlighted:bg-surface-2 data-disabled:cursor-not-allowed data-disabled:text-faint"
               >
                 <RadixSelect.ItemText>{o.label}</RadixSelect.ItemText>
                 <RadixSelect.ItemIndicator className="absolute right-2 inline-flex text-accent-text">

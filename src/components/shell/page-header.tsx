@@ -19,7 +19,12 @@ export function PageHeader({ title, description, badge, actions }: PageHeaderPro
         </div>
         {description && <p className="text-sm text-muted">{description}</p>}
       </div>
-      {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
+      {/* Below sm the primary button is full width and the others wrap, so a 390px row never overflows. */}
+      {actions && (
+        <div data-page-actions className="flex shrink-0 flex-wrap items-center gap-2">
+          {actions}
+        </div>
+      )}
     </header>
   );
 }

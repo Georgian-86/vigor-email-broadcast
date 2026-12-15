@@ -72,7 +72,7 @@ export function OptionCards<V extends string>({
       ref={groupRef}
       role="radiogroup"
       aria-label={label}
-      className={cn("grid gap-4 md:grid-cols-2", className)}
+      className={cn("grid grid-cols-1 gap-4 md:grid-cols-2", className)}
       onKeyDown={(e) => {
         const next = nextOptionValue(options, value, e.key);
         if (next === null) return;
@@ -94,7 +94,7 @@ export function OptionCards<V extends string>({
             data-value={o.value}
             onClick={() => onChange(o.value)}
             className={cn(
-              "focus-ring flex min-h-11 cursor-pointer flex-col gap-2 rounded-md border bg-surface-1 p-5 text-left shadow-raised transition-colors hover:bg-surface-2",
+              "focus-ring flex min-h-11 min-w-0 cursor-pointer flex-col gap-2 rounded-md border bg-surface-1 p-5 text-left shadow-raised transition-colors hover:bg-surface-2",
               "disabled:cursor-not-allowed disabled:opacity-60",
               on ? "border-accent-text bg-accent-subtle hover:bg-accent-subtle" : "border-border",
             )}

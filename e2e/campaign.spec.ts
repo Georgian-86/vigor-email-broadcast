@@ -2,6 +2,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { Pool } from "pg";
+import { noSideScroll } from "./helpers";
 
 // Templates and the campaign wizard (Task 11), against `next dev` with SENDING_ENABLED=false.
 // Seeds the dev bypass user's mailbox, two contact sets, two templates and two campaigns in
@@ -184,15 +185,11 @@ async function settle(page: Page) {
 }
 /** Full-page shots pin the wizard's sticky footer in place so it does not cover content mid-page. */
 async function shot(page: Page, name: string, fullPage = true) {
-  if (fullPage) await page.addStyleTag({ content: "[data-wizard-footer]{position:static !important}" });
+  if (fullPage) await page.addStyleTag({ content: "[data-wizard-footer],[data-sticky-actions]{position:static !important}" });
   await page.screenshot({ path: path.join(OUT, `${name}.png`), fullPage, animations: "disabled" });
 }
 async function useTheme(page: Page, theme: (typeof THEMES)[number]) {
   await page.context().addCookies([{ name: "theme", value: theme, url: "http://localhost:3000" }]);
-}
-async function noSideScroll(page: Page) {
-  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
-  expect(overflow).toBeLessThanOrEqual(0);
 }
 const step = (s: string) => `/campaigns/new?id=${seeded.draft}&step=${s}`;
 const STEP_LABEL: Record<string, string> = { email: "Email", people: "People", followups: "Follow-ups", review: "Review & start" };

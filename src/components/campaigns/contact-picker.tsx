@@ -28,7 +28,13 @@ function Checkbox(props: React.InputHTMLAttributes<HTMLInputElement> & { indeter
   React.useEffect(() => {
     if (ref.current) ref.current.indeterminate = !!indeterminate;
   }, [indeterminate]);
-  return <input ref={ref} type="checkbox" className="focus-ring size-4 cursor-pointer rounded-sm accent-accent" {...rest} />;
+  // The label is the touch target: 44px on phones (simple UI Task 5). It stops the click so a row's
+  // own click-to-toggle does not undo it.
+  return (
+    <label className="flex size-11 cursor-pointer items-center justify-center sm:size-8" onClick={(e) => e.stopPropagation()}>
+      <input ref={ref} type="checkbox" className="focus-ring size-4 cursor-pointer rounded-sm accent-accent" {...rest} />
+    </label>
+  );
 }
 
 const fullName = (c: PickerContact) => [c.first_name, c.last_name].filter(Boolean).join(" ");
@@ -101,7 +107,7 @@ export function ContactPicker({
       <Table>
         <TableHeader>
           <TableRow>
-            <TableHead className="w-10">
+            <TableHead className="w-10 px-2">
               <Checkbox
                 aria-label={allFiltered ? "Clear the listed contacts" : "Select the listed contacts"}
                 checked={allFiltered}
@@ -126,7 +132,7 @@ export function ContactPicker({
               const on = selected.has(c.id);
               return (
                 <TableRow key={c.id} selected={on} onClick={() => toggle(c.id)} className="cursor-pointer">
-                  <TableCell className="w-10">
+                  <TableCell className="w-10 px-2">
                     <Checkbox
                       aria-label={`Select ${c.email}`}
                       checked={on}

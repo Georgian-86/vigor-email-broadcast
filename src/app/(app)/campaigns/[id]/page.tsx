@@ -203,7 +203,7 @@ export default async function CampaignPage({ params }: { params: Promise<{ id: s
               <h3 id="by-status" className="text-sm font-medium text-text">
                 Emails by status
               </h3>
-              <Table>
+              <Table stack>
                 <TableHeader>
                   <TableRow>
                     <TableHead>Status</TableHead>
@@ -222,7 +222,9 @@ export default async function CampaignPage({ params }: { params: Promise<{ id: s
                           {/* The help is in "Needs a look" above: no extra tab stops in a dense table. */}
                           <StatusBadge kind="message" status={s} help={false} />
                         </TableCell>
-                        <TableCell numeric>{n(s)}</TableCell>
+                        <TableCell label="Emails" numeric>
+                          {n(s)}
+                        </TableCell>
                       </TableRow>
                     ))
                   )}
@@ -234,7 +236,7 @@ export default async function CampaignPage({ params }: { params: Promise<{ id: s
               <h3 id="recent" className="text-sm font-medium text-text">
                 Latest emails
               </h3>
-              <Table>
+              <Table stack>
                 <TableHeader>
                   <TableRow>
                     <TableHead>Person</TableHead>
@@ -256,20 +258,26 @@ export default async function CampaignPage({ params }: { params: Promise<{ id: s
                     messages.map((m) => {
                       const reason =
                         m.status === "failed" || m.status === "unknown" ? failureReason(m.status, m.error) : messageNote(m.error);
+                      const note = [m.step_no > 0 ? `Follow-up ${m.step_no}` : "", reason].filter(Boolean).join(": ");
                       return (
                         <TableRow key={m.id}>
                           <TableCell mono className="max-w-64 truncate">
                             {m.email}
                           </TableCell>
-                          <TableCell>
+                          <TableCell label="Status">
                             <StatusBadge kind="message" status={m.status} help={false} />
                           </TableCell>
-                          <TableCell mono className="text-xs whitespace-nowrap text-muted max-md:hidden">
+                          <TableCell label="When" mono className="text-xs whitespace-nowrap text-muted max-md:hidden">
                             {formatDateTimeIST(m.sent_at ?? m.due_at)}
                           </TableCell>
                           {/* The raw code only as a hover title, for whoever debugs it. */}
-                          <TableCell className="max-w-56 truncate text-xs text-muted max-lg:hidden" title={m.error ?? undefined}>
-                            {[m.step_no > 0 ? `Follow-up ${m.step_no}` : "", reason].filter(Boolean).join(": ")}
+                          <TableCell
+                            label="Note"
+                            hideOnMobile={!note}
+                            className="max-w-56 truncate text-xs text-muted max-lg:hidden"
+                            title={m.error ?? undefined}
+                          >
+                            {note}
                           </TableCell>
                         </TableRow>
                       );
@@ -299,11 +307,14 @@ export default async function CampaignPage({ params }: { params: Promise<{ id: s
               Settings
             </h3>
             <dl className="flex max-w-xl flex-col gap-2 text-sm">
-              <div className="flex justify-between gap-4">
+              <div className="flex items-center justify-between gap-4">
                 <dt className="text-muted">Email</dt>
                 <dd className="truncate text-text">
                   {camp.template ? (
-                    <Link className="focus-ring rounded-sm hover:text-accent-text" href={`/templates/${camp.template.id}`}>
+                    <Link
+                      className="focus-ring rounded-sm hover:text-accent-text max-md:inline-flex max-md:min-h-11 max-md:items-center"
+                      href={`/templates/${camp.template.id}`}
+                    >
                       {camp.template.name}
                     </Link>
                   ) : (

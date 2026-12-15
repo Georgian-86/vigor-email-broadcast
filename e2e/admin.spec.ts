@@ -2,6 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { Pool } from "pg";
+import { noSideScroll } from "./helpers";
 
 // Admin mailboxes and suppressions (Task 12), against `next dev` with SENDING_ENABLED=false and the
 // dev bypass user as admin. Seeds its own rows in vigor_dev and removes exactly those afterwards.
@@ -82,9 +83,6 @@ async function shot(page: Page, name: string, fullPage = true) {
 }
 async function useTheme(page: Page, theme: (typeof THEMES)[number]) {
   await page.context().addCookies([{ name: "theme", value: theme, url: "http://localhost:3000" }]);
-}
-async function noSideScroll(page: Page) {
-  expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
 }
 
 for (const theme of THEMES) {
