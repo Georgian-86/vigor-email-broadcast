@@ -83,7 +83,9 @@ export function campaignStatusSentence(
   // Cancelled emails will never go out, so they leave the total everywhere but the stopped
   // sentence, which accounts for them (fix round 1).
   const live = messages - n(counts, "cancelled");
-  const total = messages ? live : c.contacts || 0;
+  // Every message cancelled on a live campaign (e.g. all were stopped before going out, then it was
+  // reopened): fall back to the people count rather than "0 of 0" (fix round 2).
+  const total = live || c.contacts || 0;
   /** Still to go out: only these are "the rest". Failed and unconfirmed never are. */
   const waiting = n(counts, "queued") + n(counts, "sending");
   const emails = (k: number) => `${k} ${plural(k, "email", "emails")}`;
@@ -166,13 +168,19 @@ export function campaignStatusSentence(
       if (drafts) {
         return { text: `Stopped. ${done} of ${draftsOf(all)} ${plural(all, "was", "were")} made.`, tone: "neutral" };
       }
-      // Only waiting and cancelled ones "won't be sent"; failed ones already didn't, and
+      // Only queued (now cancelled) and cancelled ones "won't be sent": cancelling leaves a
+      // `sending` row alone, so it may still reach Gmail. Failed ones already didn't go out, and
       // unconfirmed ones may have reached Gmail (at-most-once).
-      const wont = waiting + n(counts, "cancelled");
+      const wont = n(counts, "queued") + n(counts, "cancelled");
+      const sending = n(counts, "sending");
       const unknown = n(counts, "unknown");
       const parts = [`Stopped. ${done} of ${emails(all)} ${plural(all, "was", "were")} sent.`];
       if (wont > 0) parts.push(wont === all - done ? `The other ${wont} won't be sent.` : `${wont} won't be sent.`);
-      if (unknown > 0) parts.push(`${unknown} ${plural(unknown, "wasn't", "weren't")} confirmed. Check your Sent folder.`);
+      if (sending > 0 && unknown === 0) parts.push(`${sending} may still go out. Check your Sent folder.`);
+      else if (sending + unknown > 0) {
+        const k = sending + unknown;
+        parts.push(`${k} ${plural(k, "wasn't", "weren't")} confirmed. Check your Sent folder.`);
+      }
       return { text: parts.join(" "), tone: "neutral" };
     }
     default:

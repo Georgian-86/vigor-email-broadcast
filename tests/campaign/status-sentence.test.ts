@@ -79,6 +79,35 @@ describe("campaignStatusSentence", () => {
     expect(campaignStatusSentence(c, { sent: 3, failed: 1 }, "ok", INSIDE).text).toBe("Stopped. 3 of 4 emails were sent.");
   });
 
+  it("fix round 2: a sending email was not cancelled, so it may still go out, never 'won't be sent'", () => {
+    const c = { ...base, status: "cancelled" as const };
+    expect(campaignStatusSentence(c, { sent: 3, sending: 1, cancelled: 2 }, "ok", INSIDE).text).toBe(
+      "Stopped. 3 of 6 emails were sent. 2 won't be sent. 1 may still go out. Check your Sent folder.",
+    );
+    expect(campaignStatusSentence(c, { sent: 1, sending: 2, cancelled: 1, queued: 1 }, "ok", INSIDE).text).toBe(
+      "Stopped. 1 of 5 emails were sent. 2 won't be sent. 2 may still go out. Check your Sent folder.",
+    );
+    // Sending and unconfirmed together: one clause.
+    expect(campaignStatusSentence(c, { sent: 3, sending: 1, unknown: 1, cancelled: 2 }, "ok", INSIDE).text).toBe(
+      "Stopped. 3 of 7 emails were sent. 2 won't be sent. 2 weren't confirmed. Check your Sent folder.",
+    );
+  });
+
+  it("fix round 2: every email cancelled but not stopped falls back to the people count, never 0 of 0", () => {
+    const c = { ...base, contacts: 4 };
+    const all = { cancelled: 4 };
+    expect(campaignStatusSentence({ ...c, status: "scheduled", start_at: new Date("2026-12-16T04:30:00Z") }, all, "ok", INSIDE).text).toBe(
+      "Starts tomorrow at 10:00 AM. 4 emails are ready to go.",
+    );
+    expect(campaignStatusSentence({ ...c, status: "paused" }, all, "ok", INSIDE).text).toBe(
+      "Paused. 0 of 4 emails sent. Press Resume sending to carry on.",
+    );
+    for (const status of ["scheduled", "running", "paused", "completed"] as const) {
+      const text = campaignStatusSentence({ ...c, status }, all, "ok", INSIDE).text;
+      expect(text).not.toMatch(/\b0 of 0\b|\b0 emails are ready/);
+    }
+  });
+
   it("the gap comes from the mailbox, not a constant", () => {
     const slow = { ...base, mailbox: { min_gap_s: 55, max_gap_s: 60 } };
     expect(campaignStatusSentence(slow, counts, "ok", INSIDE).text).toContain("about 1 every 60 seconds");

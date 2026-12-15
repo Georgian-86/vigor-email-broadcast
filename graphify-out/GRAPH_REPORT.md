@@ -1,7 +1,7 @@
 # Graph Report - vigor-email-broadcast  (2026-12-15)
 
 ## Corpus Check
-- 332 files · ~247,807 words
+- 332 files · ~248,138 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 9 file(s) not represented in the graph (top: .csv 4, (none) 2, .example 1)
 
@@ -11,7 +11,7 @@
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `4921ab4c`
+- Built from commit: `ee4ad045`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -138,12 +138,12 @@
   docs/superpowers/plans/2026-12-06-gmail-oauth-connect.md → src/lib/db/types.ts
 - `Risks` --references--> `estimateSchedule()`  [INFERRED]
   docs/superpowers/plans/2026-12-15-simple-ui.md → src/lib/campaign/eta.ts
-- `Global Constraints` --references--> `audit()`  [INFERRED]
-  docs/superpowers/plans/2026-12-05-phase1-mvp-send.md → src/lib/audit.ts
 - `5. Deliverability ("spam reducer") — layers` --references--> `sentHtml()`  [INFERRED]
   docs/02-architecture.md → src/components/ui/email-preview.tsx
 - `Task 6: UI` --references--> `setCampaignMode()`  [INFERRED]
   docs/superpowers/plans/2026-12-06-gmail-oauth-connect.md → src/lib/campaign/draft.ts
+- `Global Constraints` --references--> `audit()`  [INFERRED]
+  docs/superpowers/plans/2026-12-05-phase1-mvp-send.md → src/lib/audit.ts
 
 ## Import Cycles
 - 2-file cycle: `src/lib/gmail/client.ts -> src/lib/gmail/oauth.ts -> src/lib/gmail/client.ts`
@@ -548,7 +548,7 @@ Nodes (4): cleanHref(), convert(), isElement(), isText()
 _Questions this graph is uniquely positioned to answer:_
 
 - **Why does `vitest` connect `pg` to `pacing.ts`, `review-step.tsx`, `unsubscribe.spec.ts`, `devDependencies`, `signature-section.tsx`, `followups.ts`, `campaigns/[id]/page.tsx`, `client.ts`, `render.ts`, `tick.int.test.ts`, `followup-checks.int.test.ts`, `middleware.ts`, `mx.ts`, `upload.ts`, `require.ts`, `followup-view.int.test.ts`, `client.test.ts`, `sniff.test.ts`, `import.test.ts`, `oauth-callback.int.test.ts`, `tooltip.tsx`, `actions.int.test.ts`, `followup-progress.ts`, `preview.ts`, `attachments/limits.ts`, `followup-editor.ts`, `followups.test.tsx`, `jszip`, `pool-config.ts`, `oauth-callback.int.test.ts`, `Meter`, `withUser`, `contrast.test.ts`, `message-id.ts`, `campaigns/actions.ts`, `copy.ts`, `Button`, `db/followups.int.test.ts`, `attachments.int.test.ts`, `cache.ts`, `status-sentence.ts`, `next-step-card.tsx`, `supabase-store.test.ts`, `gmail-status-line.tsx`, `schedule.int.test.ts`, `gc.int.test.ts`, `template-editor.tsx`, `ui/page.tsx`, `preview.int.test.ts`, `(app)/page.tsx`, `@playwright/test`, `add-contacts.int.test.ts`, `ist.ts`, `template-form.tsx`, `signature-policy.test.ts`, `htmlPolicyViolations`?**
-  _High betweenness centrality (0.139) - this node is a cross-community bridge._
+  _High betweenness centrality (0.159) - this node is a cross-community bridge._
 - **Are the 3 inferred relationships involving `withService()` (e.g. with `3. Data model (Postgres)` and `Global Constraints`) actually correct?**
   _`withService()` has 3 INFERRED edges - model-reasoned connections that need verification._
 - **What connects `RFC-5322`, `RFC-822`, `RFC-5322` to the rest of the system?**
@@ -556,7 +556,7 @@ _Questions this graph is uniquely positioned to answer:_
 - **Should `pacing.ts` be split into smaller, more focused modules?**
   _Cohesion score 0.08677098150782361 - nodes in this community are weakly interconnected._
 - **Why does `pg` connect `pg` to `unsubscribe.spec.ts`, `dependencies`, `devDependencies`, `followups.ts`, `tick.ts`, `tick.int.test.ts`, `followup-checks.int.test.ts`, `upload.ts`, `followup-view.int.test.ts`, `import.spec.ts`, `campaign.spec.ts`, `oauth-callback.int.test.ts`, `schedule.ts`, `actions.int.test.ts`, `admin.spec.ts`, `pool-config.ts`, `oauth-callback.int.test.ts`, `withUser`, `followups.spec.ts`, `db/followups.int.test.ts`, `attachments.int.test.ts`, `schedule.int.test.ts`, `gc.int.test.ts`, `attachments.spec.ts`, `@playwright/test`, `add-contacts.int.test.ts`, `template-form.tsx`?**
-  _High betweenness centrality (0.090) - this node is a cross-community bridge._
+  _High betweenness centrality (0.077) - this node is a cross-community bridge._
 - **Are the 3 inferred relationships involving `withUser()` (e.g. with `1. Stack` and `Global Constraints`) actually correct?**
   _`withUser()` has 3 INFERRED edges - model-reasoned connections that need verification._
 - **Should `review-step.tsx` be split into smaller, more focused modules?**
