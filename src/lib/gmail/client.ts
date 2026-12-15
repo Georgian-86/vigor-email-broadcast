@@ -313,8 +313,9 @@ async function checkThread(
       { ...REPLY_CHECK_OPTS, signal },
     );
     const state = classifyThread(res.data.messages, mailbox, aliases);
-    // Only a clear thread lets a follow-up go; the ids are of no use otherwise. A late answer after
-    // the deadline may still fill the map, but the caller reads it only on "none".
+    // Only a clear thread lets a follow-up go; the ids are of no use otherwise. An answer that
+    // arrives after the deadline is never used: the deadline aborts the signal (so this guard adds
+    // nothing to the map) and has already resolved the check as "error", whose map is ignored.
     if (state === "none" && sentIds && !signal.aborted) {
       for (const [k, v] of sentMessageIds(res.data.messages)) sentIds.set(k, v);
     }

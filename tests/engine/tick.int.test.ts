@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { Pool } from "pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { google } from "googleapis";
@@ -2247,12 +2248,15 @@ describe("Task 19: follow-ups (advice Task C)", () => {
     const prior: { id: string; rfc822: string; sentAt: Date }[] = [];
     for (let k = 1; k < step; k++) {
       const sentAt = new Date(s0Sent.getTime() + delays[k - 1] * DAY);
-      const rfc822 = `<fu${k}-${s.messageId}@vigor.test>`;
+      // The production form: the id we generated for the row, which Gmail replaced when it sent
+      // (Task 22). Only the reply check's read-back makes it usable for threading.
+      const id = randomUUID();
+      const rfc822 = `<${id}@vigor.test>`;
       const [row] = await q<{ id: string }>(
-        `insert into messages (campaign_contact_id, step_no, mailbox_id, due_at, status, claimed_at, sent_at,
+        `insert into messages (id, campaign_contact_id, step_no, mailbox_id, due_at, status, claimed_at, sent_at,
                                gmail_message_id, gmail_thread_id, rfc822_message_id, subject)
-         values ($1, $2, $3, $4, 'sent', $4, $4, $5, 'th_s0', $6, 'Re: Hello Asha') returning id`,
-        [s.campaignContactId, k, mb, sentAt, `gm_fu${k}`, rfc822],
+         values ($7, $1, $2, $3, $4, 'sent', $4, $4, $5, 'th_s0', $6, 'Re: Hello Asha') returning id`,
+        [s.campaignContactId, k, mb, sentAt, `gm_fu${k}`, rfc822, id],
       );
       prior.push({ id: row.id, rfc822, sentAt });
     }
@@ -2282,6 +2286,11 @@ describe("Task 19: follow-ups (advice Task C)", () => {
       expect(mime).toContain(`In-Reply-To: ${gmailRfc("gm_fu2")}`);
       expect(mime).toContain(`References: ${gmailRfc("gm_s0")} ${gmailRfc("gm_fu1")} ${gmailRfc("gm_fu2")}`);
       expect(mime).not.toContain(s.s0Rfc);
+      // Every earlier row was stored with the id we generated; the read-back replaced each one.
+      for (const p of s.prior) {
+        expect(mime).not.toContain(p.rfc822);
+        expect((await msg(p.id)).rfc822_message_id).toBe(gmailRfc(`gm_fu${s.prior.indexOf(p) + 1}`));
+      }
       expect(mime).toContain(`Message-ID: <${s.messageId}@vigor.test>`);
       // The follow-up template's body, rendered; its subject is ignored. No quoting, footer or headers.
       expect(mime).toContain("Just following up, Asha.");
@@ -2399,11 +2408,8 @@ describe("Task 19: follow-ups (advice Task C)", () => {
 
     it("an earlier follow-up missing from the thread (deleted from Sent) cancels only this follow-up", async () => {
       const s = await seedFollowup({ step: 2 });
-      // Step 1's stored id is still the one we generated for its row.
-      await pool.query("update messages set rfc822_message_id = $2 where id = $1", [
-        s.prior[0].id,
-        `<${s.prior[0].id}@vigor.test>`,
-      ]);
+      // Step 1's stored id is still the one we generated for its row (seedFollowup's production form).
+      expect((await msg(s.prior[0].id)).rfc822_message_id).toBe(`<${s.prior[0].id}@vigor.test>`);
       const other = await seedFollowup();
       const f = fakeSender();
       f.state.sentIds = (threadId) =>
@@ -2416,6 +2422,30 @@ describe("Task 19: follow-ups (advice Task C)", () => {
       expect(r.cancelled).toBe(1);
       expect((await msg(other.messageId)).status).not.toBe("cancelled");
     });
+
+    it.each([
+      ["step 0", 1],
+      ["step 1", 2],
+    ] as const)(
+      "a predecessor (%s) that stops being sent during the check ends as predecessor_status, not unverified",
+      async (which, step) => {
+        const s = await seedFollowup({ step });
+        const prevId = which === "step 0" ? s.s0 : s.prior[0].id;
+        const f = fakeSender();
+        // While the thread is checked, the predecessor is marked unknown (it is then not in Gmail's answer).
+        f.state.reply = async (): Promise<ThreadReplyState> => {
+          await pool.query("update messages set status = 'unknown' where id = $1", [prevId]);
+          return "none";
+        };
+        const r = await runTick(deps(f.senderFor));
+        expect(f.checks).toHaveLength(1);
+        expect(f.calls).toHaveLength(0);
+        expect(r.cancelled).toBe(1);
+        expect(await msg(s.messageId)).toMatchObject({ status: "cancelled", error: "predecessor_status:unknown" });
+        const cancelled = await events("message.cancelled");
+        expect(cancelled.map((e) => e.payload)).toEqual([{ error: "predecessor_status:unknown" }]);
+      },
+    );
 
     it("an id read back by an earlier check still counts when it is no longer in the thread", async () => {
       const s = await seedFollowup();

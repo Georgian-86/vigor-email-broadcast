@@ -10,9 +10,14 @@ const MAX_LEN = 998;
 /** `<local@domain>`: one @, no whitespace (CR/LF included), no nested angle brackets. */
 const SHAPE = /^<([^<>@\s]+)@([^<>@\s]+)>$/;
 
+/** The `<local@domain>` match of a well-formed id, or null. */
+function parse(value: string | null | undefined): RegExpExecArray | null {
+  return typeof value === "string" && value.length <= MAX_LEN ? SHAPE.exec(value) : null;
+}
+
 /** True for a value safe to put in In-Reply-To / References as one id. */
 export function isWellFormedMessageId(value: string | null | undefined): value is string {
-  return typeof value === "string" && value.length <= MAX_LEN && SHAPE.test(value);
+  return parse(value) !== null;
 }
 
 /**
@@ -21,7 +26,6 @@ export function isWellFormedMessageId(value: string | null | undefined): value i
  * No schema change: a stored id we generated means Gmail's real id has not been read back yet.
  */
 export function isVerifiedMessageId(value: string | null | undefined, rowId: string): value is string {
-  if (!isWellFormedMessageId(value)) return false;
-  const local = SHAPE.exec(value)![1];
-  return local.toLowerCase() !== rowId.toLowerCase();
+  const m = parse(value);
+  return m !== null && m[1].toLowerCase() !== rowId.toLowerCase();
 }

@@ -804,17 +804,19 @@ const FOLLOWUP_ID_UNVERIFIED = "followup_message_id_unverified";
  * Task 22 (architect ruling): writes the Message-IDs Gmail really sent into this chain's earlier
  * sent rows, taking an id only from the thread message whose Gmail id is that row's
  * gmail_message_id, and only when it is verified (well formed and not the id we generated for the
- * row). Returns true when every earlier step now has a verified id. Never logs header values.
+ * row). Returns true when every earlier sent step now has a verified id. Never logs header values.
  */
 async function storeSentMessageIds(c: PoolClient, check: ReplyCheck, sentIds: ReadonlyMap<string, string>) {
   const rows = (
     await c.query<{ id: string; gmail_message_id: string | null; rfc822_message_id: string | null }>(
       `select id, gmail_message_id, rfc822_message_id from messages
-        where campaign_contact_id = $1 and step_no < $2 order by step_no`,
+        where campaign_contact_id = $1 and step_no < $2 and status = 'sent' order by step_no`,
       [check.campaignContactId, check.stepNo],
     )
   ).rows;
-  let allVerified = rows.length > 0;
+  // Only sent rows: a predecessor that is no longer 'sent' (or a missing step 0) is left to T1,
+  // which runs next and ends the chain with its own predecessor_* reason.
+  let allVerified = true;
   for (const row of rows) {
     const real = row.gmail_message_id ? sentIds.get(row.gmail_message_id) : undefined;
     if (isVerifiedMessageId(real, row.id)) {
