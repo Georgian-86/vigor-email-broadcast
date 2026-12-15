@@ -93,13 +93,20 @@ for (const theme of THEMES) {
       await useTheme(page, theme);
       await page.goto("/admin/mailboxes");
       await expect(page.getByRole("heading", { name: "Mailboxes", level: 1 })).toBeVisible();
-      await expect(page.getByRole("row", { name: new RegExp(`${MAYA_BOX}.*Warming up`) })).toContainText("/ 40");
-      await expect(page.getByRole("row", { name: new RegExp(`${RAVI_BOX}.*Active`) })).toContainText("/ 100");
+      const maya = page.getByRole("row", { name: new RegExp(`${MAYA_BOX}.*Building up`) });
+      await expect(maya).toContainText("of 40");
+      await expect(maya).toContainText("· day 10"); // nine days in: the start date is day 1
+      await expect(maya).toContainText("Company-wide access");
+      await expect(maya).not.toContainText("Warming up");
+      await expect(page.getByRole("row", { name: new RegExp(`${RAVI_BOX}.*Ready`) })).toContainText("of 100");
       await expect(page.getByText("Test mode: no real emails go out here")).toBeVisible();
+      await expect(page.getByText("Connection tests check the message but don't send it.")).toBeVisible();
       // Carry-over 2: the sidebar shows the signed-in rep's own sent-today against today's cap.
       const quota = page.getByRole("region", { name: "Sending quota" });
-      await expect(quota).toContainText("Sent today");
-      await expect(quota).toContainText("/ 40");
+      await expect(quota).toContainText("Today:");
+      await expect(quota).toContainText("of 40 sent");
+      await expect(quota).toContainText("Building up");
+      await expect(quota).not.toContainText("Warming up");
       await settle(page);
       await shot(page, `admin-mailboxes-${theme}`);
     });
@@ -107,11 +114,11 @@ for (const theme of THEMES) {
     test("add mailbox dialog validates the limit and the domain", async ({ page }) => {
       await useTheme(page, theme);
       await page.goto("/admin/mailboxes");
-      await page.getByRole("button", { name: "Add mailbox" }).click();
-      const dialog = page.getByRole("dialog", { name: "Add mailbox" });
-      await dialog.getByLabel("Mailbox address").fill("someone@gmail.com");
+      await page.getByRole("button", { name: "Add a Gmail account" }).click();
+      const dialog = page.getByRole("dialog", { name: "Add a Gmail account" });
+      await dialog.getByLabel("Gmail address").fill("someone@example.com");
       await dialog.getByLabel("Daily limit").fill("120");
-      await dialog.getByRole("button", { name: "Add mailbox" }).click();
+      await dialog.getByRole("button", { name: "Add Gmail account" }).click();
       await expect(dialog.getByText("The mailbox must be on @vigorlaunchpad.example.")).toBeVisible();
       await expect(dialog.getByText("Daily limit must be a whole number from 1 to 100.")).toBeVisible();
       await expect(dialog.getByText("Choose who owns this mailbox.")).toBeVisible();
@@ -121,8 +128,11 @@ for (const theme of THEMES) {
     test("suppressions", async ({ page }) => {
       await useTheme(page, theme);
       await page.goto("/admin/suppressions");
-      await expect(page.getByRole("heading", { name: "Suppressions", level: 1 })).toBeVisible();
-      await expect(page.getByRole("row", { name: /northwind-agency\.example.*Existing client/ })).toBeVisible();
+      await expect(page.getByRole("heading", { name: "Do-not-email list", level: 1 })).toBeVisible();
+      const northwind = page.getByRole("row", { name: /northwind-agency\.example.*Existing client/ });
+      await expect(northwind).toContainText("Whole domain");
+      await expect(page.getByRole("row", { name: /dana\.ruiz@harborview-studio\.example/ })).not.toContainText("Whole domain");
+      await expect(page.getByRole("button", { name: "Add to the list" })).toHaveAttribute("data-variant", "primary");
       await expect(page.getByRole("row", { name: /dana\.ruiz@harborview-studio\.example.*Unsubscribed/ })).toBeVisible();
       await settle(page);
       await shot(page, `admin-suppressions-${theme}`);
@@ -131,14 +141,14 @@ for (const theme of THEMES) {
 
   test.describe(`${theme} mobile`, () => {
     test.use({ viewport: MOBILE });
-    for (const [name, url] of [
-      ["mailboxes", "/admin/mailboxes"],
-      ["suppressions", "/admin/suppressions"],
+    for (const [name, url, heading] of [
+      ["mailboxes", "/admin/mailboxes", "Mailboxes"],
+      ["suppressions", "/admin/suppressions", "Do-not-email list"],
     ] as const) {
       test(`${name} fit a phone`, async ({ page }) => {
         await useTheme(page, theme);
         await page.goto(url);
-        await expect(page.getByRole("heading", { name: new RegExp(name, "i"), level: 1 })).toBeVisible();
+        await expect(page.getByRole("heading", { name: heading, level: 1 })).toBeVisible();
         await settle(page);
         await noSideScroll(page);
         await shot(page, `admin-${name}-mobile-${theme}`);
@@ -152,24 +162,35 @@ test.describe("behaviour", () => {
 
   test("adds a mailbox and tests the connection with a readable result", async ({ page }) => {
     await page.goto("/admin/mailboxes");
-    await page.getByRole("button", { name: "Add mailbox" }).click();
-    const dialog = page.getByRole("dialog", { name: "Add mailbox" });
-    await dialog.getByLabel("Mailbox address").fill(NEW_BOX);
-    await dialog.getByRole("combobox", { name: "Owner" }).click();
+    await page.getByRole("button", { name: "Add a Gmail account" }).click();
+    const dialog = page.getByRole("dialog", { name: "Add a Gmail account" });
+    await dialog.getByLabel("Gmail address").fill(NEW_BOX);
+    await dialog.getByRole("combobox", { name: "Person" }).click();
     await page.getByRole("option", { name: RAVI }).click();
     await dialog.getByLabel("Daily limit").fill("60");
-    await dialog.getByRole("button", { name: "Add mailbox" }).click();
+    await dialog.getByRole("button", { name: "Add Gmail account" }).click();
     const row = page.getByRole("row", { name: new RegExp(NEW_BOX) });
-    await expect(row).toContainText("Warming up");
-    await expect(row).toContainText("/ 20"); // warm-up starts today: week 1
-    await expect(row).toContainText("Not connected"); // Auth left untouched: Connect Gmail is the default (Task 11)
+    await expect(row).toContainText("Building up");
+    await expect(row).toContainText("· day 1");
+    await expect(row).toContainText("of 20"); // the build-up starts today: week 1
+    await expect(row).toContainText("Not connected"); // Connection left untouched: the person connects their own Gmail (Task 11)
     await row.getByRole("button", { name: "Test connection" }).click();
-    // The e2e server has no APP_BASE_URL: the failure is explained, never a raw error.
+    // The new Gmail is not connected yet, so the test stops before building a message (since the
+    // per-user OAuth work, testMailbox reports MailboxNotConnected in every environment). The
+    // failure is explained in words, never a raw error.
     await expect(page.getByText("Connection test failed", { exact: true })).toBeVisible();
-    await expect(page.getByText("APP_BASE_URL is not set").first()).toBeVisible();
+    await expect(page.getByText("This mailbox is not connected. The owner must click Connect Gmail.").first()).toBeVisible();
   });
 
-  test("an admin can change the sign-in type; the dialog counts live campaigns (Task 11)", async ({ page }) => {
+  test("a company-wide Gmail passes the connection test in test mode", async ({ page }) => {
+    await page.goto("/admin/mailboxes");
+    const row = page.getByRole("row", { name: new RegExp(RAVI_BOX) });
+    await row.getByRole("button", { name: "Test connection" }).click();
+    await expect(page.getByText("Test passed", { exact: true })).toBeVisible();
+    await expect(page.getByText("Test mode: the message was built and checked, but nothing was sent.").first()).toBeVisible();
+  });
+
+  test("an admin can change the connection method; the dialog counts live campaigns (Task 11)", async ({ page }) => {
     // Self-contained (review M7): its own OAuth mailbox owned by Ravi, with one running campaign.
     await pool.query("delete from campaigns where mailbox_id in (select id from mailboxes where email = $1)", [SWITCH_BOX]);
     await pool.query("delete from mailboxes where email = $1", [SWITCH_BOX]);
@@ -189,38 +210,40 @@ test.describe("behaviour", () => {
     const row = page.getByRole("row", { name: new RegExp(SWITCH_BOX) });
     await expect(row).toContainText("Not connected");
     const open = async () => {
-      await row.getByRole("button", { name: `Change sign-in type for ${SWITCH_BOX}` }).click();
-      return page.getByRole("dialog", { name: "Change sign-in type?" });
+      await row.getByRole("button", { name: `Change connection method for ${SWITCH_BOX}` }).click();
+      return page.getByRole("dialog", { name: "Change connection method?" });
     };
 
     let dialog = await open();
-    await expect(dialog).toContainText("1 scheduled or running campaign uses this mailbox.");
-    await dialog.getByRole("button", { name: "Switch to Domain-wide delegation" }).click();
-    await expect(page.getByText("Sign-in type changed", { exact: true })).toBeVisible();
-    await expect(row).toContainText("Delegation");
+    await expect(dialog).toContainText("1 scheduled or running campaign uses this Gmail.");
+    await dialog.getByRole("button", { name: "Switch to company-wide access" }).click();
+    await expect(page.getByText("Connection method changed", { exact: true })).toBeVisible();
+    await expect(row).toContainText("Company-wide access");
 
     dialog = await open();
-    await expect(dialog).toContainText("Their emails wait until the owner connects Gmail.");
-    await dialog.getByRole("button", { name: "Switch to Connect Gmail (owner)" }).click();
+    await expect(dialog).toContainText("Their emails wait until the person connects Gmail.");
+    await dialog.getByRole("button", { name: "Switch to person connects their own Gmail" }).click();
     await expect(row).toContainText("Not connected");
 
     // Connected: switching to delegation is refused with a clear reason, and nothing changes.
     await pool.query("update mailboxes set oauth_status = 'connected', oauth_connected_at = now() where email = $1", [SWITCH_BOX]);
     await page.reload();
-    await expect(row).toContainText("Gmail connected");
+    await expect(row).toContainText("Connected");
+    await expect(row).not.toContainText("Not connected");
     dialog = await open();
-    await dialog.getByRole("button", { name: "Switch to Domain-wide delegation" }).click();
-    await expect(page.getByText("Sign-in type not changed", { exact: true })).toBeVisible();
+    await dialog.getByRole("button", { name: "Switch to company-wide access" }).click();
+    await expect(page.getByText("Connection method not changed", { exact: true })).toBeVisible();
     await expect(page.getByText("Disconnect Gmail on this mailbox first").first()).toBeVisible();
     await dialog.getByRole("button", { name: "Cancel" }).click();
     await expect(dialog).toBeHidden();
-    await expect(row).toContainText("Gmail connected");
+    await expect(row).toContainText("Connected");
+    await expect(row).not.toContainText("Not connected");
   });
 
   test("uploads a CSV of three domains and reports added and skipped", async ({ page }) => {
     await page.goto("/admin/suppressions");
-    await page.getByRole("button", { name: "Upload CSV" }).click();
-    const dialog = page.getByRole("dialog", { name: "Upload suppressions" });
+    await page.getByRole("button", { name: "Upload a list" }).click();
+    const dialog = page.getByRole("dialog", { name: "Upload a do-not-email list" });
     const csv = ["domain", ...CSV_DOMAINS, CSV_DOMAINS[0].toUpperCase(), "not a domain"].join("\n");
     await dialog.locator('input[type="file"]').setInputFiles({
       name: "domains.csv",
@@ -233,8 +256,8 @@ test.describe("behaviour", () => {
     await expect(page.getByRole("row", { name: /csv-two\.example/ })).toBeVisible();
 
     // The same file again adds nothing.
-    await page.getByRole("button", { name: "Upload CSV" }).click();
-    await page.getByRole("dialog", { name: "Upload suppressions" }).locator('input[type="file"]').setInputFiles({
+    await page.getByRole("button", { name: "Upload a list" }).click();
+    await page.getByRole("dialog", { name: "Upload a do-not-email list" }).locator('input[type="file"]').setInputFiles({
       name: "domains.csv",
       mimeType: "text/csv",
       buffer: Buffer.from(CSV_DOMAINS.join("\n")),
@@ -244,7 +267,7 @@ test.describe("behaviour", () => {
 
   test("rejects an upload over 1 MB before sending it", async ({ page }) => {
     await page.goto("/admin/suppressions");
-    await page.getByRole("button", { name: "Upload CSV" }).click();
+    await page.getByRole("button", { name: "Upload a list" }).click();
     await page.getByRole("dialog").locator('input[type="file"]').setInputFiles({
       name: "huge.csv",
       mimeType: "text/csv",
@@ -255,15 +278,16 @@ test.describe("behaviour", () => {
 
   test("adds one suppression, then removes it after confirming", async ({ page }) => {
     await page.goto("/admin/suppressions");
-    await page.getByRole("button", { name: "Add suppression" }).click();
-    const dialog = page.getByRole("dialog", { name: "Add suppression" });
+    await page.getByRole("button", { name: "Add to the list" }).click();
+    const dialog = page.getByRole("dialog", { name: "Add to the do-not-email list" });
     await dialog.getByLabel("Domain").fill("@Added.By.Form.example");
-    await dialog.getByRole("button", { name: "Add to list" }).click();
+    await dialog.getByRole("button", { name: "Add", exact: true }).click();
     const row = page.getByRole("row", { name: /added\.by\.form\.example/ });
     await expect(row).toBeVisible();
     await row.getByRole("button", { name: "Remove added.by.form.example" }).click();
-    const confirm = page.getByRole("alertdialog", { name: "Remove from suppression list?" });
-    await expect(confirm.getByRole("button", { name: "Keep suppressed" })).toBeFocused();
+    const confirm = page.getByRole("alertdialog", { name: "Remove added.by.form.example from the list?" });
+    await expect(confirm).toContainText("They could be emailed again");
+    await expect(confirm.getByRole("button", { name: "Keep on the list" })).toBeFocused();
     await confirm.getByRole("button", { name: "Remove" }).click();
     await expect(page.getByRole("row", { name: /added\.by\.form\.example/ })).toHaveCount(0);
   });

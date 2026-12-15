@@ -64,18 +64,39 @@ export function WARMUP_HELP(capToday: number, week: number): string {
  * start date is on day 0, as dailyCap treats it.
  */
 export function warmupWeek(warmupStartedOn: string | null, now: Date): number {
+  return Math.floor((warmupDay(warmupStartedOn, now) - 1) / 7) + 1;
+}
+
+/**
+ * The 1-based build-up day (Mailboxes shows "Building up · day {n}"): the start date is day 1.
+ * Counts UTC days since warmup_started_on as the engine's dailyCap does; no start date is day 1.
+ */
+export function warmupDay(warmupStartedOn: string | null, now: Date): number {
   if (!warmupStartedOn) return 1;
   const started = Date.parse(`${warmupStartedOn.slice(0, 10)}T00:00:00Z`);
   if (Number.isNaN(started)) return 1;
   const today = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
-  const days = Math.max(0, Math.floor((today - started) / 86_400_000));
-  return Math.floor(days / 7) + 1;
+  return Math.max(0, Math.floor((today - started) / 86_400_000)) + 1;
 }
 
 /** The daily-limit help when a user owns several mailboxes: "of {cap}" is their total, not one limit. */
 export function DAILY_LIMIT_TOTAL(capToday: number): string {
   return `Each of your Gmail accounts has its own daily limit. Together they can send ${capToday} today.`;
 }
+
+/** Mailboxes page, Connection column: the short form of GMAIL_STATE for an admin's table. */
+export const CONNECTION_SHORT = {
+  connected: "Connected",
+  needs_reconnect: "Needs reconnecting",
+  not_connected: "Not connected",
+  dwd: "Company-wide access",
+} as const;
+
+/** How a mailbox signs in to Gmail (Mailboxes: "Change connection method"). */
+export const AUTH_MODE: Record<"dwd" | "oauth", { label: string; switchTo: string }> = {
+  dwd: { label: "Company-wide access (set up by IT)", switchTo: "company-wide access" },
+  oauth: { label: "Person connects their own Gmail", switchTo: "person connects their own Gmail" },
+};
 
 export const TEST_MODE = {
   title: "Test mode: no real emails go out here",
@@ -100,7 +121,10 @@ export const GLOSSARY_TOOLTIP = {
 
 /** The unconfirmed-delivery acknowledgement (at-most-once): the box stays mandatory, only the words are plain. */
 export const UNKNOWN_ACK = {
-  title: (n: number) => `Gmail didn't confirm the last email to ${n} of the people you picked`,
+  title: (n: number) =>
+    n === 1
+      ? "Gmail didn't confirm the last email to one person you picked"
+      : `Gmail didn't confirm the last email to ${n} of the people you picked`,
   body: "Open Sent in your Gmail and check before emailing them again.",
   checkbox: "I checked. Email them again anyway.",
   tag: "Check Gmail first",

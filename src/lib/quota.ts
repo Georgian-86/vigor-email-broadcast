@@ -1,6 +1,7 @@
 import { withService } from "@/lib/db/server";
 import type { MailboxStatus } from "@/lib/db/types";
 import { dailyCap } from "@/lib/engine/pacing";
+import { DAILY_LIMIT_TOTAL, WARMUP_HELP, warmupWeek } from "@/lib/copy/plain";
 import type { Quota } from "@/components/shell/quota-card";
 
 /**
@@ -28,9 +29,11 @@ export async function repQuota(userId: string, now: Date = new Date()): Promise<
     : rows.some((r) => r.status === "warming")
       ? "warming"
       : "active";
-  return {
-    sent: rows.reduce((n, r) => n + r.sent, 0),
-    cap: rows.reduce((n, r) => n + dailyCap(r, now), 0),
-    status,
-  };
+  const cap = rows.reduce((n, r) => n + dailyCap(r, now), 0);
+  const quota = { sent: rows.reduce((n, r) => n + r.sent, 0), cap, status };
+  if (status !== "warming") return quota;
+  // The "Building up" badge's help: with several mailboxes the cap is a total, as on Home.
+  const help =
+    rows.length > 1 ? DAILY_LIMIT_TOTAL(cap) : WARMUP_HELP(dailyCap(rows[0], now), warmupWeek(rows[0].warmup_started_on, now));
+  return { ...quota, help };
 }

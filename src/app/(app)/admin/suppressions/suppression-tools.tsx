@@ -56,7 +56,10 @@ export function AddSuppressionDialog() {
     try {
       const res = await addSuppressionAction({ kind, value, reason });
       if (res.ok) {
-        toast({ title: res.added ? "Added to the suppression list" : "Already on the list", tone: res.added ? "success" : "neutral" });
+        toast({
+          title: res.added ? "Added to the do-not-email list" : "Already on the list",
+          tone: res.added ? "success" : "neutral",
+        });
         setOpen(false);
         setValue("");
         router.refresh();
@@ -74,13 +77,15 @@ export function AddSuppressionDialog() {
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
-        <Button icon={<Plus {...ICON} />}>Add suppression</Button>
+        <Button variant="primary" icon={<Plus {...ICON} />}>
+          Add to the list
+        </Button>
       </DialogTrigger>
       <DialogContent>
         <form onSubmit={submit} noValidate className="flex flex-col gap-6">
           <DialogHeader>
-            <DialogTitle>Add suppression</DialogTitle>
-            <DialogDescription>Nobody on this list is ever emailed, whichever rep imports them.</DialogDescription>
+            <DialogTitle>Add to the do-not-email list</DialogTitle>
+            <DialogDescription>Nobody on this list is ever emailed, whoever imports them.</DialogDescription>
           </DialogHeader>
           {error && (
             <Callout tone="danger" title="Not added">
@@ -91,13 +96,17 @@ export function AddSuppressionDialog() {
             <Field label="Type" error={errors.kind}>
               <Select value={kind} onValueChange={(v) => setKind(v as SuppressionKind)} options={KIND_OPTIONS} />
             </Field>
-            <Field label="Reason" error={errors.reason}>
+            <Field label="Why" error={errors.reason}>
               <Select value={reason} onValueChange={(v) => setReason(v as SuppressionReason)} options={REASON_OPTIONS} />
             </Field>
           </div>
           <Field
             label={kind === "email" ? "Email address" : "Domain"}
-            hint={kind === "domain" ? "Also covers subdomains: acme.com blocks anyone@eu.acme.com." : undefined}
+            hint={
+              kind === "domain"
+                ? "Covers everyone at that company, including subdomains: example.com also blocks anyone@eu.example.com."
+                : undefined
+            }
             error={errors.value}
           >
             <Input value={value} onChange={(e) => setValue(e.target.value)} autoComplete="off" autoFocus />
@@ -107,7 +116,7 @@ export function AddSuppressionDialog() {
               <Button type="button">Cancel</Button>
             </DialogClose>
             <Button type="submit" variant="primary" loading={busy}>
-              Add to list
+              Add
             </Button>
           </DialogFooter>
         </form>
@@ -153,17 +162,17 @@ export function UploadSuppressionsDialog() {
       }}
     >
       <DialogTrigger asChild>
-        <Button icon={<Upload {...ICON} />}>Upload CSV</Button>
+        <Button icon={<Upload {...ICON} />}>Upload a list</Button>
       </DialogTrigger>
       <DialogContent>
         <div className="flex flex-col gap-6">
           <DialogHeader>
-            <DialogTitle>Upload suppressions</DialogTitle>
+            <DialogTitle>Upload a do-not-email list</DialogTitle>
             <DialogDescription>
-              One column, one email or domain per line. A header row is optional. Duplicates are skipped.
+              A CSV or text file with one email or domain per line. A header row is fine. Anyone already on the list is skipped.
             </DialogDescription>
           </DialogHeader>
-          <Field label="Reason for every row">
+          <Field label="Why (for everyone in the file)">
             <Select value={reason} onValueChange={(v) => setReason(v as SuppressionReason)} options={REASON_OPTIONS} />
           </Field>
           <Dropzone
@@ -190,7 +199,7 @@ export function RemoveSuppressionButton({ id, value }: { id: string; value: stri
         toast({ title: "Nothing changed", description: res.error, tone: "danger" });
         return;
       }
-      toast({ title: "Removed from the suppression list", tone: "success" });
+      toast({ title: "Removed from the list", tone: "success" });
       router.refresh();
     } catch {
       toast({ title: "Nothing changed", description: "Try again in a moment.", tone: "danger" });
@@ -204,10 +213,10 @@ export function RemoveSuppressionButton({ id, value }: { id: string; value: stri
         </Button>
       </AlertDialogTrigger>
       <AlertDialogContent
-        title="Remove from suppression list?"
-        description={`${value} can be emailed again by any campaign that includes it. Use this only if it was added by mistake.`}
+        title={`Remove ${value} from the list?`}
+        description="They could be emailed again by any campaign that includes them. Do this only if they were added by mistake."
         confirmLabel="Remove"
-        cancelLabel="Keep suppressed"
+        cancelLabel="Keep on the list"
         onConfirm={remove}
       />
     </AlertDialog>

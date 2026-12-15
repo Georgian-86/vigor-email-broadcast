@@ -20,13 +20,6 @@ const THEMES = ["dark", "light"] as const;
 const MOBILE = { width: 390, height: 844 };
 // Must match UNSUBSCRIBE_SECRET in playwright.config.ts (as in unsubscribe.spec.ts). GET pages only.
 const UNSUB_TOKEN = makeUnsubToken("sam.rivera@northwind-studio.example", "e2e-unsubscribe-secret-0123456789abcdef");
-/**
- * Pages whose Ruling 3 primary is not an accent (variant="primary") button yet. Task 7 makes "Add
- * to the list" the do-not-email list's primary; remove the entry then. Every other page must
- * already show its primary as the accent button.
- */
-const PRIMARY_PENDING = new Set(["do-not-email list"]);
-
 const PEOPLE = [
   ["ines.vidal@mobile-larkfield.example", "Ines", "Vidal", "Larkfield Studio"],
   ["oskar.berg@mobile-tidewater.example", "Oskar", "Berg", "Tidewater Creative Partners International"],
@@ -237,18 +230,17 @@ const PAGES: Check[] = [
   { name: "templates", url: () => "/templates", primary: link("Write a new email"), shot: "templates" },
   { name: "template editor", url: () => `/templates/${seeded.editable}`, primary: btn("Save") },
   { name: "template editor, locked", url: () => `/templates/${seeded.template}`, primary: btn("Make a copy") },
-  // Task 7 rewords the admin pages; either name passes here until then.
   {
     name: "mailboxes",
     url: () => "/admin/mailboxes",
     // Its mobile screenshots come from admin.spec.ts (admin-mailboxes-mobile-*).
-    primary: btn(/^(Add a Gmail account|Add mailbox)$/),
+    primary: btn("Add a Gmail account"),
   },
   {
     name: "do-not-email list",
     url: () => "/admin/suppressions",
     // Its mobile screenshots come from admin.spec.ts (admin-suppressions-mobile-*).
-    primary: btn(/^(Add to the list|Add suppression)$/),
+    primary: btn("Add to the list"),
   },
 ];
 
@@ -259,8 +251,7 @@ async function checkPage(page: Page, c: Check, theme: string) {
     const primary = c.primary(page);
     await expect(primary, `${c.name}: primary in the first viewport`).toBeInViewport();
     // Button renders data-variant (button.tsx); the page's one primary is the accent button.
-    if (!PRIMARY_PENDING.has(c.name))
-      await expect(primary, `${c.name}: primary is the accent button`).toHaveAttribute("data-variant", "primary");
+    await expect(primary, `${c.name}: primary is the accent button`).toHaveAttribute("data-variant", "primary");
   }
   if (c.open) await c.open(page);
   await noSideScroll(page);
@@ -327,7 +318,7 @@ test.describe("with data", () => {
   test("mailboxes: every row action is reachable on a phone", async ({ page }) => {
     await page.goto("/admin/mailboxes");
     const row = page.getByRole("row", { name: new RegExp(OTHER_BOX) });
-    for (const name of [/Disconnect/, /sign-in type/i, /Test connection/]) {
+    for (const name of [/Disconnect/, /connection method/i, /Test connection/]) {
       const b = row.getByRole("button", { name });
       await b.scrollIntoViewIfNeeded();
       await expect(b).toBeVisible();

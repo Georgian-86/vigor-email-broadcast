@@ -1,11 +1,12 @@
-import { CircleCheck, CircleDashed, Inbox, TriangleAlert } from "lucide-react";
+import { Inbox } from "lucide-react";
 import { PageHeader } from "@/components/shell/page-header";
 import { Callout } from "@/components/ui/callout";
-import { TEST_MODE } from "@/lib/copy/plain";
+import { TEST_MODE, warmupDay } from "@/lib/copy/plain";
 import { EmptyState } from "@/components/ui/empty-state";
 import { ICON } from "@/components/ui/icon";
+import { StatusBadge } from "@/components/ui/status-badge";
 import { Table, TableBody, TableCell, TableEmpty, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { Badge } from "@/components/ui/badge";
+import { GmailConnectionShort } from "@/components/gmail/gmail-status-line";
 import { requireAdminPage } from "@/lib/auth/require";
 import { listMailboxes, listOwners } from "@/lib/admin/queries";
 import { dailyCap } from "@/lib/engine/pacing";
@@ -14,12 +15,6 @@ import { DisconnectGmailButton } from "../../disconnect-gmail-button";
 import { liveSendingEnabled } from "@/lib/gmail/client";
 
 export const metadata = { title: "Mailboxes" };
-
-const STATUS = {
-  warming: { label: "Warming up", tone: "warning" },
-  active: { label: "Active", tone: "success" },
-  paused: { label: "Paused", tone: "danger" },
-} as const;
 
 export default async function MailboxesPage() {
   await requireAdminPage();
@@ -33,22 +28,22 @@ export default async function MailboxesPage() {
     <>
       <PageHeader
         title="Mailboxes"
-        description="The Google Workspace mailboxes reps send from, by delegation or connected by their owner. Caps and warm-up keep the main domain safe."
+        description="The Gmail accounts your team sends from. Daily limits and the build-up period keep them out of spam."
         actions={mailboxes.length > 0 ? add : undefined}
       />
       {!sendingEnabled && (
         <Callout tone="info" title={TEST_MODE.title}>
-          {TEST_MODE.body} Connection tests build and check the message but don&apos;t reach Gmail.
+          Connection tests check the message but don&apos;t send it.
         </Callout>
       )}
       <Table stack>
         <TableHeader>
           <TableRow>
-            <TableHead>Mailbox</TableHead>
-            <TableHead>Owner</TableHead>
+            <TableHead>Gmail</TableHead>
+            <TableHead>Person</TableHead>
             <TableHead>Status</TableHead>
-            <TableHead>Auth</TableHead>
-            <TableHead numeric>Today</TableHead>
+            <TableHead>Connection</TableHead>
+            <TableHead numeric className="whitespace-nowrap">Sent today</TableHead>
             <TableHead className="w-0">
               <span className="sr-only">Actions</span>
             </TableHead>
@@ -59,47 +54,44 @@ export default async function MailboxesPage() {
             <TableEmpty columns={6}>
               <EmptyState
                 icon={<Inbox {...ICON} />}
-                title="No mailboxes yet"
-                description="Add a mailbox on your Workspace domain so a rep can start sending."
+                title="No Gmail accounts yet"
+                description="Add a team member's Gmail so they can start sending."
                 action={add}
               />
             </TableEmpty>
           ) : (
-            mailboxes.map((m) => {
-              const s = STATUS[m.status];
-              return (
-                <TableRow key={m.id}>
-                  <TableCell mono className="max-w-64 truncate">
-                    {m.email}
-                  </TableCell>
-                  <TableCell label="Owner" className="max-w-56 truncate text-muted">
-                    {m.owner_email}
-                  </TableCell>
-                  <TableCell label="Status">
-                    <Badge tone={s.tone}>{s.label}</Badge>
-                  </TableCell>
-                  <TableCell label="Auth">
-                    {m.auth_mode === "dwd" ? (
-                      <span className="text-muted">Delegation</span>
-                    ) : m.oauth_status === "connected" ? (
-                      <Badge tone="success" icon={<CircleCheck {...ICON} />}>Gmail connected</Badge>
-                    ) : m.oauth_status === "needs_reconnect" ? (
-                      <Badge tone="warning" icon={<TriangleAlert {...ICON} />}>Needs reconnect</Badge>
-                    ) : (
-                      <Badge tone="neutral" icon={<CircleDashed {...ICON} />}>Not connected</Badge>
+            mailboxes.map((m) => (
+              <TableRow key={m.id}>
+                <TableCell mono className="max-w-52 truncate" title={m.email}>
+                  {m.email}
+                </TableCell>
+                <TableCell label="Person" className="max-w-44 truncate text-muted" title={m.owner_email}>
+                  {m.owner_email}
+                </TableCell>
+                <TableCell label="Status" className="whitespace-nowrap">
+                  <span className="inline-flex items-center gap-1.5">
+                    <StatusBadge kind="mailbox" status={m.status} />
+                    {m.status === "warming" && (
+                      <span className="text-xs text-muted">· day {warmupDay(m.warmup_started_on, now)}</span>
                     )}
-                  </TableCell>
-                  <TableCell label="Today" numeric className="whitespace-nowrap">
-                    {m.sent} <span className="text-faint">/ {dailyCap(m, now)}</span>
-                  </TableCell>
-                  <TableCell actions className="text-right whitespace-nowrap">
-                    {m.auth_mode === "oauth" && m.oauth_status && <DisconnectGmailButton id={m.id} email={m.email} size="sm" />}
-                    <ChangeAuthModeButton id={m.id} email={m.email} mode={m.auth_mode} activeCampaigns={m.active_campaigns} />
+                  </span>
+                </TableCell>
+                <TableCell label="Connection">
+                  <GmailConnectionShort authMode={m.auth_mode} oauthStatus={m.oauth_status} />
+                </TableCell>
+                <TableCell label="Sent today" numeric className="tabular whitespace-nowrap">
+                  {m.sent} <span className="text-muted">of {dailyCap(m, now)}</span>
+                </TableCell>
+                <TableCell actions>
+                  {/* Stacked on desktop so the row's three actions fit beside the columns without a sideways scroll. */}
+                  <div className="flex flex-wrap gap-2 py-2 md:flex-col md:items-end md:gap-1">
                     <TestMailboxButton id={m.id} />
-                  </TableCell>
-                </TableRow>
-              );
-            })
+                    <ChangeAuthModeButton id={m.id} email={m.email} mode={m.auth_mode} activeCampaigns={m.active_campaigns} />
+                    {m.auth_mode === "oauth" && m.oauth_status && <DisconnectGmailButton id={m.id} email={m.email} size="sm" />}
+                  </div>
+                </TableCell>
+              </TableRow>
+            ))
           )}
         </TableBody>
       </Table>

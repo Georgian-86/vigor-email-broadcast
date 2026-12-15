@@ -26,7 +26,7 @@ const MAIN: NavItem[] = [
 ];
 const ADMIN: NavItem[] = [
   { href: "/admin/mailboxes", label: "Mailboxes", Icon: Inbox },
-  { href: "/admin/suppressions", label: "Suppressions", Icon: ShieldBan },
+  { href: "/admin/suppressions", label: "Do-not-email list", Icon: ShieldBan },
 ];
 
 const isActive = (pathname: string, href: string) =>

@@ -109,6 +109,10 @@ Built on Radix primitives (`@radix-ui/react-*`) plus `class-variance-authority` 
 | `Skeleton` | text, row, stat | — | Same shape as the final content |
 | `Callout` | info, warning, danger | — | Template lint results, deliverability warnings |
 | `TemplateEditor` | — | focus, invalid | Textarea with an overlay that highlights `{{placeholders}}` (mono chip, accent-subtle), spintax groups (dotted underline), invalid tokens (danger underline) |
+| `Disclosure` | — | open, closed, focus-visible | Native `<details>/<summary>` (`disclosure.tsx`). Holds detail tables, exact times and options a first-time rep can skip ("Show details", "Sending hours", "More options") |
+| `OptionCard` (`OptionCards`) | — | checked, focus-visible, disabled | A radio group of cards with a title, one or two sentences and an icon. Arrow keys move the choice. Used for "Send for me / Save as Gmail drafts" and "Start now / Pick a time" |
+| `Table stack` | — | — | `<Table stack>`: below `md` each row becomes a card. The first (or `primary`) cell is the title, other cells show their `label`; `hideOnMobile` hides a cell; `actions` cells wrap their buttons |
+| `GmailStatusLine` | full, short (`GmailConnectionShort`) | ok, needs read access, not connected, needs reconnecting | One wording for a Gmail's state (`GMAIL_STATE`), icon + words, plus the one action that fixes it. The short form ("Connected", "Needs reconnecting", "Not connected", "Company-wide access") is for the Mailboxes table |
 | `EmailPreview` | — | — | Renders as an email client would: From / To / Subject header block, body in `text-base`, unsubscribe footer visible |
 
 ## 4. Patterns
@@ -118,6 +122,8 @@ Built on Radix primitives (`@radix-ui/react-*`) plus `class-variance-authority` 
 - **Import preview:** Tabs `New · Already contacted · Suppressed · Invalid`, each with a count. "Already contacted" rows show who contacted them and when.
 - **Wizard:** Stepper on top. Back and Continue sit in a sticky footer. The Review step restates mailbox, mode, schedule window, daily cap and an ETA ("≈ 4 sending days at 70/day").
 - **Lists:** default sort by most recently updated. Filters sit in the page header, not in a side panel.
+- **Next step:** Home shows one card with the single most useful thing to do now (connect Gmail, add contacts, write an email, finish a draft, start a campaign) and one button for it. Everything else on Home is a summary.
+- **Status sentence:** a campaign (or a list row) leads with one plain sentence that says where it stands and what happens next ("Sending. 12 of 40 sent. The rest go out today, about 1 every 30 seconds."), then a progress bar, and only then any numbers. Numbers in the sentence come from the engine's own estimates. The sentence sits in a polite live region only when it changes without a reload.
 
 ## 5. Voice and copy
 
@@ -126,6 +132,11 @@ Built on Radix primitives (`@radix-ui/react-*`) plus `class-variance-authority` 
 - Numbers carry units and context ("3 bounced in the last 50 sends", not "3").
 - Errors say what happened and what to do: "Row 14 has no email address. Fix the sheet or skip the row."
 - No exclamation marks, no emoji, no em-dash flourishes in UI copy.
+- Use the plain words in `src/lib/copy/plain.ts` ("your Gmail", "Do-not-email list", "sending hours", "Building up", "Send for me / Save as Gmail drafts"). New wording for a status, mode or rule goes there first.
+- Never show an internal status name or error code outside "Show details".
+- Write one status sentence before any numbers.
+- One primary (accent) button per view, as in the simple UI plan's Ruling 3 table (for example: Campaigns → New campaign, Mailboxes → Add a Gmail account, Do-not-email list → Add to the list).
+- Write times in IST as sentences: "today at 2:43 PM", "tomorrow at 10:00 AM", "Wed 16 Dec at 10:00 AM". The year appears only when it is not the current year. Pages with times carry "Times are India time (IST)."
 
 ## 6. Anti-slop checklist (reviewers block on these)
 

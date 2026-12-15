@@ -151,7 +151,7 @@ export function PreviewTabs({ preview }: { preview: ImportPreview }) {
             <EmptyState
               icon={<Ban {...ICON} />}
               title="Nothing suppressed"
-              description="None of these addresses or their domains are on the suppression list."
+              description="None of these addresses or their domains are on the do-not-email list."
             />
           }
         />

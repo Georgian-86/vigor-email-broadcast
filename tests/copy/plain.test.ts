@@ -17,6 +17,7 @@ import {
   TEST_MODE,
   UNKNOWN_ACK,
   WARMUP_HELP,
+  warmupDay,
   warmupWeek,
 } from "@/lib/copy/plain";
 import { RAMP, dailyCap } from "@/lib/engine/pacing";
@@ -88,6 +89,30 @@ describe("UNKNOWN_ACK", () => {
     expect(UNKNOWN_ACK.title(3)).toBe("Gmail didn't confirm the last email to 3 of the people you picked");
     expect(UNKNOWN_ACK.checkbox).toBe("I checked. Email them again anyway.");
     expect(UNKNOWN_ACK.tag).toBe("Check Gmail first");
+  });
+  it("reads naturally for one person", () => {
+    expect(UNKNOWN_ACK.title(1)).toBe("Gmail didn't confirm the last email to one person you picked");
+    expect(UNKNOWN_ACK.title(2)).toBe("Gmail didn't confirm the last email to 2 of the people you picked");
+  });
+});
+
+describe("warmupDay (Mailboxes: \"Building up · day {n}\")", () => {
+  const now = new Date("2026-12-15T06:00:00Z");
+  const startedDaysAgo = (d: number) => new Date(now.getTime() - d * 86_400_000).toISOString().slice(0, 10);
+  it("is 1-based: the start day is day 1, nine days in is day 10", () => {
+    expect(warmupDay(startedDaysAgo(0), now)).toBe(1);
+    expect(warmupDay(startedDaysAgo(9), now)).toBe(10);
+    expect(warmupDay(null, now)).toBe(1);
+    expect(warmupDay("not a date", now)).toBe(1);
+  });
+  it("a start date in the future still reads day 1", () => {
+    expect(warmupDay(startedDaysAgo(-3), now)).toBe(1);
+  });
+  it("agrees with warmupWeek: days 1-7 are week 1", () => {
+    for (let d = 0; d < 30; d++) {
+      const s = startedDaysAgo(d);
+      expect(warmupWeek(s, now)).toBe(Math.floor((warmupDay(s, now) - 1) / 7) + 1);
+    }
   });
 });
 

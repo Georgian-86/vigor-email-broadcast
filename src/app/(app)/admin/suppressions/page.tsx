@@ -13,7 +13,7 @@ import type { SuppressionReason } from "@/lib/db/types";
 import { formatDateIST } from "@/lib/time/ist";
 import { AddSuppressionDialog, RemoveSuppressionButton, UploadSuppressionsDialog } from "./suppression-tools";
 
-export const metadata = { title: "Suppressions" };
+export const metadata = { title: "Do-not-email list" };
 
 const REASON: Record<SuppressionReason, string> = {
   unsubscribe: "Unsubscribed",
@@ -24,11 +24,7 @@ const REASON: Record<SuppressionReason, string> = {
   competitor: "Competitor",
 };
 
-export default async function SuppressionsPage({
-  searchParams,
-}: {
-  searchParams: Promise<{ q?: string; page?: string }>;
-}) {
+export default async function SuppressionsPage({ searchParams }: { searchParams: Promise<{ q?: string; page?: string }> }) {
   await requireAdminPage();
   const sp = await searchParams;
   const q = (sp.q ?? "").trim().slice(0, 200);
@@ -40,8 +36,8 @@ export default async function SuppressionsPage({
   return (
     <>
       <PageHeader
-        title="Suppressions"
-        description="Addresses and domains that are never emailed. A domain also covers its subdomains. Unsubscribes land here automatically."
+        title="Do-not-email list"
+        description="Vigor never emails anyone here. Unsubscribes are added automatically. Add a whole company by its domain, such as example.com."
         actions={
           <>
             <AddSuppressionDialog />
@@ -50,15 +46,14 @@ export default async function SuppressionsPage({
         }
       />
       <form role="search" method="get" className="flex max-w-md gap-2">
-        <Input name="q" defaultValue={q} placeholder="Search by email or domain" aria-label="Search suppressions" />
+        <Input name="q" defaultValue={q} placeholder="Search by email or domain" aria-label="Search the list" />
         <Button type="submit">Search</Button>
       </form>
       <Table stack>
         <TableHeader>
           <TableRow>
-            <TableHead>Value</TableHead>
-            <TableHead>Type</TableHead>
-            <TableHead>Reason</TableHead>
+            <TableHead>Email or domain</TableHead>
+            <TableHead>Why</TableHead>
             <TableHead>Added</TableHead>
             <TableHead className="w-0">
               <span className="sr-only">Actions</span>
@@ -67,32 +62,30 @@ export default async function SuppressionsPage({
         </TableHeader>
         <TableBody>
           {rows.length === 0 ? (
-            <TableEmpty columns={5}>
+            <TableEmpty columns={4}>
               <EmptyState
                 icon={<ShieldBan {...ICON} />}
-                title={q ? "No matches" : "Nothing suppressed yet"}
+                title={q ? "No matches" : "Nobody's on the list yet"}
                 description={
-                  q
-                    ? "Try a shorter search."
-                    : "Add clients, competitors and bounced addresses here, or upload a CSV. Unsubscribes are added for you."
+                  q ? "Try a shorter search." : "Unsubscribes land here automatically. Add anyone who should never be emailed."
                 }
               />
             </TableEmpty>
           ) : (
             rows.map((r) => (
               <TableRow key={r.id}>
-                <TableCell mono className="max-w-72 truncate">
-                  {r.value}
+                <TableCell>
+                  <span className="flex min-w-0 items-center gap-2">
+                    <span className="max-w-lg min-w-0 truncate font-mono">{r.value}</span>
+                    {r.kind === "domain" && <Badge tone="neutral">Whole domain</Badge>}
+                  </span>
                 </TableCell>
-                <TableCell label="Type" className="text-muted">
-                  {r.kind === "domain" ? "Domain" : "Email"}
-                </TableCell>
-                <TableCell label="Reason">
+                <TableCell label="Why">
                   <Badge tone={r.reason === "unsubscribe" || r.reason === "complaint" ? "warning" : "neutral"}>
                     {REASON[r.reason]}
                   </Badge>
                 </TableCell>
-                <TableCell label="Added" mono className="text-xs whitespace-nowrap text-muted">
+                <TableCell label="Added" className="text-xs whitespace-nowrap text-muted">
                   {formatDateIST(r.created_at)}
                 </TableCell>
                 <TableCell actions className="text-right">

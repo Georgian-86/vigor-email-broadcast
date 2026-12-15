@@ -21,6 +21,7 @@ import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { useToast } from "@/components/ui/toast";
 import type { MailboxAuthMode, MailboxStatus } from "@/lib/db/types";
+import { AUTH_MODE, MAILBOX_STATUS } from "@/lib/copy/plain";
 import { addMailboxAction, changeAuthModeAction, testMailboxAction } from "./actions";
 
 /** Runs the connection test and reports the readable result inline (the row stays put). */
@@ -33,9 +34,9 @@ export function TestMailboxButton({ id }: { id: string }) {
       const res = await testMailboxAction(id);
       if (res.ok)
         toast({
-          title: res.dryRun ? "Test passed in dry-run" : "Test message sent",
+          title: res.dryRun ? "Test passed" : "Test message sent",
           description: res.dryRun
-            ? "Sending is off here, so nothing reached Gmail. The message was built and checked."
+            ? "Test mode: the message was built and checked, but nothing was sent."
             : "Check the owner's inbox for “Vigor Outreach connection test”.",
           tone: "success",
         });
@@ -54,7 +55,8 @@ export function TestMailboxButton({ id }: { id: string }) {
 }
 
 /**
- * Switches the row between Connect Gmail and domain-wide delegation after a confirm. The server
+ * Switches the row between "person connects their own Gmail" (OAuth) and "company-wide access"
+ * (domain-wide delegation) after a confirm. The server
  * refuses OAuth -> DWD while Gmail is connected and the readable reason is shown in a toast.
  */
 export function ChangeAuthModeButton({
@@ -74,27 +76,27 @@ export function ChangeAuthModeButton({
   const [open, setOpen] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
   const to: MailboxAuthMode = mode === "oauth" ? "dwd" : "oauth";
-  const toLabel = to === "oauth" ? "Connect Gmail (owner)" : "Domain-wide delegation";
+  const toLabel = AUTH_MODE[to].switchTo;
   async function run() {
     setBusy(true);
     try {
       const res = await changeAuthModeAction(id, to);
       if (res.ok) {
         toast({
-          title: "Sign-in type changed",
+          title: "Connection method changed",
           description:
             to === "oauth"
-              ? "The owner now sees Connect Gmail on Home. Sending waits until they connect."
-              : "This mailbox now sends through domain-wide delegation. Run a connection test.",
+              ? "The person now sees Connect Gmail on Home. Sending waits until they connect."
+              : "This Gmail now sends through company-wide access. Run a connection test.",
           tone: "success",
         });
         setOpen(false);
         router.refresh();
       } else {
-        toast({ title: "Sign-in type not changed", description: res.error, tone: "danger" });
+        toast({ title: "Connection method not changed", description: res.error, tone: "danger" });
       }
     } catch {
-      toast({ title: "Sign-in type not changed", description: "Try again in a moment.", tone: "danger" });
+      toast({ title: "Connection method not changed", description: "Try again in a moment.", tone: "danger" });
     } finally {
       setBusy(false);
     }
@@ -102,25 +104,30 @@ export function ChangeAuthModeButton({
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
-        <Button size="sm" variant="ghost" icon={<ArrowLeftRight {...ICON} />} aria-label={`Change sign-in type for ${email}`}>
-          Sign-in type
+        <Button
+          size="sm"
+          variant="ghost"
+          icon={<ArrowLeftRight {...ICON} />}
+          aria-label={`Change connection method for ${email}`}
+        >
+          Change connection method
         </Button>
       </DialogTrigger>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>Change sign-in type?</DialogTitle>
+          <DialogTitle>Change connection method?</DialogTitle>
           <DialogDescription>
-            Switch <span className="font-mono">{email}</span> to {toLabel}.{" "}
+            Switch <span className="font-mono">{email}</span> to {AUTH_MODE[to].label}.{" "}
             {to === "oauth"
-              ? "The owner must then choose Connect Gmail on Home before anything sends."
-              : "Gmail must be disconnected first. Delegation must be granted for this workspace."}
+              ? "The person must then choose Connect Gmail on Home before anything sends."
+              : "Disconnect their Gmail first. IT must have set up company-wide access for your domain."}
           </DialogDescription>
         </DialogHeader>
         <p className="text-sm text-text">
           {activeCampaigns === 0
-            ? "No scheduled or running campaigns use this mailbox."
-            : `${activeCampaigns} scheduled or running ${activeCampaigns === 1 ? "campaign uses" : "campaigns use"} this mailbox.${
-                to === "oauth" ? " Their emails wait until the owner connects Gmail." : ""
+            ? "No scheduled or running campaigns use this Gmail."
+            : `${activeCampaigns} scheduled or running ${activeCampaigns === 1 ? "campaign uses" : "campaigns use"} this Gmail.${
+                to === "oauth" ? " Their emails wait until the person connects Gmail." : ""
               }`}
         </p>
         <DialogFooter>
@@ -136,24 +143,11 @@ export function ChangeAuthModeButton({
   );
 }
 
-const STATUS_OPTIONS = [
-  { value: "warming", label: "Warming up" },
-  { value: "active", label: "Active" },
-  { value: "paused", label: "Paused" },
-];
+const STATUS_OPTIONS = (["warming", "active", "paused"] as const).map((value) => ({ value, label: MAILBOX_STATUS[value] }));
 
-const AUTH_OPTIONS = [
-  { value: "oauth", label: "Connect Gmail (owner)" },
-  { value: "dwd", label: "Domain-wide delegation" },
-];
+const AUTH_OPTIONS = (["oauth", "dwd"] as const).map((value) => ({ value, label: AUTH_MODE[value].label }));
 
-export function AddMailboxDialog({
-  owners,
-  allowedDomain,
-}: {
-  owners: { id: string; email: string }[];
-  allowedDomain: string;
-}) {
+export function AddMailboxDialog({ owners, allowedDomain }: { owners: { id: string; email: string }[]; allowedDomain: string }) {
   const router = useRouter();
   const toast = useToast();
   const [open, setOpen] = React.useState(false);
@@ -183,10 +177,10 @@ export function AddMailboxDialog({
       });
       if (res.ok) {
         toast({
-          title: "Mailbox added",
+          title: "Gmail account added",
           description:
             authMode === "oauth"
-              ? "Ask the owner to open Home and choose Connect Gmail, then run a connection test."
+              ? "Ask the person to open Home and choose Connect Gmail, then run a connection test."
               : "Run a connection test before its first campaign.",
           tone: "success",
         });
@@ -195,10 +189,10 @@ export function AddMailboxDialog({
         router.refresh();
       } else {
         setErrors(res.errors ?? {});
-        if (!res.errors) setError(res.error ?? "Could not add the mailbox.");
+        if (!res.errors) setError(res.error ?? "Could not add the Gmail account.");
       }
     } catch {
-      setError("We could not add the mailbox. Try again in a moment.");
+      setError("We could not add the Gmail account. Try again in a moment.");
     } finally {
       setBusy(false);
     }
@@ -208,37 +202,37 @@ export function AddMailboxDialog({
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
         <Button variant="primary" icon={<Plus {...ICON} />}>
-          Add mailbox
+          Add a Gmail account
         </Button>
       </DialogTrigger>
       <DialogContent>
         <form onSubmit={submit} noValidate className="flex flex-col gap-6">
           <DialogHeader>
-            <DialogTitle>Add mailbox</DialogTitle>
-            <DialogDescription>A Google Workspace mailbox the app may send from, owned by one rep.</DialogDescription>
+            <DialogTitle>Add a Gmail account</DialogTitle>
+            <DialogDescription>A company Gmail that one person on your team sends from.</DialogDescription>
           </DialogHeader>
           {error && (
             <Callout tone="danger" title="Not added">
               {error}
             </Callout>
           )}
-          <Field label="Mailbox address" hint={`Must be on @${allowedDomain}.`} error={errors.email}>
+          <Field label="Gmail address" hint={`Must be on @${allowedDomain}.`} error={errors.email}>
             <Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="off" />
           </Field>
-          <Field label="Owner" hint="Only people who have signed in once appear here." error={errors.ownerId}>
+          <Field label="Person" hint="Only people who have signed in once appear here." error={errors.ownerId}>
             <Select
               value={ownerId}
               onValueChange={setOwnerId}
-              placeholder="Choose an owner"
+              placeholder="Choose a person"
               options={owners.map((o) => ({ value: o.id, label: o.email }))}
             />
           </Field>
           <Field
-            label="Auth"
+            label="Connection method"
             hint={
               authMode === "oauth"
-                ? "The owner connects their own Gmail. Campaigns can send or create Gmail drafts; the app cannot read the inbox."
-                : "Uses the workspace's domain-wide delegation. No action needed from the owner."
+                ? "The person connects their own Gmail from Home. Nothing sends until they do."
+                : "Uses the access IT set up for the whole company. The person doesn't need to do anything."
             }
             error={errors.authMode}
           >
@@ -253,7 +247,7 @@ export function AddMailboxDialog({
             </Field>
           </div>
           {status === "warming" && (
-            <Field label="Warm-up started" hint="Leave empty to start today." optional error={errors.warmupStartedOn}>
+            <Field label="Build-up started" hint="Leave empty to start today." optional error={errors.warmupStartedOn}>
               <Input type="date" value={warmup} onChange={(e) => setWarmup(e.target.value)} />
             </Field>
           )}
@@ -262,7 +256,7 @@ export function AddMailboxDialog({
               <Button type="button">Cancel</Button>
             </DialogClose>
             <Button type="submit" variant="primary" loading={busy}>
-              Add mailbox
+              Add Gmail account
             </Button>
           </DialogFooter>
         </form>

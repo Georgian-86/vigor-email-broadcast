@@ -64,6 +64,6 @@ export async function changeAuthModeAction(
     if (e instanceof ForbiddenError) return { ok: false, error: FORBIDDEN.error };
     if (e instanceof AdminValidationError) return { ok: false, error: e.message };
     console.error("change auth mode failed", e instanceof Error ? e.name : "unknown");
-    return { ok: false, error: "We could not change the sign-in type. Try again in a moment." };
+    return { ok: false, error: "We could not change the connection method. Try again in a moment." };
   }
 }

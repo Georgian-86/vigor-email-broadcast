@@ -14,7 +14,7 @@ import {
 import type { SuppressionReason } from "@/lib/db/types";
 
 type Fail = { ok: false; errors?: Record<string, string>; error?: string; status?: 403 };
-const FORBIDDEN: Fail = { ok: false, error: "Only admins can change the suppression list.", status: 403 };
+const FORBIDDEN: Fail = { ok: false, error: "Only admins can change the do-not-email list.", status: 403 };
 
 function fail(e: unknown, what: string): Fail {
   if (e instanceof ForbiddenError) return FORBIDDEN;

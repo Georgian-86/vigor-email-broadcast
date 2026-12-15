@@ -75,7 +75,9 @@ test.use({ viewport: { width: 1440, height: 900 } });
 test("sidebar -> Contacts renders the list (no 404), with search and the Add contacts button", async ({ page }) => {
   await page.goto("/");
   await page.getByRole("complementary").getByRole("link", { name: "Contacts" }).click();
-  await expect(page).toHaveURL(/\/contacts$/);
+  // On a cold `next dev` the first visit compiles /contacts, which can take longer than the 5 s
+  // default (fails the same way on the Task 7 base). The assertion itself is unchanged.
+  await expect(page).toHaveURL(/\/contacts$/, { timeout: 30_000 });
   await expect(page.getByRole("heading", { name: "Contacts", level: 1 })).toBeVisible();
   await expect(page.getByRole("link", { name: "Add contacts" })).toHaveAttribute("href", "/contacts/import");
 

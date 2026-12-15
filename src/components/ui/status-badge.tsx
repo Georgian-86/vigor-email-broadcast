@@ -4,6 +4,7 @@ import {
   Check,
   CheckCheck,
   CircleAlert,
+  CircleCheck,
   CircleHelp,
   Clock,
   FilePen,
@@ -12,10 +13,11 @@ import {
   Play,
   Reply,
   Send,
+  TrendingUp,
   type LucideIcon,
 } from "lucide-react";
-import type { CampaignStatus, ContactStatus, MessageStatus } from "@/lib/db/types";
-import { CAMPAIGN_STATUS, CONTACT_STATUS, MESSAGE_STATUS } from "@/lib/copy/plain";
+import type { CampaignStatus, ContactStatus, MailboxStatus, MessageStatus } from "@/lib/db/types";
+import { CAMPAIGN_STATUS, CONTACT_STATUS, MAILBOX_STATUS, MESSAGE_STATUS } from "@/lib/copy/plain";
 import { Badge, type BadgeTone } from "./badge";
 import { Tooltip } from "./tooltip";
 
@@ -27,18 +29,42 @@ const MESSAGE: Record<MessageStatus, Spec> = {
   queued: { label: MESSAGE_STATUS.queued.label, tone: "neutral", Icon: Clock },
   sending: { label: MESSAGE_STATUS.sending.label, tone: "info", Icon: Send },
   sent: { label: MESSAGE_STATUS.sent.label, tone: "success", Icon: Check },
-  drafted: { label: MESSAGE_STATUS.drafted.label, tone: "info", Icon: FileText },
-  failed: { label: MESSAGE_STATUS.failed.label, tone: "danger", Icon: CircleAlert },
-  cancelled: { label: MESSAGE_STATUS.cancelled.label, tone: "neutral", Icon: Ban },
-  unknown: { label: MESSAGE_STATUS.unknown.label, tone: "warning", Icon: CircleHelp },
+  drafted: {
+    label: MESSAGE_STATUS.drafted.label,
+    tone: "info",
+    Icon: FileText,
+  },
+  failed: {
+    label: MESSAGE_STATUS.failed.label,
+    tone: "danger",
+    Icon: CircleAlert,
+  },
+  cancelled: {
+    label: MESSAGE_STATUS.cancelled.label,
+    tone: "neutral",
+    Icon: Ban,
+  },
+  unknown: {
+    label: MESSAGE_STATUS.unknown.label,
+    tone: "warning",
+    Icon: CircleHelp,
+  },
 };
 
 const CAMPAIGN: Record<CampaignStatus, Spec> = {
   draft: { label: CAMPAIGN_STATUS.draft, tone: "neutral", Icon: FilePen },
-  scheduled: { label: CAMPAIGN_STATUS.scheduled, tone: "info", Icon: CalendarClock },
+  scheduled: {
+    label: CAMPAIGN_STATUS.scheduled,
+    tone: "info",
+    Icon: CalendarClock,
+  },
   running: { label: CAMPAIGN_STATUS.running, tone: "success", Icon: Play },
   paused: { label: CAMPAIGN_STATUS.paused, tone: "warning", Icon: Pause },
-  completed: { label: CAMPAIGN_STATUS.completed, tone: "neutral", Icon: CheckCheck },
+  completed: {
+    label: CAMPAIGN_STATUS.completed,
+    tone: "neutral",
+    Icon: CheckCheck,
+  },
   cancelled: { label: CAMPAIGN_STATUS.cancelled, tone: "neutral", Icon: Ban },
 };
 
@@ -48,7 +74,18 @@ const CONTACT: Record<ContactStatus, Spec> = {
   contacted: { label: CONTACT_STATUS.contacted, tone: "info", Icon: Send },
   replied: { label: CONTACT_STATUS.replied, tone: "success", Icon: Reply },
   bounced: { label: CONTACT_STATUS.bounced, tone: "danger", Icon: CircleAlert },
-  unsubscribed: { label: CONTACT_STATUS.unsubscribed, tone: "neutral", Icon: Ban },
+  unsubscribed: {
+    label: CONTACT_STATUS.unsubscribed,
+    tone: "neutral",
+    Icon: Ban,
+  },
+};
+
+/** A sending mailbox's state (Mailboxes, sidebar quota card; simple UI Task 7). */
+const MAILBOX: Record<MailboxStatus, Spec> = {
+  warming: { label: MAILBOX_STATUS.warming, tone: "warning", Icon: TrendingUp },
+  active: { label: MAILBOX_STATUS.active, tone: "success", Icon: CircleCheck },
+  paused: { label: MAILBOX_STATUS.paused, tone: "danger", Icon: Pause },
 };
 
 /** Statuses that need explaining: a rep has to act on these, so the badge carries the help text. */
@@ -63,11 +100,18 @@ export type StatusBadgeProps =
       className?: string;
     }
   | { kind: "campaign"; status: CampaignStatus; className?: string }
-  | { kind: "contact"; status: ContactStatus; className?: string };
+  | { kind: "contact"; status: ContactStatus; className?: string }
+  | { kind: "mailbox"; status: MailboxStatus; className?: string };
 
 export function StatusBadge(props: StatusBadgeProps) {
   const spec =
-    props.kind === "message" ? MESSAGE[props.status] : props.kind === "contact" ? CONTACT[props.status] : CAMPAIGN[props.status];
+    props.kind === "message"
+      ? MESSAGE[props.status]
+      : props.kind === "contact"
+        ? CONTACT[props.status]
+        : props.kind === "mailbox"
+          ? MAILBOX[props.status]
+          : CAMPAIGN[props.status];
   const { Icon } = spec;
   const badge = (
     <Badge tone={spec.tone} className={props.className} icon={<Icon size={14} strokeWidth={1.75} aria-hidden />}>

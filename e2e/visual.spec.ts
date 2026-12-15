@@ -136,7 +136,7 @@ for (const theme of THEMES) {
       await page.getByRole("button", { name: "Open menu" }).click();
       const sheet = page.getByRole("dialog", { name: "Menu" });
       await expect(sheet.getByRole("link", { name: "Home", exact: true })).toHaveAttribute("aria-current", "page");
-      await expect(sheet.getByText("No mailbox connected")).toBeVisible();
+      await expect(sheet.getByText("No Gmail connected")).toBeVisible();
       await settle(page);
       await shot(page, `menu-mobile-${theme}`);
     });
@@ -197,7 +197,7 @@ test.describe("rail without JavaScript", () => {
     await page.goto("/");
     await expect(page.getByRole("heading", { name: "Home", level: 1 })).toBeVisible();
     await expectRailContained(page);
-    await expect(page.locator("aside").getByText("No mailbox connected")).toBeHidden();
+    await expect(page.locator("aside").getByText("No Gmail connected")).toBeHidden();
     await shot(page, "home-rail-nojs-dark");
   });
 });
@@ -245,7 +245,7 @@ test.describe("keyboard and theme", () => {
   test("admin section is shown to admins", async ({ page }) => {
     await page.goto("/");
     await expect(page.getByRole("link", { name: "Mailboxes" })).toHaveAttribute("href", "/admin/mailboxes");
-    await expect(page.getByRole("link", { name: "Suppressions" })).toHaveAttribute("href", "/admin/suppressions");
+    await expect(page.getByRole("link", { name: "Do-not-email list" })).toHaveAttribute("href", "/admin/suppressions");
   });
 
   test("theme toggle persists across reloads without a flash", async ({ page }) => {

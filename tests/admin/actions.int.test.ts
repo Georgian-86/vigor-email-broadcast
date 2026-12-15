@@ -552,4 +552,13 @@ describe("repQuota (sidebar)", () => {
     );
     expect(await repQuota(ownerId)).toMatchObject({ sent: 1, cap: 60 });
   });
+
+  it("carries the build-up help while building up (simple UI Task 7), none when ready", async () => {
+    const { repQuota } = await import("@/lib/quota");
+    const { WARMUP_HELP } = await import("@/lib/copy/plain");
+    const today = new Date().toISOString().slice(0, 10);
+    await addMailbox(admin, mailboxInput({ status: "warming", maxDaily: 100, warmupStartedOn: today }), ENV);
+    const quota = await repQuota(ownerId);
+    expect(quota).toMatchObject({ status: "warming", cap: 20, help: WARMUP_HELP(20, 1) });
+  });
 });

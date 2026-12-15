@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { Download, Plus, Search, Send, Trash2, Upload, Users } from "lucide-react";
+import { Download, FileText, Plus, Search, Send, Trash2, Upload, Users } from "lucide-react";
 import { PageHeader } from "@/components/shell/page-header";
 import { QuotaCard } from "@/components/shell/quota-card";
 import { AlertDialog, AlertDialogContent, AlertDialogTrigger } from "@/components/ui/alert-dialog";
@@ -17,12 +17,15 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog";
+import { Disclosure } from "@/components/ui/disclosure";
 import { Dropzone } from "@/components/ui/dropzone";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Field } from "@/components/ui/field";
 import { ICON } from "@/components/ui/icon";
 import { Input } from "@/components/ui/input";
 import { Meter } from "@/components/ui/meter";
+import { OptionCards } from "@/components/ui/option-card";
+import { GmailConnectionShort } from "@/components/gmail/gmail-status-line";
 import { Select } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Stat, StatGroup } from "@/components/ui/stat";
@@ -42,11 +45,13 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/components/ui/toast";
 import { Tooltip } from "@/components/ui/tooltip";
-import type { CampaignStatus, MessageStatus } from "@/lib/db/types";
+import type { CampaignStatus, MailboxStatus, MessageStatus } from "@/lib/db/types";
+import { MODE } from "@/lib/copy/plain";
 import { cn } from "@/lib/utils";
 
 const MESSAGE_STATUSES: MessageStatus[] = ["queued", "sending", "sent", "drafted", "failed", "cancelled", "unknown"];
 const CAMPAIGN_STATUSES: CampaignStatus[] = ["draft", "scheduled", "running", "paused", "completed", "cancelled"];
+const MAILBOX_STATUSES: MailboxStatus[] = ["warming", "active", "paused"];
 
 // Clearly fictional agency prospects (design §6: no placeholder identities).
 const ROWS = [
@@ -88,6 +93,7 @@ function Panel({ children, className }: { children: React.ReactNode; className?:
 export function UiInventory() {
   const toast = useToast();
   const [mailbox, setMailbox] = React.useState<string>();
+  const [mode, setMode] = React.useState<"send" | "draft">("send");
 
   return (
     <main className="mx-auto flex max-w-300 flex-col gap-12 px-4 py-8 md:px-8">
@@ -191,6 +197,17 @@ export function UiInventory() {
             {CAMPAIGN_STATUSES.map((s) => (
               <StatusBadge key={s} kind="campaign" status={s} />
             ))}
+          </Row>
+          <Row label="Mailbox">
+            {MAILBOX_STATUSES.map((s) => (
+              <StatusBadge key={s} kind="mailbox" status={s} />
+            ))}
+          </Row>
+          <Row label="Connection">
+            <GmailConnectionShort authMode="oauth" oauthStatus="connected" />
+            <GmailConnectionShort authMode="oauth" oauthStatus="needs_reconnect" />
+            <GmailConnectionShort authMode="oauth" oauthStatus={null} />
+            <GmailConnectionShort authMode="dwd" oauthStatus={null} />
           </Row>
         </Panel>
       </Section>
@@ -297,9 +314,36 @@ export function UiInventory() {
         <div className="grid max-w-3xl gap-4 sm:grid-cols-2 lg:grid-cols-4">
           <QuotaCard quota={null} />
           <QuotaCard quota={{ sent: 64, cap: 100, status: "active" }} />
-          <QuotaCard quota={{ sent: 36, cap: 40, status: "warming" }} />
+          <QuotaCard
+            quota={{ sent: 36, cap: 40, status: "warming", help: "Your Gmail is new to sending, so the daily limit grows each week." }}
+          />
           <QuotaCard quota={{ sent: 12, cap: 70, status: "paused" }} />
         </div>
+      </Section>
+
+      <Section title="Disclosure">
+        <Panel>
+          <Disclosure summary="Show details">
+            <p className="text-sm text-muted">Detail tables and exact times live here, out of the way.</p>
+          </Disclosure>
+          <Disclosure summary="Sending hours" defaultOpen>
+            <p className="text-sm text-muted">Mon to Fri, 10:00 AM to 6:00 PM India time.</p>
+          </Disclosure>
+        </Panel>
+      </Section>
+
+      <Section title="OptionCard">
+        <Panel>
+          <OptionCards
+            label="How to send"
+            value={mode}
+            onChange={setMode}
+            options={[
+              { value: "send", title: MODE.send.label, body: MODE.send.help, Icon: Send },
+              { value: "draft", title: MODE.draft.label, body: MODE.draft.help, Icon: FileText },
+            ]}
+          />
+        </Panel>
       </Section>
 
       <Section title="Stepper">

@@ -158,8 +158,8 @@ Only do this when Steps 1-4 are fully green.
 Note on order: the engine refuses to run in production while `SENDING_ENABLED` is not `true`, so the pilot itself needs sending on. Keep the blast radius tiny: at this point there must be exactly one mailbox registered (the pilot rep's) and no other campaigns.
 
 1. The pilot rep signs in once (this creates their profile). Make yourself admin (section 7).
-2. Admin -> Mailboxes -> **Add mailbox**: the pilot rep's address, owner = the pilot rep, status **Warming up**. Warm-up caps: 20/day in week 1, then 40, 70, 100.
-3. With `SENDING_ENABLED` still `false`, click **Test connection**. Expected: a "dry run" result; nothing is sent. This confirms the config but not Google.
+2. Admin -> Mailboxes -> **Add a Gmail account**: the pilot rep's address, person = the pilot rep, status **Building up** (`warming`). Warm-up caps: 20/day in week 1, then 40, 70, 100.
+3. With `SENDING_ENABLED` still `false`, click **Test connection**. Expected: "Test passed" with "Test mode: the message was built and checked, but nothing was sent." (a dry run). This confirms the config but not Google.
 4. Set `SENDING_ENABLED=true` on Vercel **Production**, redeploy. Click **Test connection** again. Expected: success, and an email "Vigor Outreach connection test" arrives in the owner's inbox. This is the live Gmail domain-wide-delegation check. If it fails, the error text says what to check:
    - "Google refused to let the app act as this mailbox (unauthorized_client / invalid_grant...)": delegation is missing/wrong (client ID or scopes in Step 1.2), the mailbox is not a real active user, or the delegation change has not propagated yet (can take up to a few minutes, occasionally longer).
    - "Gmail credentials are not configured correctly": `GOOGLE_SA_KEY_B64` is missing or not base64 of the JSON key.
@@ -179,7 +179,7 @@ Note on order: the engine refuses to run in production while `SENDING_ENABLED` i
      Expect one row, reason `unsubscribe`.
    - The campaign page shows 5 sent, 0 failed, 0 unknown.
 8. If anything fails, set `SENDING_ENABLED=false`, redeploy, and fix before continuing. Note the pilot contacts are now inside the 90-day contact cooldown; that is fine for test inboxes.
-9. Pilot passed -> leave `SENDING_ENABLED=true`, then invite the other reps one by one. Each new mailbox starts as **Warming up**.
+9. Pilot passed -> leave `SENDING_ENABLED=true`, then invite the other reps one by one. Each new mailbox starts as **Building up**.
 
 Also complete section 6 (auth checks) and section 5 (role check) before real reps use the tool.
 
@@ -283,8 +283,8 @@ Do these once before real reps use the tool, and after any change to auth or Sup
    ```sql
    update profiles set role = 'admin' where email = 'you@example.com';
    ```
-   Expected: `UPDATE 1`. Reload the app; the Admin section (Mailboxes, Suppressions) appears.
-3. Admin -> Mailboxes -> Add mailbox. The owner list only shows people who have signed in at least once. Status: **Warming up** (default for new reps). **Active** skips the ramp: use it only for mailboxes that already send regularly.
+   Expected: `UPDATE 1`. Reload the app; the Admin section (Mailboxes, Do-not-email list) appears.
+3. Admin -> Mailboxes -> **Add a Gmail account**. The Person list only shows people who have signed in at least once. Status: **Building up** (default for new reps). **Ready** (`active`) skips the ramp: use it only for mailboxes that already send regularly.
 
 Mailbox status meanings (column `mailboxes.status`): `warming` = daily cap follows the ramp 20/40/70/100 by week since `warmup_started_on` (never above `max_daily`); `active` = cap is `max_daily` (never above 100); `paused` = the engine skips the mailbox entirely, its queued messages simply wait.
 
@@ -369,9 +369,9 @@ Many `unknown` rows at once usually means Gmail or the network had an outage dur
 
 ### Unsubscribes sent to the mailto: address (manual in Phase 1)
 Every email carries both an https one-click link (handled automatically) and a `mailto:` unsubscribe address. Mail clients may use the mailto. Those requests arrive **in the rep's own inbox** (subject "unsubscribe"). Phase 1 does not read inboxes, so reps must act on them by hand, at least daily:
-- Admin -> Suppressions -> **Add suppression** -> Email, the address, reason **Manual** (the dialog has no Unsubscribe reason; if it offers a notes field, write "mailto unsubscribe"). Any rep can ask the admin to do this.
+- Admin -> Do-not-email list -> **Add to the list** -> Email address, the address, Why **Manual** (the dialog has no Unsubscribe reason; if it offers a notes field, write "mailto unsubscribe"). Any rep can ask the admin to do this.
 - Queued messages to that address are then cancelled at the moment the engine would send them (suppression is re-checked right before each send).
-- Replies are also not detected in Phase 1. Reps must not manually contact people who asked not to be contacted; add them to Suppressions too (reason Manual or Existing client).
+- Replies are also not detected in Phase 1. Reps must not manually contact people who asked not to be contacted; add them to the Do-not-email list too (Why: Manual or Existing client).
 
 ### Drafts of people who later unsubscribe
 For campaigns in **draft** mode, the engine puts the email in the rep's Gmail **Drafts**. If that contact later unsubscribes (or is suppressed), the already-created draft stays in the drafts folder. The rep must delete it by hand (Gmail: search `in:drafts to:address`) and not send it.
@@ -440,7 +440,7 @@ Use this while the Workspace admin has not granted domain-wide delegation (Step 
 **Gmail signature.** On Overview -> My Gmail the owner clicks **Import signature** (it is also imported automatically at connect), checks the preview, and switches on **Add to my emails**. Its logo is kept (up to two images hosted by Google or on our own domain) along with its table layout and colours, so the email then goes out with an HTML version; other images are removed and styles limited; links whose text names a different site are flagged. Changed it in Gmail? Click **Refresh signature** (the app never re-reads it on its own). After the Task 12 deploy, each rep clicks **Refresh signature** once to re-import the logo: signatures imported before it were stored with images removed. Mailboxes connected before read access was requested see **Reconnect to import your signature**: one reconnect, ticking read access, and they keep sending meanwhile. In Draft mode the signature is already in the draft; don't add it again in Gmail. Turning it on adds its links to the template's link count shown in Checks.
 
 **Per person, once**
-1. An admin: Admin -> Mailboxes -> Add mailbox. Address, owner, status **Warming up**, Auth **Connect Gmail (owner)**.
+1. An admin: Admin -> Mailboxes -> **Add a Gmail account**. Address, person, status **Building up**, connection method **Person connects their own Gmail**.
 2. The owner: Overview -> **My Gmail** -> **Connect Gmail**. On Google's screen sign in with the same work account and tick both "Send email on your behalf" and "Manage drafts and send emails". Overview then says "Gmail connected". If either box is left unticked, nothing is stored and Overview asks to connect again.
 3. Admin -> Mailboxes -> **Test connection**.
 
@@ -472,8 +472,8 @@ Order matters: the code reads the `0008` and `0009` columns, so the database mig
    **Without a CLI:** in your own terminal run `openssl rand -hex 32` for `CRON_SECRET` and `openssl rand -base64 32` for `GMAIL_TOKEN_ENC_KEY`, paste each value into the Vercel dashboard -> Settings -> Environment Variables as `CRON_SECRET` / `GMAIL_TOKEN_ENC_KEY` (Production, Sensitive), and for the cron secret paste the same value into the Supabase SQL editor: `select vault.create_secret('<value>', 'cron_secret');`. Never paste a secret into chat or a ticket.
 7. Supabase Auth -> URL Configuration: Site URL `https://vigor-outreach.vercel.app`; Redirect URLs include `https://vigor-outreach.vercel.app/auth/callback`; remove stale preview URLs.
 8. Redeploy Production. Check `POST /api/engine/tick` without auth returns 401. Before `CRON_SECRET` is set the tick returns `500 not_configured`; once it is set, with `SENDING_ENABLED=false`, it returns `200` with `"aborted":"config"` (`net._http_response` shows this on every tick). Make sure Vercel Deployment Protection does not cover the production domain, or the scheduler gets 401.
-9. Sign in on the production domain, confirm your role is admin, add your own mailbox (Warming up, Connect Gmail), then Connect Gmail on Overview. Check `oauth_status='connected'`, `warmup_started_on` is today and there is exactly one token row (never select the token column). Make sure no other mailboxes or scheduled campaigns exist.
-10. Test connection with sending off: "dry run". Set `SENDING_ENABLED=true` (Production), redeploy, Test connection again: a real "connection test" mail arrives in your inbox.
+9. Sign in on the production domain, confirm your role is admin, add your own mailbox (Building up, Person connects their own Gmail), then Connect Gmail on Overview. Check `oauth_status='connected'`, `warmup_started_on` is today and there is exactly one token row (never select the token column). Make sure no other mailboxes or scheduled campaigns exist.
+10. Test connection with sending off: "Test passed" in test mode (a dry run). Set `SENDING_ENABLED=true` (Production), redeploy, Test connection again: a real "connection test" mail arrives in your inbox.
 11. Safe first test: import 2 or 3 contacts that are your own addresses (a personal Gmail, an Outlook address, a mail-tester.com address), a template with signature, campaign mode **Send automatically**, **Send now** (or a window that is open). Day 1 cap is 20; three messages take about 5 to 15 minutes. Check inbox placement, Show original shows SPF, DKIM and DMARC PASS, the List-Unsubscribe header is shown, the plain-text part and postal address are present, one-click unsubscribe adds a suppression, and the campaign ends with 0 failed and 0 unknown. Do this only after the DNS checks in Step 1 pass.
 12. Afterwards set `SENDING_ENABLED=false` and redeploy until the next deliberate test: the cron runs every 5 seconds. The test contacts are now in the 90-day cooldown, which is expected.
 
